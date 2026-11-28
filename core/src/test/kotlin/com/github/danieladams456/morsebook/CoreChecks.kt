@@ -65,17 +65,37 @@ class CoreChecks {
     }
 
     @org.junit.Test
+    fun longWordReportsItsPositionOnlyInTheReadWhereItStarts() {
+        val text = "TTTT E"
+        val stream = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+        val halfSecond = ShortArray(DEFAULT_SAMPLE_RATE_HZ / 2)
+        check(stream.read(options, halfSecond) ==
+            ReadResult(halfSecond.size, listOf(WordPosition(0, 5, 0))))
+
+        repeat(2) {
+            halfSecond.fill(0)
+            check(stream.read(options, halfSecond) == ReadResult(halfSecond.size, emptyList()))
+            check(halfSecond.any { it != 0.toShort() })
+        }
+
+        // Four dashes, three character gaps and the word gap total 28 Morse units.
+        val nextWordFrame = 28 * unit - 3 * halfSecond.size
+        check(stream.read(options, halfSecond) ==
+            ReadResult(nextWordFrame + unit, listOf(WordPosition(5, text.length, nextWordFrame))))
+    }
+
+    @org.junit.Test
     fun positionsFollowPlayedWordsAcrossSlicesAndResumes() {
-        val text = "😀E!T  ... E T"
+        val text = "😀E!T  ... E T!  "
         val first = text.indexOf('E')
         val second = text.lastIndexOf('E')
         val third = text.lastIndexOf('T')
         val stream = DefaultMorsePcmStream(StreamOptions(text, 48000))
         val prefix = ShortArray(14 * unit)
-        check(stream.read(options, prefix) == ReadResult(prefix.size, listOf(WordStart(first, 0))))
+        check(stream.read(options, prefix) == ReadResult(prefix.size, listOf(WordPosition(first, second, 0))))
         val tail = ShortArray(12 * unit + 2)
         check(stream.read(options, tail, 1, 0) == ReadResult(0, emptyList()))
-        val expected = ReadResult(11 * unit, listOf(WordStart(second, 0), WordStart(third, 8 * unit)))
+        val expected = ReadResult(11 * unit, listOf(WordPosition(second, third, 0), WordPosition(third, text.length, 8 * unit)))
         check(stream.read(options, tail, 1) == expected)
         check(stream.read(options, tail) == ReadResult(0, emptyList()))
         val resumed = DefaultMorsePcmStream(StreamOptions(text, 48000, textStartOffset = second + 1))

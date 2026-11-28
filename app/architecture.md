@@ -58,7 +58,7 @@ Pause or a chapter switch during startup samples the playback head before flushi
 
 ### From PCM frames to saved words
 
-Target 10–15 seconds of rendered PCM ahead of playback in app memory. Feed AudioTrack through a shorter queue. The app owns the output queue and the played-frame count. If word 12 is audible while word 13 is queued, Pause saves word 12 and Resume begins at its first mark. The Book ViewModel computes the progress ratio on demand for display by dividing the audible or saved word’s source offset by the catalog’s chapter text length using floating-point division. Both values use UTF-16 code units, so the Book screen can draw the bar without opening the chapter text file.
+Request a 500 ms mono PCM16 AudioTrack buffer, respecting the platform minimum. The worker renders into one reusable array sized to the actual track buffer and retries any unwritten portion before reading again. Pad each nonempty partial final read with silence, including a chapter that fits in its first read. Complete playback when the head reaches the last real frame. If word 12 is audible while word 13 is queued, Pause saves word 12 and Resume begins at its first mark. The Book ViewModel computes the progress ratio on demand for display by dividing the audible or saved word’s source offset by the catalog’s chapter text length using floating-point division. Both values use UTF-16 code units, so the Book screen can draw the bar without opening the chapter text file.
 
 Save each speed or tone change immediately. During playback, pause AudioTrack, sample the stopped playback head and persist the usual word-start checkpoint. Flush the track and discard the old rendered PCM. Rebuild the buffer from the saved word with the new settings, then resume automatically at its first mark. A brief gap is acceptable. If the listener pauses or selects another chapter during the rebuild, cancel the pending resume. Changing settings while already paused leaves the chapter paused at its existing position.
 
@@ -68,11 +68,11 @@ During playback, aim to persist the audible word at least once every ten seconds
 
 Construct a `DefaultMorsePcmStream` with `StreamOptions` containing the full chapter text, sample rate and an optional UTF-16 text start offset. Pass speed and tone to each `read`. Core starts at the latest playable word beginning at or before the offset, using the first word if the offset precedes it. This also resolves bookmarks after chapter edits. For a settings change, open a fresh stream at the checkpoint and pass the updated options when reading. [Core API](../core/src/main/kotlin/com/github/danieladams456/morsebook/MorsePcmStream.kt)
 
-The worker calls `read` with its existing PCM buffer. The returned `ReadResult` contains the frame count and a `WordStart` for each word whose first mark begins in this read. Source offsets stay relative to the original chapter across resumes. Frame offsets are relative to the first frame written by this call. The CLI uses `framesWritten` to write the PCM to its output file.
+The worker calls `read` with its existing PCM buffer. The returned `ReadResult` contains the frame count and a `WordPosition` for each word whose first mark begins in this read. Source offsets stay relative to the original chapter across resumes. Frame offsets are relative to the first frame written by this call. The CLI uses `framesWritten` to write the PCM to its output file.
 
 The worker adds the read’s starting frame to each reported frame offset. The latest start crossed by the playback head supplies the bookmark, even halfway through a read. A read can contain several word starts or continue a long word without introducing a new one.
 
-For future highlighting, keep one word start of lookahead. Highlight the half-open source range `[currentStart, nextStart)`, including any intervening punctuation and whitespace. If the current word is the last reported in a PCM buffer, read ahead across as many buffers as needed to obtain the next start or confirm chapter EOF. At chapter EOF, use `chapterText.length` as the exclusive boundary. Only word starts need to cross the core interface.
+For highlighting, each word supplies the half-open UTF-16 range `[sourceStart, sourceEndExclusive)`. The exclusive end is the next playable word’s source start, or the chapter text length for the final word. This includes intervening punctuation and whitespace and is available as soon as the word begins.
 
 ## Implementation references and checks
 
