@@ -222,7 +222,7 @@ class PlaybackTest {
         player.tick(session)
         track.head = 1
         player.tick(session)
-        assertEquals(history, player.state)
+        assertEquals(history.copy(startupError = StartupError.PlaybackFailed), player.state)
         assertTrue(writes.isEmpty())
         assertEquals("close", track.events.last())
         assertEquals(1, abandoned)

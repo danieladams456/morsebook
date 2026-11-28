@@ -96,7 +96,7 @@ class PlaybackController(
         try {
             val head = track.playedFrames()
             if (!observe(head)) {
-                release()
+                release(StartupError.PlaybackFailed)
                 return
             }
             if (rendered.finished(head)) {
