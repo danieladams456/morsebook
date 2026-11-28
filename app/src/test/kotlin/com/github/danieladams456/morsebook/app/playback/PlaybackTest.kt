@@ -44,6 +44,7 @@ class PlaybackTest {
         player.tick(session)
         assertTrue(track.accepted.isEmpty())
         player.tick(resumed)
+        assertTrue(track.accepted.isNotEmpty())
         assertEquals(reference.drop(render.wordPositions[1].frameOffset).take(track.accepted.size), track.accepted)
     }
 
@@ -162,6 +163,16 @@ class PlaybackTest {
         assertTrue(track.accepted.isEmpty())
     }
 
+    @Test fun rejectedFirstWriteReportsStartupFailure() {
+        player.select(key)
+        track.rejectWrites = true
+        player.tick(player.play())
+        assertEquals(Phase.Paused, player.state.phase)
+        assertEquals(StartupError.PlaybackFailed, player.state.startupError)
+        assertTrue(player.state.bookmarks.isEmpty())
+        assertEquals(1, abandoned)
+    }
+
     @Test fun trackStartFailureClosesTheOpenedTrack() {
         player.select(key)
         track.failStart = true
@@ -190,6 +201,7 @@ class PlaybackTest {
 
     private class FakeOutput : PcmOutput {
         override var bufferSizeFrames = 24000
+        var rejectWrites = false
         var blockWrites = false
         var failStart = false
         var head = 0
@@ -197,6 +209,7 @@ class PlaybackTest {
         val accepted = mutableListOf<Short>()
         override fun playedFrames(): Long { events += "head"; return head.toLong() }
         override fun write(samples: ShortArray, offset: Int, length: Int): Int {
+            if (rejectWrites) return -1
             if (blockWrites) return 0
             val count = minOf(length, 997)
             accepted.addAll(samples.slice(offset until offset + count))

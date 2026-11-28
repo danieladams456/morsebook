@@ -27,6 +27,7 @@ class PlaybackRuntime(
     }
     private var ticks: ScheduledFuture<*>? = null
     private var activeOwner: PlaybackService? = null
+    private var stopActiveService: (() -> Unit)? = null
     private val request = AtomicLong()
 
     private fun focusLost(focus: android.media.AudioFocusRequest) {
@@ -54,23 +55,27 @@ class PlaybackRuntime(
     fun start(ticket: Long, chapter: ChapterKey, owner: PlaybackService, stopped: () -> Unit) {
         worker.execute {
             if (request.get() != ticket || controller.state.selected != chapter) {
-                stopped()
+                // stopSelf must use the latest start ID when this session eventually finishes.
+                if (activeOwner === owner) stopActiveService = stopped else stopped()
                 return@execute
             }
             ticks?.cancel(false)
             val session = controller.play()
             if (controller.state.phase == Phase.Paused) {
                 activeOwner = null
+                stopActiveService = null
                 stopped()
                 return@execute
             }
             activeOwner = owner
+            stopActiveService = stopped
             ticks = worker.scheduleWithFixedDelay({
                 controller.tick(session)
                 if (controller.state.phase == Phase.Paused) {
                     ticks?.cancel(false)
                     activeOwner = null
-                    stopped()
+                    stopActiveService?.invoke()
+                    stopActiveService = null
                 }
             }, 0, 10, TimeUnit.MILLISECONDS)
         }
@@ -80,6 +85,7 @@ class PlaybackRuntime(
         worker.execute {
             if (activeOwner === owner) {
                 activeOwner = null
+                stopActiveService = null
                 ticks?.cancel(false)
                 controller.pause()
             }

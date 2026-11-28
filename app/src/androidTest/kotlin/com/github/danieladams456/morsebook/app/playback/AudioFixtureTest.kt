@@ -17,7 +17,21 @@ class AudioFixtureTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             val context = InstrumentationRegistry.getInstrumentation().targetContext
             val key = ChapterKey("fixture", "ae-t")
-            val player = PlaybackController({ "AE T" }, AndroidAudio(context, {}))
+            val audio = AndroidAudio(context, {})
+            val peakHeads = mutableListOf<Long>()
+            val device = object : AudioDevice by audio {
+                override fun open(): PcmOutput {
+                    val track = audio.open()
+                    val index = peakHeads.size
+                    peakHeads += 0L
+                    return object : PcmOutput by track {
+                        override fun playedFrames() = track.playedFrames().also {
+                            peakHeads[index] = maxOf(peakHeads[index], it)
+                        }
+                    }
+                }
+            }
+            val player = PlaybackController({ "AE T" }, device)
             player.settings = SynthesisOptions(20, 600)
             player.select(key)
             repeat(2) {
@@ -33,6 +47,8 @@ class AudioFixtureTest {
                     assertEquals(3, player.state.bookmarks[key])
                 } finally { player.pause() }
             }
+            assertEquals(2, peakHeads.size)
+            assertTrue("resumed track must play the final word", peakHeads[1] >= 8640L)
         }
     }
 

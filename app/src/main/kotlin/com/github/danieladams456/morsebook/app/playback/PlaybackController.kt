@@ -85,7 +85,7 @@ class PlaybackController(
                 rendered.feed(track)
             }
         } catch (e: RuntimeException) {
-            pause()
+            if (state.phase == Phase.Starting) release(StartupError.PlaybackFailed) else pause()
         }
     }
 

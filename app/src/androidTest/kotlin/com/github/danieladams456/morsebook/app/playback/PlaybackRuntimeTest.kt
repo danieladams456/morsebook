@@ -8,6 +8,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.github.danieladams456.morsebook.app.MainActivity
 import com.github.danieladams456.morsebook.app.data.BundledCatalog
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
@@ -60,6 +61,23 @@ class PlaybackRuntimeTest {
                 drain()
                 assertNotEquals(Phase.Paused, runtime.state.value.phase)
                 assertNull(runtime.state.value.startupError)
+                val latestStop = CountDownLatch(1)
+                runtime.requestPlay(chapter)
+                runtime.select(chapter) // Invalidate the new start while current still owns playback.
+                runtime.start(ticket, chapter, current) { latestStop.countDown() }
+                drain()
+                assertEquals(1L, latestStop.count)
+                assertNotEquals(Phase.Paused, runtime.state.value.phase)
+                runtime.pause()
+                assertTrue(latestStop.await(5, TimeUnit.SECONDS))
+                drain()
+                assertEquals(2, stops)
+                assertEquals(Phase.Paused, runtime.state.value.phase)
+
+                runtime.requestPlay(chapter)
+                runtime.start(ticket, chapter, current) { stops++ }
+                drain()
+                assertNotEquals(Phase.Paused, runtime.state.value.phase)
                 runtime.destroyed(current)
                 drain()
                 assertEquals(Phase.Paused, runtime.state.value.phase)
