@@ -13,6 +13,7 @@ class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
     private data class Word(val sourceOffset: Int, val messageOffset: Int)
 
     private val sampleRateHz = options.sampleRateHz
+    private val sourceLength = options.text.length
     private val words = mutableListOf<Word>()
     private val message = buildString {
         var separated = false
@@ -41,7 +42,7 @@ class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
     private var phase = 0.0
     private var roundingError = 0.0
 
-    private fun startSegment(options: SynthesisOptions, starts: MutableList<WordStart>, frameOffset: Int): Boolean {
+    private fun startSegment(options: SynthesisOptions, starts: MutableList<WordPosition>, frameOffset: Int): Boolean {
         val units: Int
         if (keyed && mark < pattern.length) {
             keyed = false
@@ -57,7 +58,8 @@ class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
                 if (next == message.length) return false
                 val word = words.getOrNull(nextWord)
                 if (word != null && word.messageOffset == next) {
-                    starts.add(WordStart(word.sourceOffset, frameOffset))
+                    val end = words.getOrNull(nextWord + 1)?.sourceOffset ?: sourceLength
+                    starts.add(WordPosition(word.sourceOffset, end, frameOffset))
                     nextWord++
                 }
                 unitSamples = sampleRateHz * 1.2 / options.wpm
@@ -79,7 +81,7 @@ class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
     @Synchronized
     override fun read(options: SynthesisOptions, buffer: ShortArray, bufferWriteOffset: Int, length: Int): ReadResult {
         require(bufferWriteOffset in 0..buffer.size && length in 0..buffer.size - bufferWriteOffset)
-        val starts = mutableListOf<WordStart>()
+        val starts = mutableListOf<WordPosition>()
         var written = 0
         while (written < length) {
             if (position == duration && !startSegment(options, starts, written)) break

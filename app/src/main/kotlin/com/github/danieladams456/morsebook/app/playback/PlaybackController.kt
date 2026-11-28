@@ -58,9 +58,11 @@ class PlaybackController(
         }
         generation++
         try {
-            queue = RenderQueue(text(chapter), state.bookmarks[chapter] ?: 0, settings)
-            output = device.open()
-            output!!.start()
+            val chapterText = text(chapter)
+            val track = device.open()
+            output = track
+            queue = RenderQueue(chapterText, state.bookmarks[chapter] ?: 0, settings, track.bufferSizeFrames)
+            track.start()
             state = state.copy(phase = Phase.Starting)
         } catch (e: java.io.IOException) {
             release(StartupError.PlaybackFailed)
@@ -80,7 +82,7 @@ class PlaybackController(
             if (rendered.finished(head)) {
                 pause()
             } else {
-                rendered.feed(track, head)
+                rendered.feed(track)
             }
         } catch (e: RuntimeException) {
             pause()
@@ -129,54 +131,33 @@ class PlaybackController(
     }
 }
 
-private class RenderQueue(text: String, offset: Int, private val settings: SynthesisOptions) {
+private class RenderQueue(text: String, offset: Int, private val settings: SynthesisOptions, bufferSizeFrames: Int) {
     private val stream = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ, offset))
-    private data class Block(val samples: ShortArray, val length: Int, var position: Int = 0)
     private data class Start(val frame: Long, val word: Int)
-    private val blocks = ArrayDeque<Block>()
     private val starts = ArrayDeque<Start>()
+    private val samples = ShortArray(bufferSizeFrames)
+    private var writeOffset = samples.size
     private var rendered = 0L
-    private var paddingWritten = 0
-    private var headAdvanced = false
-    private var silence: ShortArray? = null
     private var eof = false
     private var audible: Int? = null
 
-    fun feed(output: PcmOutput, head: Long) {
-        if (head > 0) headAdvanced = true
-        // Limit synthesis per tick so that commands can interrupt the initial buffer fill.
-        repeat(4) {
-            if (!eof && rendered - head < 12L * DEFAULT_SAMPLE_RATE_HZ) {
-                val samples = ShortArray(4096)
-                val read = stream.read(settings, samples)
-                eof = read.framesWritten == 0
-                if (!eof) {
-                    for (word in read.wordStarts) starts += Start(rendered + word.frameOffset, word.sourceOffset)
-                    rendered += read.framesWritten
-                    blocks += Block(samples, read.framesWritten)
-                }
+    fun feed(output: PcmOutput) {
+        if (writeOffset == samples.size) {
+            if (eof) return
+            val read = stream.read(settings, samples)
+            eof = read.framesWritten < samples.size
+            if (read.framesWritten == 0) return
+            for (word in read.wordPositions) {
+                starts += Start(rendered + word.frameOffset, word.sourceStart)
             }
+            rendered += read.framesWritten
+            if (eof) samples.fill(0, fromIndex = read.framesWritten)
+            writeOffset = 0
         }
-        while (blocks.isNotEmpty()) {
-            val block = blocks.first()
-            val remaining = block.length - block.position
-            val written = output.write(block.samples, block.position, remaining)
-            check(written in 0..remaining) { "Audio output rejected PCM ($written)" }
-            block.position += written
-            if (written < remaining) return
-            blocks.removeFirst()
-        }
-        // Only prime a fresh track whose entire real stream fits below its start threshold.
-        if (eof && !headAdvanced && rendered in 1L until output.bufferSizeFrames.toLong()) {
-            val remaining = output.bufferSizeFrames - rendered.toInt() - paddingWritten
-            if (remaining > 0) {
-                val zeros = silence ?: ShortArray(minOf(4096, remaining)).also { silence = it }
-                val length = minOf(remaining, zeros.size)
-                val written = output.write(zeros, 0, length)
-                check(written in 0..length) { "Audio output rejected silence ($written)" }
-                paddingWritten += written
-            }
-        }
+        val remaining = samples.size - writeOffset
+        val written = output.write(samples, writeOffset, remaining)
+        check(written in 0..remaining) { "Audio output rejected PCM ($written)" }
+        writeOffset += written
     }
 
     fun wordAt(head: Long): Int? {

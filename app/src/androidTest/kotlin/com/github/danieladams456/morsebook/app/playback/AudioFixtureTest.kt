@@ -40,6 +40,8 @@ class AudioFixtureTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             val context = InstrumentationRegistry.getInstrumentation().targetContext
             val heads = mutableListOf<Long>()
+            val contentFrames = 54720L
+            var bufferFrames = 0
             val capture = File(context.cacheDir, "ae-t.pcm")
             capture.outputStream().buffered().use { pcm ->
                 val audio = AndroidAudio(context, {}) { samples, offset, count ->
@@ -52,6 +54,7 @@ class AudioFixtureTest {
                 val device = object : AudioDevice by audio {
                     override fun open(): PcmOutput {
                         val track = audio.open()
+                        bufferFrames = track.bufferSizeFrames
                         return object : PcmOutput by track {
                             override fun playedFrames() = track.playedFrames().also { heads += it }
                         }
@@ -69,10 +72,15 @@ class AudioFixtureTest {
                     }
                     assertEquals(Phase.Paused, player.state.phase)
                     assertTrue("real playback head must advance twice", heads.filter { it > 0 }.distinct().size >= 2)
-                    assertEquals(54720L, heads.max())
+                    assertTrue(heads.max() >= contentFrames)
                 } finally { player.pause() }
             }
-            assertEquals(54720L * 2, capture.length())
+            val paddedFrames = (contentFrames + bufferFrames - 1) / bufferFrames * bufferFrames
+            assertTrue(capture.length() in contentFrames * 2..paddedFrames * 2)
+            capture.inputStream().use { input ->
+                assertEquals(contentFrames * 2, input.skip(contentFrames * 2))
+                assertTrue(input.readBytes().all { it == 0.toByte() })
+            }
         }
     }
 }

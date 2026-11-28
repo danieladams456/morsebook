@@ -36,10 +36,14 @@ class AndroidAudio(
     override fun open(): PcmOutput {
         val format = AudioFormat.Builder().setSampleRate(DEFAULT_SAMPLE_RATE_HZ)
             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()
-        val minimum = AudioTrack.getMinBufferSize(DEFAULT_SAMPLE_RATE_HZ, format.channelMask, format.encoding)
-        check(minimum > 0)
+        val minimumBytes = AudioTrack.getMinBufferSize(DEFAULT_SAMPLE_RATE_HZ, format.channelMask, format.encoding)
+        check(minimumBytes > 0)
+        val bufferDurationMs = 500
+        val targetFrames = DEFAULT_SAMPLE_RATE_HZ * bufferDurationMs / 1_000
+        val bytesPerFrame = format.channelCount * Short.SIZE_BYTES
+        val bufferSizeBytes = maxOf(minimumBytes, targetFrames * bytesPerFrame)
         val track = AudioTrack.Builder().setAudioFormat(format).setAudioAttributes(attributes)
-            .setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(maxOf(minimum, DEFAULT_SAMPLE_RATE_HZ / 2))
+            .setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(bufferSizeBytes)
             .build()
         if (track.state != AudioTrack.STATE_INITIALIZED) {
             track.release()

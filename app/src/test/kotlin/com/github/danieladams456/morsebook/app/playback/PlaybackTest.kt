@@ -27,15 +27,15 @@ class PlaybackTest {
         val reference = ShortArray(100000)
         val render = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
             .read(settings, reference)
-        assertEquals(listOf(0, 5, 7), render.wordStarts.map { it.sourceOffset })
+        assertEquals(listOf(0, 5, 7), render.wordPositions.map { it.sourceStart })
         player.select(key)
         player.settings = settings
         val session = player.play()
         repeat(100) { player.tick(session) }
-        assertEquals(reference.take(render.framesWritten), track.accepted)
+        assertEquals(reference.take(render.framesWritten), track.accepted.take(render.framesWritten))
         assertEquals(Phase.Starting, player.state.phase)
         assertNull(player.state.lastPlayed)
-        track.head = render.wordStarts[1].frameOffset + 7
+        track.head = render.wordPositions[1].frameOffset + 7
         player.pause()
         assertEquals(key, player.state.lastPlayed)
         assertEquals(5, player.state.bookmarks[key])
@@ -44,7 +44,7 @@ class PlaybackTest {
         player.tick(session)
         assertTrue(track.accepted.isEmpty())
         player.tick(resumed)
-        assertEquals(reference.drop(render.wordStarts[1].frameOffset).take(track.accepted.size), track.accepted)
+        assertEquals(reference.drop(render.wordPositions[1].frameOffset).take(track.accepted.size), track.accepted)
     }
 
     @Test fun pauseBeforeFirstFrameAndStartupFailureLeaveHistoryUntouched() {
@@ -91,7 +91,7 @@ class PlaybackTest {
         assertEquals(Phase.Playing, player.state.phase)
     }
 
-    @Test fun partialFinalBufferOfPlayingChapterContainsOnlyRealPcm() {
+    @Test fun partialFinalBufferOfPlayingChapterPadsWithSilence() {
         text = "AE T"
         player.select(key)
         player.settings = settings
@@ -103,7 +103,9 @@ class PlaybackTest {
         repeat(100) { player.tick(session) }
         val pcm = ShortArray(54720)
         DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ)).read(settings, pcm)
-        assertEquals(pcm.toList(), track.accepted)
+        assertEquals(pcm.toList(), track.accepted.take(pcm.size))
+        assertEquals(5 * track.bufferSizeFrames, track.accepted.size)
+        assertTrue(track.accepted.drop(pcm.size).all { it == 0.toShort() })
         track.head = pcm.size
         player.tick(session)
         assertEquals(Phase.Paused, player.state.phase)
@@ -187,7 +189,7 @@ class PlaybackTest {
     }
 
     private class FakeOutput : PcmOutput {
-        override var bufferSizeFrames = 12000
+        override var bufferSizeFrames = 24000
         var blockWrites = false
         var failStart = false
         var head = 0

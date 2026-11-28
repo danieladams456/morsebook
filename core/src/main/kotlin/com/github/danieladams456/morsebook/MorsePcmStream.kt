@@ -21,12 +21,13 @@ data class SynthesisOptions(val wpm: Int, val toneHz: Int) {
     }
 }
 
-/** A word's first mark. sourceOffset counts UTF-16 units in the original text.
- * frameOffset is zero-based within this read, independent of the destination slice.
+/** A playable word's highlight range in original UTF-16 offsets, including trailing
+ * separators up to the next playable word or the end of the text. [frameOffset] marks
+ * its first frame relative to this read, independent of the destination slice.
  */
-data class WordStart(val sourceOffset: Int, val frameOffset: Int)
+data class WordPosition(val sourceStart: Int, val sourceEndExclusive: Int, val frameOffset: Int)
 
-data class ReadResult(val framesWritten: Int, val wordStarts: List<WordStart>)
+data class ReadResult(val framesWritten: Int, val wordPositions: List<WordPosition>)
 
 interface MorsePcmStream {
     /** Fills the buffer slice and reports each word in the read containing its first frame.
