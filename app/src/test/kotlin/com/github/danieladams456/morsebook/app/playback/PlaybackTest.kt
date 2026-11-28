@@ -258,6 +258,31 @@ class PlaybackTest {
         assertEquals(Phase.Paused, player.state.phase)
     }
 
+    @Test fun everyTenSecondsOfPlayedFramesCommitsTheAudibleWordAndIgnoresOldTicks() {
+        text = "E ".repeat(100)
+        player.settings = settings
+        player.select(key)
+        val session = player.play()
+        val reference = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+            .read(settings, ShortArray(21 * DEFAULT_SAMPLE_RATE_HZ))
+        val expected = mutableListOf(Triple("start", key, 0))
+        for (second in 0..20) {
+            repeat(52) { player.tick(session) }
+            track.head = second * DEFAULT_SAMPLE_RATE_HZ + 1
+            player.tick(session)
+            if (second == 10 || second == 20) {
+                val word = reference.wordPositions.last { it.frameOffset < track.head }.sourceStart
+                expected += Triple("pause", key, word)
+            }
+            assertEquals(expected, writes)
+        }
+        player.select(ChapterKey("book", "five"))
+        val committed = writes.toList()
+        track.head += 10 * DEFAULT_SAMPLE_RATE_HZ
+        player.tick(session)
+        assertEquals(committed, writes)
+    }
+
     private class FakeOutput : PcmOutput {
         override var bufferSizeFrames = 24000
         var rejectWrites = false
