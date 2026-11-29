@@ -5,6 +5,8 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+val testRunDir = providers.gradleProperty("morsebookTestRunDir").map { file(it) }.orNull
+
 android {
     namespace = "com.github.danieladams456.morsebook.app"
     compileSdk = 36
@@ -24,6 +26,17 @@ android {
     sourceSets["main"].assets.srcDir("bundled-content")
     sourceSets["test"].resources.srcDir("bundled-content")
     testOptions.unitTests.isIncludeAndroidResources = true
+    if (testRunDir != null) {
+        testOptions.resultsDir = testRunDir.resolve("device/xml").absolutePath
+        testOptions.reportDir = testRunDir.resolve("device/html").absolutePath
+    }
+}
+
+if (testRunDir != null) {
+    tasks.withType<Test>().matching { it.name == "testDebugUnitTest" }.configureEach {
+        reports.junitXml.outputLocation.set(testRunDir.resolve("unit/xml"))
+        reports.html.outputLocation.set(testRunDir.resolve("unit/html"))
+    }
 }
 
 dependencies {

@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""Run the app's Gradle test tasks and summarize their invocation-local reports."""
+
+import argparse
+from dataclasses import dataclass, field
+import fcntl
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNS = ROOT / "build/test-runs"
+TASKS = {"unit": ":app:testDebugUnitTest", "device": ":app:connectedDebugAndroidTest"}
+DEVICE_FILTER = re.compile(r"[\w$]+(?:\.[\w$]+)+(?:(?:#)[\w$]+)?")
+SOURCE_FRAME = re.compile(
+    r"\bat com\.github\.danieladams456\.morsebook\.[^\s(]+\(([^():]+:\d+)\)"
+)
+SHOWN_FAILURES = 5
+
+
+class Cancelled(Exception):
+    pass
+
+
+class ChildProcess:
+    """Wait without polling and terminate the process group on cancellation."""
+
+    signum = 0
+    waiting = False
+
+    def cancel(self, signum, _frame):
+        if not self.signum:
+            self.signum = signum
+            if self.waiting:
+                raise Cancelled
+
+    def check(self):
+        if self.signum:
+            raise Cancelled
+
+    def run(self, command, log, timeout=None):
+        self.check()
+        with log.open("wb") as output:
+            child = subprocess.Popen(
+                command, cwd=ROOT, stdin=subprocess.DEVNULL,
+                stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
+            )
+            try:
+                self.waiting = True
+                self.check()
+                return child.wait(timeout=timeout)
+            except (Cancelled, subprocess.TimeoutExpired):
+                self.waiting = False
+                for sig in (signal.SIGTERM, signal.SIGKILL):
+                    try:
+                        os.killpg(child.pid, sig)
+                    except ProcessLookupError:
+                        break
+                    try:
+                        child.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        pass
+                raise
+            finally:
+                self.waiting = False
+
+
+@dataclass
+class TestResults:
+    passed: int = 0
+    skipped: int = 0
+    failures: list = field(default_factory=list)
+
+    @property
+    def total(self):
+        return self.passed + self.skipped + len(self.failures)
+
+
+def read_results(directory):
+    results = TestResults()
+    for path in sorted(directory.rglob("TEST-*.xml")):
+        report = ET.parse(path)
+        for case in report.iter("testcase"):
+            failure = case.find("failure")
+            if failure is None:
+                failure = case.find("error")
+            if failure is not None:
+                trace = failure.text or ""
+                detail = failure.get("message") or trace.strip() or failure.get("type", "Test failed")
+                source = SOURCE_FRAME.search(trace)
+                name = ".".join(filter(None, (case.get("classname"), case.get("name"))))
+                results.failures.append((name or "Unnamed test", detail, source[1] if source else ""))
+            elif case.find("skipped") is not None:
+                results.skipped += 1
+            else:
+                results.passed += 1
+    return results
+
+
+def compact(value, limit=220):
+    line = " ".join("".join(char if char.isprintable() else " " for char in value).split())
+    return line if len(line) <= limit else line[:limit - 1] + "…"
+
+
+def device_check(child, directory):
+    # Prefer the SDK adb that AGP uses, including SDK-only installations.
+    properties = ROOT / "local.properties"
+    sdk = None
+    if properties.exists():
+        for line in properties.read_text().splitlines():
+            match = re.fullmatch(r"\s*sdk\.dir\s*[=:]\s*(.*)", line.strip())
+            if match:
+                sdk = match[1].replace(r"\ ", " ")
+                break
+    sdk = sdk or os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+    sdk_adb = Path(sdk) / "platform-tools/adb" if sdk else None
+    adb = sdk_adb if sdk_adb and sdk_adb.is_file() else shutil.which("adb")
+    if not adb:
+        return "adb is missing. Install Android SDK Platform-Tools or add adb to PATH."
+    log = directory / "adb.log"
+    try:
+        code = child.run([adb, "devices", "-l"], log, timeout=10)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"ADB device check failed: {error}"
+    if code:
+        lines = log.read_text(errors="replace").splitlines()
+        detail = next((line for line in reversed(lines) if line.strip()), f"exit {code}")
+        return f"ADB device check failed: {detail}"
+    devices = {}
+    for line in log.read_text(errors="replace").partition("List of devices attached")[2].splitlines():
+        fields = line.split()
+        if len(fields) >= 2:
+            devices[fields[0]] = fields[1]
+    requested = os.environ.get("ANDROID_SERIAL")
+    if requested:
+        unavailable = [serial for serial in requested.split(",") if devices.get(serial) != "device"]
+        if unavailable:
+            return f"ANDROID_SERIAL selects unavailable devices: {', '.join(unavailable)}."
+    elif "device" not in devices.values():
+        return "No online, authorized Android device. Connect a device or start an emulator."
+    return None
+
+
+def gradle_diagnostics(log, task):
+    outcome = None
+    failed_task = task
+    diagnostics = []
+    in_error = False
+    for raw in log.open(errors="replace"):
+        line = raw.strip()
+        if line.startswith(f"> Task {task} "):
+            outcome = line.rsplit(maxsplit=1)[-1]
+        if line.startswith("> Task ") and line.endswith(" FAILED"):
+            failed_task = line.split()[2]
+        if line.startswith("Execution failed for task '"):
+            failed_task = line.split("'")[1]
+        if line.startswith("* "):
+            in_error = line == "* What went wrong:"
+        elif line and (line.startswith("e: ") or in_error):
+            if len(diagnostics) < 12:
+                diagnostics.append(line)
+    return outcome, failed_task, diagnostics
+
+
+def run_suite(suite, args, run, child):
+    task = TASKS[suite]
+    directory = run / suite
+    directory.mkdir()
+    if suite == "device":
+        error = device_check(child, directory)
+        if error:
+            return "DEVICE UNAVAILABLE", [f"{task} · {error}"]
+
+    # Rerun this task only. Prerequisite build tasks can still reuse their outputs.
+    command = [
+        ROOT / "gradlew", "--console=plain", "--no-daemon", "--no-configuration-cache",
+        f"-PmorsebookTestRunDir={run}", task, "--rerun",
+    ]
+    if args.filter:
+        if suite == "unit":
+            command += ["--tests", args.filter.replace("#", ".")]
+        else:
+            command += [f"-Pandroid.testInstrumentationRunnerArguments.class={args.filter}"]
+    log = directory / "gradle.log"
+    try:
+        code = child.run(command, log)
+    except OSError as error:
+        return "BUILD ERROR", [f"{task} · {error}"]
+    if code < 0 or code in (130, 143):
+        return "INTERRUPTED", [f"{task} · Gradle exited with status {code}."]
+    outcome, failed_task, diagnostics = gradle_diagnostics(log, task)
+    if code == 0 and outcome in ("UP-TO-DATE", "FROM-CACHE"):
+        return outcome, ["Gradle reused results. 0 tests executed in this run."]
+    try:
+        results = read_results(directory / "xml")
+    except (OSError, ET.ParseError) as error:
+        return "REPORT ERROR", [f"{failed_task} · {error}"] + diagnostics[:2]
+    if results.total:
+        lines = [
+            f"{results.total} tests · {results.passed} passed, "
+            f"{len(results.failures)} failed, {results.skipped} skipped"
+        ]
+        for name, detail, source in results.failures[:SHOWN_FAILURES]:
+            lines.extend([name, f"  {source} — {detail}" if source else f"  {detail}"])
+        omitted = len(results.failures) - SHOWN_FAILURES
+        if omitted > 0:
+            lines.append(f"{omitted} additional failures in the full report.")
+        if results.failures:
+            return "FAIL", lines
+        if code == 0:
+            return ("PASS" if results.passed else "NO TESTS"), lines
+    else:
+        lines = []
+        if code == 0 or any("No tests found for given includes" in line for line in diagnostics):
+            return "NO TESTS", [f"{task} · No test cases were reported."]
+    if suite == "device" and any(
+        re.search(r"no (connected|online) devices|device.*(?:not (?:found|online)|offline|unauthorized)", line, re.I)
+        for line in diagnostics
+    ):
+        status = "DEVICE UNAVAILABLE"
+    else:
+        status = "RUN ERROR" if failed_task == task else "BUILD ERROR"
+        if failed_task == task and not outcome and code:
+            status = "BUILD ERROR"
+    return status, lines + [f"{failed_task} · Gradle exit {code}"] + diagnostics[:3]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("suite", choices=[*TASKS, "both"])
+    parser.add_argument("--filter", help="Gradle test pattern or Android class[#method]")
+    parser.add_argument("--rerun-of", metavar="RUN_ID", help="Link a filtered run to an earlier run")
+    args = parser.parse_args()
+    if args.filter is not None and not args.filter.strip():
+        parser.error("--filter cannot be empty")
+    if args.filter and args.suite != "unit" and not DEVICE_FILTER.fullmatch(args.filter):
+        parser.error("device filters use a fully qualified class or class#method")
+    previous = None
+    if args.rerun_of:
+        if not args.filter:
+            parser.error("--rerun-of requires --filter")
+        if not re.fullmatch(r"run-[\w-]+", args.rerun_of):
+            parser.error("invalid run ID")
+        previous = RUNS / args.rerun_of / "summary.txt"
+        if not previous.is_file():
+            parser.error(f"run summary not found: {previous}")
+
+    child = ChildProcess()
+    signal.signal(signal.SIGINT, child.cancel)
+    signal.signal(signal.SIGTERM, child.cancel)
+    RUNS.mkdir(parents=True, exist_ok=True)
+    with (RUNS / ".lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Another app test run is active in this checkout.")
+            return 1
+        return run_tests(args, previous, child)
+
+
+def run_tests(args, previous, child):
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT))
+    run = Path(tempfile.mkdtemp(prefix="run-", dir=RUNS))
+    suites = TASKS if args.suite == "both" else [args.suite]
+    summary = [f"{run.name} · {commit} · {'dirty' if dirty else 'clean'}"]
+    if args.filter:
+        summary.append(f"Filter · {compact(args.filter)}")
+    if previous:
+        summary.append(f"Original run · {previous}")
+    exit_code = 0
+    for suite in suites:
+        started = time.monotonic()
+        if child.signum or exit_code == 130:
+            status, lines = "UNRUN", []
+        else:
+            try:
+                status, lines = run_suite(suite, args, run, child)
+                child.check()
+            except Cancelled:
+                status, lines = "INTERRUPTED", []
+        summary.append(f"{suite.capitalize()} · {time.monotonic() - started:.1f}s · {status}")
+        summary.extend(compact(line) for line in lines)
+        if status == "INTERRUPTED":
+            exit_code = 130
+        elif status not in ("PASS", "UP-TO-DATE", "FROM-CACHE", "UNRUN") and not exit_code:
+            exit_code = 1
+    summary.append(f"Logs and reports · {run}")
+    report = "\n".join(summary) + "\n"
+    (run / "summary.txt").write_text(report)
+    print(report, end="")
+    return 128 + child.signum if child.signum else exit_code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
