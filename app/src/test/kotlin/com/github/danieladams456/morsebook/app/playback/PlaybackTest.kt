@@ -2,15 +2,21 @@ package com.github.danieladams456.morsebook.app.playback
 
 import com.github.danieladams456.morsebook.*
 import kotlin.test.*
+import com.github.danieladams456.morsebook.app.data.Book
+import com.github.danieladams456.morsebook.app.data.Chapter
 
 class PlaybackTest {
     private var text = "E 😀 E T"
     private val settings = SynthesisOptions(20, 600)
     private val key = ChapterKey("book", "one")
+    private val skipped = ChapterKey("book", "two")
+    private val destination = ChapterKey("book", "three")
+    private var book: Book? = null
     private var failLoad = false
     private var grantsFocus = true
     private var brokenOutput = false
     private var rejectStart = false
+    private var rejectRead = false
     private var abandoned = 0
     private val track = FakeOutput()
     private val writes = mutableListOf<Triple<String, ChapterKey, Int>>()
@@ -25,6 +31,7 @@ class PlaybackTest {
             writes += Triple("pause", chapter, offset)
         }
         override fun setRead(chapter: ChapterKey, read: Boolean) {
+            check(!rejectRead)
             readEdits += chapter to read
         }
     }
@@ -36,7 +43,7 @@ class PlaybackTest {
                 check(!brokenOutput)
                 return track.apply { head = 0; accepted.clear() }
             }
-        }, reading = reading
+        }, reading = reading, lookupBook = { book }
     )
 
     @Test fun pauseAndResumeUseWordTwoWhileThreeWordsAreQueued() {
@@ -217,6 +224,125 @@ class PlaybackTest {
         assertEquals(Phase.Playing, player.state.phase)
     }
 
+    private fun restoreBook() {
+        book = Book(key.book, "Book", listOf(key, skipped, destination).map { Chapter(it.chapter, it.chapter, 8) })
+        player.restore(PlaybackState(selected = key, readChapters = setOf(skipped),
+            bookmarks = mapOf(destination to 5), settings = settings))
+    }
+
+    @Test fun pausedNextSkipsReadChaptersAndStopsAtEndOfBook() {
+        restoreBook()
+        player.next(key)
+        val paused = player.state
+        assertEquals(destination, paused.selected)
+        assertEquals(Phase.Paused, paused.phase)
+        assertNull(paused.lastPlayed)
+        assertEquals(5, paused.bookmarks[destination])
+        player.next(destination)
+        assertEquals(paused, player.state)
+        assertTrue(track.events.isEmpty())
+    }
+
+    @Test fun playingNextCheckpointsSourceAndResumesBookmarkedSuccessor() {
+        restoreBook()
+        val original = player.play()
+        repeat(100) { player.tick(original) }
+        track.head = 25000
+        val next = player.next(key)
+        assertEquals(Triple("pause", key, 5), writes.last())
+        assertEquals(key, player.state.lastPlayed)
+        assertEquals(destination, player.state.selected)
+        assertEquals(Phase.Starting, player.state.phase)
+        player.tick(original)
+        assertTrue(track.accepted.isEmpty())
+        player.tick(next)
+        track.head = 1
+        player.tick(next)
+        assertEquals(Triple("start", destination, 5), writes.last())
+        assertTrue(readEdits.isEmpty())
+    }
+
+    @Test fun finalFrameCompletesSourceAndSuccessorBecomesLastPlayedWhenHeard() {
+        restoreBook()
+        val frames = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+            .read(settings, ShortArray(100000)).framesWritten
+        val original = player.play()
+        repeat(100) { player.tick(original) }
+        track.head = frames - 1
+        player.tick(original)
+        assertEquals(key, player.state.selected)
+        assertTrue(readEdits.isEmpty())
+        track.head = frames
+        val next = player.tick(original)
+        assertEquals(listOf(key to true), readEdits)
+        assertNull(player.state.bookmarks[key])
+        assertEquals(destination, player.state.selected)
+        assertEquals(key, player.state.lastPlayed)
+        player.tick(original)
+        assertTrue(track.accepted.isEmpty())
+        player.tick(next)
+        track.head = 1
+        player.tick(next)
+        assertEquals(destination, player.state.lastPlayed)
+        assertEquals(5, player.state.audibleWord)
+    }
+
+    @Test fun settingsChangeAtFinalFramePreservesCompletion() {
+        val edited = SynthesisOptions(25, 700)
+        for (hasSuccessor in listOf(true, false)) {
+            restoreBook()
+            if (!hasSuccessor) book = null
+            val original = reachUnobservedFinalFrame()
+
+            val rebuilt = player.changeSettings(edited)
+            assertEquals(edited, player.state.settings)
+            assertTrue(key in player.state.readChapters)
+            assertNull(player.state.bookmarks[key])
+            assertEquals(key, player.state.lastPlayed)
+            assertEquals(if (hasSuccessor) destination else key, player.state.selected)
+            assertEquals(if (hasSuccessor) Phase.Starting else Phase.Paused, player.state.phase)
+            player.tick(original)
+            player.tick(rebuilt)
+            if (hasSuccessor) {
+                player.tick(rebuilt)
+                track.head = 1
+                player.tick(rebuilt)
+                assertEquals(Triple("start", destination, 5), writes.last())
+                assertEquals(destination, player.state.lastPlayed)
+                player.pause()
+            } else {
+                assertEquals(Phase.Paused, player.state.phase)
+                assertEquals(key, player.state.lastPlayed)
+            }
+        }
+    }
+
+    @Test fun rejectedCompletionSaveKeepsTheBookmarkAndReportsTheFailure() {
+        for (editSettings in listOf(false, true)) {
+            restoreBook()
+            val original = reachUnobservedFinalFrame()
+            rejectRead = true
+            if (editSettings) player.changeSettings(SynthesisOptions(25, 700)) else player.tick(original)
+
+            assertEquals(Phase.Paused, player.state.phase)
+            assertEquals(key, player.state.selected)
+            assertEquals(key, player.state.lastPlayed)
+            assertEquals(mapOf(key to 0, destination to 5), player.state.bookmarks)
+            assertEquals(setOf(skipped), player.state.readChapters)
+            assertEquals(StartupError.CompletionSaveFailed, player.state.startupError)
+            assertTrue(readEdits.isEmpty())
+            assertEquals("close", track.events.last())
+        }
+    }
+
+    private fun reachUnobservedFinalFrame(): Long {
+        val original = player.play()
+        repeat(100) { player.tick(original) }
+        track.head = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+            .read(settings, ShortArray(100000)).framesWritten
+        return original
+    }
+
     @Test fun partialFinalBufferOfPlayingChapterPadsWithSilence() {
         text = "AE T"
         player.select(key)
@@ -243,8 +369,8 @@ class PlaybackTest {
         player.select(key)
         val first = player.play()
         repeat(100) { player.tick(first) }
-        track.head = 54720
-        player.tick(first)
+        track.head = 54719
+        player.pause()
         assertEquals(3, player.state.bookmarks[key])
 
         val resumed = player.play()
@@ -261,7 +387,15 @@ class PlaybackTest {
         track.head = 8640
         player.tick(resumed)
         assertEquals(Phase.Paused, player.state.phase)
-        assertEquals(3, player.state.bookmarks[key])
+        assertEquals(key, player.state.selected)
+        assertEquals(setOf(key), player.state.readChapters)
+        assertNull(player.state.bookmarks[key])
+        val replay = player.play()
+        player.tick(replay)
+        track.head = 1
+        player.tick(replay)
+        assertEquals(0, player.state.bookmarks[key])
+        assertTrue(player.state.readChapters.isEmpty())
     }
 
     @Test fun cancelDuringPrimingDoesNotBookmarkOrWriteMoreSilence() {

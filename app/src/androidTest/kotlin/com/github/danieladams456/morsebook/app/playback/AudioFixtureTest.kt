@@ -32,8 +32,8 @@ class AudioFixtureTest {
                 }
             }
             val player = PlaybackController({ "AE T" }, device)
-            player.changeSettings(SynthesisOptions(20, 600))
-            player.select(key)
+            player.restore(PlaybackState(selected = key, bookmarks = mapOf(key to 3),
+                settings = SynthesisOptions(20, 600)))
             repeat(2) {
                 val session = player.play()
                 try {
@@ -44,11 +44,13 @@ class AudioFixtureTest {
                         SystemClock.sleep(10)
                     }
                     assertEquals(Phase.Paused, player.state.phase)
-                    assertEquals(3, player.state.bookmarks[key])
+                    assertTrue(key in player.state.readChapters)
+                    assertNull(player.state.bookmarks[key])
                 } finally { player.pause() }
             }
             assertEquals(2, peakHeads.size)
-            assertTrue("resumed track must play the final word", peakHeads[1] >= 8640L)
+            assertTrue("resumed track must play the final word", peakHeads[0] >= 8640L)
+            assertTrue("replay must play the whole chapter", peakHeads[1] >= 54720L)
         }
     }
 

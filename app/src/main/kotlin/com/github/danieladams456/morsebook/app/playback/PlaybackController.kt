@@ -1,9 +1,10 @@
 package com.github.danieladams456.morsebook.app.playback
 
 import com.github.danieladams456.morsebook.*
+import com.github.danieladams456.morsebook.app.data.Book
 
 data class ChapterKey(val book: String, val chapter: String)
-enum class StartupError { FocusDenied, PlaybackFailed }
+enum class StartupError { FocusDenied, PlaybackFailed, CompletionSaveFailed }
 enum class HistoryStatus { Loading, Loaded, Unavailable }
 enum class Phase { Paused, Starting, Playing }
 data class PlaybackState(
@@ -22,6 +23,18 @@ fun PlaybackState.progress(chapter: ChapterKey, length: Int): Float? {
     val saved = bookmarks[chapter] ?: return null
     val offset = if (selected == chapter && phase == Phase.Playing) audibleWord ?: saved else saved
     return offset.toFloat() / length
+}
+
+internal fun PlaybackState.successor(book: Book?): ChapterKey? {
+    val current = selected ?: return null
+    if (book == null || book.id != current.book) return null
+    val index = book.chapters.indexOfFirst { it.id == current.chapter }
+    if (index < 0) return null
+    for (i in index + 1 until book.chapters.size) {
+        val candidate = ChapterKey(book.id, book.chapters[i].id)
+        if (candidate !in readChapters) return candidate
+    }
+    return null
 }
 
 interface ReadingWriter {
@@ -50,6 +63,7 @@ class PlaybackController(
     private val text: (ChapterKey) -> String,
     private val device: AudioDevice,
     private val reading: ReadingWriter? = null,
+    private val lookupBook: (String) -> Book? = { null },
     private val onCommit: (String, Long, Long, Int) -> Unit = { _, _, _, _ -> },
     private val changed: (PlaybackState) -> Unit = {}
 ) {
@@ -71,14 +85,28 @@ class PlaybackController(
         state = state.copy(selected = chapter, audibleWord = null, startupError = null)
     }
 
+    private fun successor() = state.successor(state.selected?.book?.let(lookupBook))
+
+    fun next(source: ChapterKey): Long {
+        if (state.selected != source) return generation
+        val destination = successor() ?: return generation
+        val resume = state.phase != Phase.Paused
+        select(destination)
+        return if (resume) play() else generation
+    }
+
     fun setRead(chapter: ChapterKey, read: Boolean) {
         val selected = chapter == state.selected
         if (selected) pause()
+        updateRead(chapter, read)
+    }
+
+    private fun updateRead(chapter: ChapterKey, read: Boolean) {
         reading?.setRead(chapter, read)
         state = state.copy(
             bookmarks = state.bookmarks - chapter,
             readChapters = if (read) state.readChapters + chapter else state.readChapters - chapter,
-            audibleWord = if (selected) null else state.audibleWord
+            audibleWord = if (state.selected == chapter) null else state.audibleWord
         )
     }
 
@@ -138,39 +166,67 @@ class PlaybackController(
     fun changeSettings(settings: SynthesisOptions): Long {
         if (state.settings == settings) return generation
         val resume = state.phase != Phase.Paused
-        pause()
-        state = state.copy(settings = settings, phase = if (resume) Phase.Starting else Phase.Paused)
+        val completed = stopOutput(saveAudibleWord = true)
+        val destination = if (completed && state.startupError == null) successor() else null
+        state = state.copy(
+            settings = settings,
+            selected = destination ?: state.selected,
+            phase = if (destination != null || (resume && !completed)) Phase.Starting else Phase.Paused
+        )
         return generation
     }
 
-    fun tick(session: Long) {
-        if (session != generation) return
+    fun tick(session: Long): Long {
+        if (session != generation) return generation
         // Defer the replacement track to the next worker tick so Pause or a further edit can cancel it.
         if (state.phase == Phase.Starting && output == null) {
             open(checkNotNull(state.selected))
-            return // Allow commands queued during preparation to run before supplying PCM.
+            return generation // Allow commands queued during preparation to run before supplying PCM.
         }
-        val track = output ?: return
+        val track = output ?: return generation
         val rendered = checkNotNull(queue)
         try {
             val head = track.playedFrames()
             if (!observe(head)) {
                 release(StartupError.PlaybackFailed)
-                return
+                return generation
+            }
+            if (rendered.finished(head)) {
+                finishChapter()
+                return generation
             }
             if (state.phase == Phase.Playing && head - lastSaveHead >= 10L * DEFAULT_SAMPLE_RATE_HZ) {
                 checkpoint()
                 lastSaveHead = head
                 onCommit("periodic", session, head, checkNotNull(state.audibleWord))
             }
-            if (rendered.finished(head)) {
-                pause()
-            } else {
-                rendered.feed(track)
-            }
+            rendered.feed(track)
         } catch (e: RuntimeException) {
             if (state.phase == Phase.Starting) release(StartupError.PlaybackFailed) else pause()
         }
+        return generation
+    }
+
+    private fun finishChapter() {
+        val chapter = state.selected
+        val heard = state.phase == Phase.Playing
+        release()
+        if (!heard || chapter == null) return
+        if (!saveCompletion(chapter)) return
+        successor()?.let { destination ->
+            select(destination)
+            play()
+        }
+    }
+
+    private fun saveCompletion(chapter: ChapterKey): Boolean {
+        try {
+            updateRead(chapter, true)
+        } catch (_: RuntimeException) {
+            state = state.copy(startupError = StartupError.CompletionSaveFailed)
+            return false
+        }
+        return true
     }
 
     /** A rejected start transaction leaves the previous reading history intact. */
@@ -194,27 +250,34 @@ class PlaybackController(
         return true
     }
 
-    fun pause() = stopOutput(saveAudibleWord = true)
+    fun pause() {
+        stopOutput(saveAudibleWord = true)
+    }
 
-    private fun stopOutput(saveAudibleWord: Boolean) {
+    private fun stopOutput(saveAudibleWord: Boolean): Boolean {
         val track = output
         if (track == null) {
             if (state.phase == Phase.Starting) {
                 generation++
                 state = state.copy(phase = Phase.Paused)
             }
-            return
+            return false
         }
+        var completed = false
         try {
             track.pause()
-            observe(track.playedFrames())
+            val head = track.playedFrames()
+            observe(head)
+            completed = saveAudibleWord && state.phase == Phase.Playing && queue?.finished(head) == true
         } finally {
             try {
-                if (saveAudibleWord) checkpoint()
+                if (saveAudibleWord && !completed) checkpoint()
             } finally {
                 release()
             }
         }
+        if (completed) saveCompletion(checkNotNull(state.selected))
+        return completed
     }
 
     private fun checkpoint() {
