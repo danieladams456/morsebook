@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+      - name: Install Android platform
+        run: sdkmanager "platforms;android-36"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install validator dependencies
+        run: python -m pip install -r validator/requirements-dev.txt
+      - name: Run host checks
+        run: ./gradlew check --continue
+
+      - name: Boot Android emulator
+        id: emulator
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        env:
+          IMAGE: system-images;android-34;google_apis;x86_64
+        run: |
+          sudo chmod a+rw /dev/kvm
+          sdkmanager "emulator" "$IMAGE"
+          echo no | avdmanager create avd --name ci --package "$IMAGE" --device pixel_6
+          "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          adb wait-for-device
+          until [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == "1" ]]; do sleep 2; done
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+
+      - name: Run Android instrumentation tests
+        if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
+        run: ./gradlew :app:connectedDebugAndroidTest
+
+      - name: Run Maestro journeys
+        if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
+        run: |
+          curl --fail --location --retry 3 -o "$RUNNER_TEMP/maestro.zip" \
+            https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.13.0/maestro.zip
+          echo "ccc536679ed35e3a84b7e9e5c364f2371204c291fb331fec8c00e3e496dda5ff  $RUNNER_TEMP/maestro.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP/maestro-cli"
+          ./gradlew :app:installDebug
+          "$RUNNER_TEMP/maestro-cli/maestro/bin/maestro" test --format junit --output build/maestro.xml .maestro/
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: |
+            */build/test-results/
+            app/build/outputs/androidTest-results/
+            build/validator/
+            build/maestro.xml
+            ${{ runner.temp }}/emulator.log
