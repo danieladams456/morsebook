@@ -1,6 +1,8 @@
 package com.github.danieladams456.morsebook.app.playback
 
 import android.app.*
+import com.github.danieladams456.morsebook.app.data.PlaybackSettings
+import kotlinx.coroutines.runBlocking
 import android.util.Log
 import androidx.room.Room
 import com.github.danieladams456.morsebook.app.BuildConfig
@@ -9,13 +11,18 @@ import com.github.danieladams456.morsebook.app.data.ReadingDatabase
 import android.content.Context
 import android.content.Intent
 import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
 import com.github.danieladams456.morsebook.app.data.BundledCatalog
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import java.io.IOException
 
 class MorseApplication : Application() {
     val playback by lazy { PlaybackRuntime(this) }
@@ -26,16 +33,24 @@ interface PlaybackControls {
     fun select(chapter: ChapterKey)
     fun requestPlay(chapter: ChapterKey)
     fun pause()
+    fun adjustSettings(wpmDelta: Int = 0, toneDelta: Int = 0)
 }
 
-class PlaybackRuntime(
+class PlaybackRuntime internal constructor(
     private val context: Context,
-    private val worker: java.util.concurrent.ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
+    private val worker: ScheduledExecutorService,
+    private val settings: PlaybackSettings
 ) : PlaybackControls {
+    constructor(
+        context: Context,
+        worker: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
+    ) : this(context, worker, PlaybackSettings(context))
+
     private val mutableState = MutableStateFlow(PlaybackState(historyStatus = HistoryStatus.Loading))
     override val state: StateFlow<PlaybackState> = mutableState
     internal val media by lazy { PlaybackMedia(context, this) }
     private val catalog = BundledCatalog(context.assets::open)
+    private var tickSession = 0L
     private val audio = AndroidAudio(context, ::focusLost)
     private val database = Room.databaseBuilder(context, ReadingDatabase::class.java, "reading.db").build()
     private val reading = database.reading()
@@ -54,7 +69,7 @@ class PlaybackRuntime(
         worker.execute {
             controller.restore(loadReading(catalog.loadBooks(), reading) {
                 catalog.loadChapterText(it.book, it.chapter)
-            })
+            }.copy(settings = runBlocking { settings.load() }))
         }
     }
 
@@ -77,6 +92,25 @@ class PlaybackRuntime(
             .putExtra("book", chapter.book).putExtra("chapter", chapter.chapter))
     }
 
+    override fun adjustSettings(wpmDelta: Int, toneDelta: Int) {
+        worker.execute {
+            val old = controller.state.settings
+            val updated = old.copy(wpm = (old.wpm + wpmDelta).coerceIn(5, 100),
+                toneHz = (old.toneHz + toneDelta).coerceIn(300, 1200))
+            if (updated != old) {
+                tickSession = controller.changeSettings(updated)
+                try {
+                    runBlocking { settings.save(updated) }
+                } catch (error: IOException) {
+                    Log.w("PlaybackRuntime", "Couldn’t save playback settings", error)
+                    Handler(Looper.getMainLooper()).post {
+                        Toast.makeText(context, "Settings couldn’t be saved", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+    }
+
     override fun pause() {
         request.incrementAndGet()
         worker.execute { controller.pause() }
@@ -92,7 +126,7 @@ class PlaybackRuntime(
                 return@execute
             }
             ticks?.cancel(false)
-            val session = controller.play()
+            tickSession = controller.play()
             if (controller.state.phase == Phase.Paused) {
                 activeOwner = null
                 stopActiveService = null
@@ -103,7 +137,7 @@ class PlaybackRuntime(
             stopActiveService = stopped
             ticks = worker.scheduleWithFixedDelay({
                 try {
-                    controller.tick(session)
+                    controller.tick(tickSession)
                 } finally {
                     if (controller.state.phase == Phase.Paused) {
                         ticks?.cancel(false)
