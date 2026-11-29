@@ -53,6 +53,41 @@ class ReadingDatabaseTest {
         } finally { context.deleteDatabase(name) }
     }
 
+    @Test fun reopeningPersistsManualReadEditsWithoutChangingLastPlayed() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "read-edits-${java.util.UUID.randomUUID()}.db"
+        fun withReading(check: (ReadingDao) -> Unit) {
+            val db = Room.databaseBuilder(context, ReadingDatabase::class.java, name).build()
+            try {
+                check(db.reading())
+            } finally {
+                db.close()
+            }
+        }
+        val partial = ChapterKey("book", "01")
+        val unread = ChapterKey("book", "02")
+        val otherPartial = ChapterKey("book", "03")
+        try {
+            withReading { dao ->
+                dao.started(partial, 17)
+                dao.checkpoint(otherPartial, 23)
+                dao.setRead(partial, true)
+                dao.setRead(unread, true)
+            }
+            withReading { dao ->
+                assertEquals(setOf(ChapterReading("book", "01", null), ChapterReading("book", "02", null),
+                    ChapterReading("book", "03", 23)), dao.chapters().toSet())
+                assertEquals(LastPlayed("book", "01"), dao.lastPlayed())
+                dao.setRead(partial, false)
+            }
+            withReading { dao ->
+                assertEquals(setOf(ChapterReading("book", "02", null), ChapterReading("book", "03", 23)),
+                    dao.chapters().toSet())
+                assertEquals(LastPlayed("book", "01"), dao.lastPlayed())
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
     @Test fun reopeningFileRestoresPartialReadAndUnreadWithLastPlayed() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "reopen-${java.util.UUID.randomUUID()}.db"

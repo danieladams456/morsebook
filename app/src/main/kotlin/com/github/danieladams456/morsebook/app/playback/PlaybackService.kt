@@ -29,6 +29,7 @@ class MorseApplication : Application() {
 }
 
 interface PlaybackControls {
+    fun setRead(chapter: ChapterKey, read: Boolean)
     val state: StateFlow<PlaybackState>
     fun select(chapter: ChapterKey)
     fun requestPlay(chapter: ChapterKey)
@@ -81,6 +82,24 @@ class PlaybackRuntime internal constructor(
     override fun select(chapter: ChapterKey) {
         request.incrementAndGet()
         worker.execute { controller.select(chapter) }
+    }
+
+    override fun setRead(chapter: ChapterKey, read: Boolean) {
+        val ticket = request.get()
+        worker.execute {
+            if (controller.state.selected == chapter) {
+                // Cancel a pending Play for this selection while preserving a later explicit Play.
+                request.compareAndSet(ticket, ticket + 1)
+            }
+            try {
+                controller.setRead(chapter, read)
+            } catch (error: RuntimeException) {
+                Log.w("PlaybackRuntime", "Couldn’t save chapter status", error)
+                Handler(Looper.getMainLooper()).post {
+                    Toast.makeText(context, "Chapter status couldn’t be saved", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
     }
 
     fun nextRequest() = request.incrementAndGet()

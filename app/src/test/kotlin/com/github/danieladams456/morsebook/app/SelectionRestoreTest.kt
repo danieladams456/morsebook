@@ -22,7 +22,8 @@ class SelectionRestoreTest {
 
     private fun restoredControls(
         history: PlaybackState,
-        onRestart: () -> Unit = { error("unexpected restart") }
+        onRestart: () -> Unit = { error("unexpected restart") },
+        edit: (PlaybackState, ChapterKey, Boolean) -> PlaybackState = { _, _, _ -> error("unexpected reading edit") }
     ) = object : PlaybackControls {
         override val state = MutableStateFlow(history)
         override fun select(chapter: ChapterKey) = error("unexpected selection")
@@ -30,6 +31,9 @@ class SelectionRestoreTest {
         override fun pause() = error("unexpected pause")
         override fun restart() = onRestart()
         override fun requestPlay(chapter: ChapterKey) = error("unexpected play")
+        override fun setRead(chapter: ChapterKey, read: Boolean) {
+            state.value = edit(state.value, chapter, read)
+        }
     }
 
     @Test fun startupReadsOnceOnSuccessAndRetriesOnlyOnceOnFailure() {
@@ -47,6 +51,7 @@ class SelectionRestoreTest {
                 }
                 override fun save(row: ChapterReading) = error("unexpected write")
                 override fun save(row: LastPlayed) = error("unexpected write")
+                override fun deleteChapter(book: String, chapter: String) = error("unexpected delete")
             }
             val state = loadReading(listOf(book), dao) { error("unexpected text read") }
             assertEquals(if (failures == 0) 1 else 2, attempts)
@@ -110,11 +115,48 @@ class SelectionRestoreTest {
         val book = Book("a", "Book", listOf(Chapter("1", "One", 10)))
         val history = PlaybackState(selected = chapter, lastPlayed = chapter, bookmarks = mapOf(chapter to 5))
         var restarts = 0
-        val controls = restoredControls(history) { restarts++ }
+        val controls = restoredControls(history, onRestart = { restarts++ })
         ui.setContent { LibraryBrowser(listOf(book), controls) }
 
         ui.onNodeWithText("Restart").assertIsEnabled().performClick()
         ui.runOnIdle { assertEquals(1, restarts) }
+    }
+
+    @Test fun longPressEnablesTheReadingEditForTheCurrentIndicator() {
+        val partial = ChapterKey("a", "1")
+        val unread = ChapterKey("a", "2")
+        val book = Book("a", "Book", listOf(Chapter("1", "One", 10), Chapter("2", "Two", 10)))
+        val edits = mutableListOf<Pair<ChapterKey, Boolean>>()
+        val controls = restoredControls(PlaybackState(lastPlayed = partial, bookmarks = mapOf(partial to 3))) {
+                state, chapter, read ->
+            edits += chapter to read
+            state.copy(bookmarks = state.bookmarks - chapter,
+                readChapters = if (read) state.readChapters + chapter else state.readChapters - chapter)
+        }
+        ui.setContent { LibraryBrowser(listOf(book), controls) }
+        ui.onNodeWithText("Book").performClick()
+        val one = ui.onNodeWithText("One")
+        val two = ui.onNodeWithText("Two")
+        val progress = hasAnyDescendant(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
+        val readIndicator = hasContentDescription("Read")
+
+        one.assert(progress)
+        one.performTouchInput { longClick() }
+        ui.onNodeWithText("Mark as unread").assertDoesNotExist()
+        ui.onNodeWithText("Mark as read").assertIsDisplayed().performClick()
+        one.assert(progress.not()).assert(readIndicator).assert(hasContentDescription("Last played"))
+
+        one.performTouchInput { longClick() }
+        ui.onNodeWithText("Mark as read").assertDoesNotExist()
+        ui.onNodeWithText("Mark as unread").assertIsDisplayed().performClick()
+        one.assert(progress.not()).assert(readIndicator.not()).assert(hasContentDescription("Last played"))
+
+        two.assert(progress.not()).assert(readIndicator.not())
+        two.performTouchInput { longClick() }
+        ui.onNodeWithText("Mark as read").assertIsDisplayed().performClick()
+        two.assert(readIndicator)
+        ui.onNodeWithText("Now Playing").assertDoesNotExist()
+        assertEquals(listOf(partial to true, partial to false, unread to true), edits)
     }
 
     @Test fun restoringOpenChapterDoesNotSendPlaybackCommands() {
@@ -128,6 +170,7 @@ class SelectionRestoreTest {
             override fun adjustSettings(wpmDelta: Int, toneDelta: Int) { commands += "adjust $wpmDelta $toneDelta" }
             override fun pause() { commands += "pause" }
             override fun restart() { commands += "restart" }
+            override fun setRead(chapter: ChapterKey, read: Boolean) { commands += "set read ${chapter.chapter} $read" }
         }
         val book = Book("a", "Book", listOf(Chapter("2", "Two", 20), Chapter("5", "Five", 20)))
         val restoration = StateRestorationTester(ui)

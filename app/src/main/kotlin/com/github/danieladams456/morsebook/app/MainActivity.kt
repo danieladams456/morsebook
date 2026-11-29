@@ -4,7 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -95,17 +95,35 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls) {
                 book != null -> Column(Modifier.verticalScroll(bookScroll)) {
                     book.chapters.forEach { item ->
                         val id = ChapterKey(book.id, item.id)
-                        BrowseRow(
-                            item.title, playbackState.lastPlayed == id,
-                            playbackState.progress(id, item.textLength), id in playbackState.readChapters
-                        ) {
-                            playback.select(id)
-                            chapterId = item.id
+                        val read = id in playbackState.readChapters
+                        var menuOpen by remember(id) { mutableStateOf(false) }
+                        Box {
+                            BrowseRow(
+                                item.title, playbackState.lastPlayed == id,
+                                playbackState.progress(id, item.textLength), read,
+                                onLongClick = { menuOpen = true }
+                            ) {
+                                playback.select(id)
+                                chapterId = item.id
+                            }
+                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                DropdownMenuItem(
+                                    text = { Text(if (read) "Mark as unread" else "Mark as read") },
+                                    onClick = {
+                                        menuOpen = false
+                                        playback.setRead(id, !read)
+                                    }
+                                )
+                            }
                         }
+                        HorizontalDivider()
                     }
                 }
                 else -> Column(Modifier.verticalScroll(libraryScroll)) {
-                    books.forEach { item -> BrowseRow(item.title, playbackState.lastPlayed?.book == item.id) { bookId = item.id } }
+                    books.forEach { item ->
+                        BrowseRow(item.title, playbackState.lastPlayed?.book == item.id) { bookId = item.id }
+                        HorizontalDivider()
+                    }
                 }
             }
         }
@@ -113,7 +131,8 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls) {
 }
 
 @Composable
-private fun BrowseRow(title: String, lastPlayed: Boolean, progress: Float? = null, read: Boolean = false, open: () -> Unit) {
+private fun BrowseRow(title: String, lastPlayed: Boolean, progress: Float? = null, read: Boolean = false,
+                      onLongClick: (() -> Unit)? = null, open: () -> Unit) {
     ListItem(
         headlineContent = { Text(title) },
         supportingContent = when {
@@ -124,9 +143,10 @@ private fun BrowseRow(title: String, lastPlayed: Boolean, progress: Float? = nul
         trailingContent = if (lastPlayed) ({
             Text("▶", modifier = Modifier.semantics { contentDescription = "Last played" })
         }) else null,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = open)
+        modifier = Modifier.fillMaxWidth().combinedClickable(
+            onClick = open, onLongClick = onLongClick, onLongClickLabel = "Change reading status"
+        )
     )
-    HorizontalDivider()
 }
 
 @Composable

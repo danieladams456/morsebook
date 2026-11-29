@@ -25,6 +25,7 @@ fun PlaybackState.progress(chapter: ChapterKey, length: Int): Float? {
 }
 
 interface ReadingWriter {
+    fun setRead(chapter: ChapterKey, read: Boolean)
     fun started(chapter: ChapterKey, offset: Int)
     fun checkpoint(chapter: ChapterKey, offset: Int)
 }
@@ -68,6 +69,17 @@ class PlaybackController(
         if (chapter == state.selected) return
         pause()
         state = state.copy(selected = chapter, audibleWord = null, startupError = null)
+    }
+
+    fun setRead(chapter: ChapterKey, read: Boolean) {
+        val selected = chapter == state.selected
+        if (selected) pause()
+        reading?.setRead(chapter, read)
+        state = state.copy(
+            bookmarks = state.bookmarks - chapter,
+            readChapters = if (read) state.readChapters + chapter else state.readChapters - chapter,
+            audibleWord = if (selected) null else state.audibleWord
+        )
     }
 
     fun play(): Long {

@@ -75,9 +75,22 @@ class PlaybackRuntimeTest {
                 assertEquals(Phase.Paused, runtime.state.value.phase)
 
                 runtime.requestPlay(chapter)
+                runtime.setRead(chapter, true)
+                val canceledByEdit = CountDownLatch(1)
+                runtime.start(ticket, chapter, current) { canceledByEdit.countDown() }
+                drain()
+                assertEquals(0L, canceledByEdit.count)
+                assertEquals(Phase.Paused, runtime.state.value.phase)
+                assertTrue(chapter in runtime.state.value.readChapters)
+
+                val other = ChapterKey(book.id, book.chapters[1].id)
+                runtime.requestPlay(chapter)
+                runtime.setRead(other, true)
                 runtime.start(ticket, chapter, current) { stops++ }
                 drain()
                 assertNotEquals(Phase.Paused, runtime.state.value.phase)
+                assertTrue(other in runtime.state.value.readChapters)
+                runtime.setRead(other, false)
                 runtime.destroyed(current)
                 drain()
                 assertEquals(Phase.Paused, runtime.state.value.phase)

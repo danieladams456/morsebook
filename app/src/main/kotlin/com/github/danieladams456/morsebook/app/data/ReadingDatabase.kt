@@ -17,6 +17,13 @@ abstract class ReadingDao : ReadingWriter {
     @Upsert abstract fun save(row: LastPlayed)
     @Query("SELECT * FROM ChapterReading") abstract fun chapters(): List<ChapterReading>
     @Query("SELECT * FROM LastPlayed WHERE singleton = 1") abstract fun lastPlayed(): LastPlayed?
+    @Query("DELETE FROM ChapterReading WHERE book = :book AND chapter = :chapter")
+    abstract fun deleteChapter(book: String, chapter: String)
+
+    override fun setRead(chapter: ChapterKey, read: Boolean) {
+        if (read) save(ChapterReading(chapter.book, chapter.chapter, null))
+        else deleteChapter(chapter.book, chapter.chapter)
+    }
 
     @Transaction
     override fun started(chapter: ChapterKey, offset: Int) {
