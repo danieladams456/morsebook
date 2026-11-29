@@ -20,11 +20,15 @@ import kotlin.test.assertEquals
 class SelectionRestoreTest {
     @get:Rule val ui = createComposeRule()
 
-    private fun restoredControls(history: PlaybackState) = object : PlaybackControls {
+    private fun restoredControls(
+        history: PlaybackState,
+        onRestart: () -> Unit = { error("unexpected restart") }
+    ) = object : PlaybackControls {
         override val state = MutableStateFlow(history)
         override fun select(chapter: ChapterKey) = error("unexpected selection")
         override fun adjustSettings(wpmDelta: Int, toneDelta: Int) = error("unexpected edit")
         override fun pause() = error("unexpected pause")
+        override fun restart() = onRestart()
         override fun requestPlay(chapter: ChapterKey) = error("unexpected play")
     }
 
@@ -101,6 +105,18 @@ class SelectionRestoreTest {
         ui.onNodeWithContentDescription("Last played").assertDoesNotExist()
     }
 
+    @Test fun selectedChapterRestartSendsRestartWithoutTogglingPlayback() {
+        val chapter = ChapterKey("a", "1")
+        val book = Book("a", "Book", listOf(Chapter("1", "One", 10)))
+        val history = PlaybackState(selected = chapter, lastPlayed = chapter, bookmarks = mapOf(chapter to 5))
+        var restarts = 0
+        val controls = restoredControls(history) { restarts++ }
+        ui.setContent { LibraryBrowser(listOf(book), controls) }
+
+        ui.onNodeWithText("Restart").assertIsEnabled().performClick()
+        ui.runOnIdle { assertEquals(1, restarts) }
+    }
+
     @Test fun restoringOpenChapterDoesNotSendPlaybackCommands() {
         val last = ChapterKey("a", "2")
         val commands = mutableListOf<String>()
@@ -111,6 +127,7 @@ class SelectionRestoreTest {
             override fun requestPlay(chapter: ChapterKey) { commands += "play" }
             override fun adjustSettings(wpmDelta: Int, toneDelta: Int) { commands += "adjust $wpmDelta $toneDelta" }
             override fun pause() { commands += "pause" }
+            override fun restart() { commands += "restart" }
         }
         val book = Book("a", "Book", listOf(Chapter("2", "Two", 20), Chapter("5", "Five", 20)))
         val restoration = StateRestorationTester(ui)

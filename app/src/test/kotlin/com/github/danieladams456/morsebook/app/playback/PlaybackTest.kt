@@ -83,6 +83,60 @@ class PlaybackTest {
         }
     }
 
+    @Test fun restartWhilePlayingRewindsAndIgnoresTicksFromTheDiscardedStream() {
+        text = "😀 E T A"
+        val reference = ShortArray(100000)
+        val rendered = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+            .read(settings, reference)
+        val (first, second, third) = rendered.wordPositions
+        player.restore(PlaybackState(selected = key, bookmarks = mapOf(key to second.sourceStart), settings = settings))
+        val original = player.play()
+        repeat(100) { player.tick(original) }
+        track.head = third.frameOffset - second.frameOffset + 1
+        player.tick(original)
+        assertEquals(Phase.Playing, player.state.phase)
+        assertEquals(third.sourceStart, player.state.audibleWord)
+
+        val restarted = player.restart()
+        assertEquals(Phase.Starting, player.state.phase)
+        assertEquals(first.sourceStart, player.state.bookmarks[key])
+        assertEquals(first.sourceStart, writes.last().third)
+        val rewind = player.state
+        val savedWrites = writes.toList()
+        val audioEvents = track.events.toList()
+        player.tick(original)
+        assertEquals(rewind, player.state)
+        assertEquals(savedWrites, writes)
+        assertEquals(audioEvents, track.events)
+
+        repeat(100) { player.tick(restarted) }
+        assertEquals(reference.take(rendered.framesWritten), track.accepted.take(rendered.framesWritten))
+        track.head = 1
+        player.tick(restarted)
+        assertEquals(Phase.Playing, player.state.phase)
+        assertEquals(first.sourceStart, player.state.audibleWord)
+    }
+
+    @Test fun restartWhilePausedSavesFirstPlayableWordAndWaitsForPlay() {
+        text = "😀 E T A"
+        val previous = ChapterKey("book", "previous")
+        player.restore(PlaybackState(selected = key, lastPlayed = previous, bookmarks = mapOf(key to 5), settings = settings))
+        val restarted = player.restart()
+        player.tick(restarted)
+        assertEquals(Phase.Paused, player.state.phase)
+        assertEquals(previous, player.state.lastPlayed)
+        assertEquals(3, player.state.bookmarks[key])
+        assertEquals(listOf(Triple("pause", key, 3)), writes)
+        assertTrue(track.accepted.isEmpty())
+
+        val resumed = player.play()
+        player.tick(resumed)
+        track.head = 1
+        player.tick(resumed)
+        assertEquals(Phase.Playing, player.state.phase)
+        assertEquals(3, player.state.audibleWord)
+    }
+
     @Test fun consecutiveEditsAndPauseOrSwitchCancelPendingRebuild() {
         player.restore(PlaybackState(selected = key, bookmarks = mapOf(key to 5)))
         for (switch in listOf(false, true)) {

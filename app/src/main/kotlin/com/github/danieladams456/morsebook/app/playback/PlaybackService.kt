@@ -33,6 +33,7 @@ interface PlaybackControls {
     fun select(chapter: ChapterKey)
     fun requestPlay(chapter: ChapterKey)
     fun pause()
+    fun restart()
     fun adjustSettings(wpmDelta: Int = 0, toneDelta: Int = 0)
 }
 
@@ -114,6 +115,11 @@ class PlaybackRuntime internal constructor(
     override fun pause() {
         request.incrementAndGet()
         worker.execute { controller.pause() }
+    }
+
+    override fun restart() {
+        request.incrementAndGet()
+        worker.execute { tickSession = controller.restart() }
     }
 
     fun start(ticket: Long, chapter: ChapterKey?, owner: PlaybackService, stopped: () -> Unit) {
