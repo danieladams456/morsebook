@@ -14,6 +14,7 @@ class PlaybackTest {
     private var abandoned = 0
     private val track = FakeOutput()
     private val writes = mutableListOf<Triple<String, ChapterKey, Int>>()
+    private val readEdits = mutableListOf<Pair<ChapterKey, Boolean>>()
     private val reading = object : ReadingWriter {
         override fun started(chapter: ChapterKey, offset: Int) {
             check(!rejectStart)
@@ -22,6 +23,9 @@ class PlaybackTest {
         override fun checkpoint(chapter: ChapterKey, offset: Int) {
             track.events += "checkpoint"
             writes += Triple("pause", chapter, offset)
+        }
+        override fun setRead(chapter: ChapterKey, read: Boolean) {
+            readEdits += chapter to read
         }
     }
     private val player = PlaybackController(
@@ -388,6 +392,75 @@ class PlaybackTest {
         track.head += 10 * DEFAULT_SAMPLE_RATE_HZ
         player.tick(session)
         assertEquals(committed, writes)
+    }
+
+    @Test fun settingReadStatusCreatesReadStateAndClearsPartialBookmarks() {
+        val partial = ChapterKey("book", "partial")
+        val history = PlaybackState(selected = partial, lastPlayed = partial, bookmarks = mapOf(partial to 5))
+        player.restore(history)
+
+        player.setRead(key, true)
+        assertEquals(history.copy(readChapters = setOf(key)), player.state)
+        player.setRead(partial, true)
+        assertEquals(history.copy(readChapters = setOf(key, partial), bookmarks = emptyMap()), player.state)
+        player.setRead(partial, false)
+        assertEquals(history.copy(readChapters = setOf(key), bookmarks = emptyMap()), player.state)
+        assertEquals(listOf(key to true, partial to true, partial to false), readEdits)
+        assertTrue(track.events.isEmpty())
+    }
+
+    @Test fun markingPlayingChapterReadPausesAndRejectsDelayedCheckpoint() {
+        text = "E ".repeat(100)
+        player.changeSettings(settings)
+        player.select(key)
+        val session = player.play()
+        player.tick(session)
+        track.head = 1
+        repeat(600) { player.tick(session) }
+        track.head += 10 * DEFAULT_SAMPLE_RATE_HZ
+        player.tick(session)
+        assertEquals(Phase.Playing, player.state.phase)
+        assertTrue(checkNotNull(player.state.bookmarks[key]) > 0)
+        assertEquals("pause", writes.last().first)
+
+        player.setRead(key, true)
+        assertEquals(Phase.Paused, player.state.phase)
+        assertEquals(key, player.state.selected)
+        assertEquals(key, player.state.lastPlayed)
+        assertEquals(setOf(key), player.state.readChapters)
+        assertNull(player.state.progress(key, text.length))
+        assertEquals("close", track.events.last())
+
+        val edited = player.state
+        val committed = writes.toList()
+        track.head += 10 * DEFAULT_SAMPLE_RATE_HZ
+        player.tick(session)
+        assertEquals(edited, player.state)
+        assertEquals(committed, writes)
+        assertEquals(listOf(key to true), readEdits)
+    }
+
+    @Test fun editingAnotherChapterLeavesTheActiveTrackAdvancing() {
+        val other = ChapterKey("book", "other")
+        player.restore(PlaybackState(selected = key, bookmarks = mapOf(other to 5)))
+        val session = player.play()
+        repeat(30) { player.tick(session) }
+        track.head = 1
+        player.tick(session)
+        assertEquals(0, player.state.audibleWord)
+
+        player.setRead(other, true)
+        player.setRead(other, false)
+        track.head = 25000
+        player.tick(session)
+        assertEquals(5, player.state.audibleWord)
+        assertEquals(Phase.Playing, player.state.phase)
+        assertEquals(key, player.state.selected)
+        assertEquals(key, player.state.lastPlayed)
+        assertEquals(mapOf(key to 0), player.state.bookmarks)
+        assertTrue(player.state.readChapters.isEmpty())
+        assertTrue(track.events.all { it == "head" })
+        assertEquals(listOf(other to true, other to false), readEdits)
     }
 
     private class FakeOutput : PcmOutput {
