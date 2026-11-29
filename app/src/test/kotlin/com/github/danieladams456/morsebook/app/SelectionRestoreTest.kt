@@ -23,12 +23,14 @@ class SelectionRestoreTest {
     private fun restoredControls(
         history: PlaybackState,
         onRestart: () -> Unit = { error("unexpected restart") },
+        onNext: (PlaybackState, ChapterKey) -> PlaybackState = { _, _ -> error("unexpected next") },
         edit: (PlaybackState, ChapterKey, Boolean) -> PlaybackState = { _, _, _ -> error("unexpected reading edit") }
     ) = object : PlaybackControls {
         override val state = MutableStateFlow(history)
         override fun select(chapter: ChapterKey) = error("unexpected selection")
         override fun adjustSettings(wpmDelta: Int, toneDelta: Int) = error("unexpected edit")
         override fun pause() = error("unexpected pause")
+        override fun next(source: ChapterKey) { state.value = onNext(state.value, source) }
         override fun restart() = onRestart()
         override fun requestPlay(chapter: ChapterKey) = error("unexpected play")
         override fun setRead(chapter: ChapterKey, read: Boolean) {
@@ -122,6 +124,20 @@ class SelectionRestoreTest {
         ui.runOnIdle { assertEquals(1, restarts) }
     }
 
+    @Test fun nowPlayingFollowsSelectionAndDisablesNextAtTheEnd() {
+        val first = ChapterKey("a", "1")
+        val last = ChapterKey("a", "2")
+        val book = Book("a", "Book", listOf(Chapter("1", "One", 10), Chapter("2", "Two", 10)))
+        val controls = restoredControls(PlaybackState(selected = first), onNext = { state, source ->
+            assertEquals(first, source)
+            state.copy(selected = last)
+        })
+        ui.setContent { LibraryBrowser(listOf(book), controls) }
+        ui.onNodeWithText("Next").assertIsEnabled().performClick()
+        ui.onNodeWithText("Two").assertIsDisplayed()
+        ui.onNodeWithText("Next").assertIsNotEnabled()
+    }
+
     @Test fun longPressEnablesTheReadingEditForTheCurrentIndicator() {
         val partial = ChapterKey("a", "1")
         val unread = ChapterKey("a", "2")
@@ -169,6 +185,7 @@ class SelectionRestoreTest {
             override fun requestPlay(chapter: ChapterKey) { commands += "play" }
             override fun adjustSettings(wpmDelta: Int, toneDelta: Int) { commands += "adjust $wpmDelta $toneDelta" }
             override fun pause() { commands += "pause" }
+            override fun next(source: ChapterKey) { commands += "next" }
             override fun restart() { commands += "restart" }
             override fun setRead(chapter: ChapterKey, read: Boolean) { commands += "set read ${chapter.chapter} $read" }
         }

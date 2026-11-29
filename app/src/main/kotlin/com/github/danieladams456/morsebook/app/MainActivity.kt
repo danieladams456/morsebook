@@ -52,7 +52,10 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls) {
     var bookId by rememberSaveable { mutableStateOf(playbackState.selected?.book) }
     var chapterId by rememberSaveable { mutableStateOf(playbackState.selected?.chapter) }
     val book = books.find { it.id == bookId }
-    val chapter = book?.chapters?.find { it.id == chapterId }
+    val displayedId = if (chapterId != null) {
+        playbackState.selected?.takeIf { it.book == bookId }?.chapter ?: chapterId
+    } else null
+    val chapter = book?.chapters?.find { it.id == displayedId }
     val libraryScroll = rememberScrollState()
     val bookScroll = key(bookId) { rememberScrollState() }
     val back = { if (chapterId != null) chapterId = null else bookId = null }
@@ -80,6 +83,8 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls) {
                             if (active) playback.pause() else playback.requestPlay(key)
                         }) { Text(if (active) "Pause" else "Play") }
                         TextButton(enabled = selected, onClick = playback::restart) { Text("Restart") }
+                        TextButton(enabled = selected && playbackState.successor(book) != null,
+                            onClick = { playback.next(key) }) { Text("Next") }
                     }
                     if (selected) when (playbackState.startupError) {
                         StartupError.FocusDenied -> Text("Audio focus unavailable. Please try again.")

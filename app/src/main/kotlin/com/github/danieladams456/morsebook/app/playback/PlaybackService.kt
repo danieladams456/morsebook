@@ -34,6 +34,7 @@ interface PlaybackControls {
     fun select(chapter: ChapterKey)
     fun requestPlay(chapter: ChapterKey)
     fun pause()
+    fun next(source: ChapterKey)
     fun restart()
     fun adjustSettings(wpmDelta: Int = 0, toneDelta: Int = 0)
 }
@@ -52,11 +53,13 @@ class PlaybackRuntime internal constructor(
     override val state: StateFlow<PlaybackState> = mutableState
     internal val media by lazy { PlaybackMedia(context, this) }
     private val catalog = BundledCatalog(context.assets::open)
+    private val books by lazy { catalog.loadBooks() }
     private var tickSession = 0L
     private val audio = AndroidAudio(context, ::focusLost)
     private val database = Room.databaseBuilder(context, ReadingDatabase::class.java, "reading.db").build()
     private val reading = database.reading()
     private val controller = PlaybackController({ catalog.loadChapterText(it.book, it.chapter) }, audio, reading,
+        lookupBook = { id -> books.find { it.id == id } },
         onCommit = { kind, session, head, offset ->
             if (BuildConfig.DEBUG) Log.d("MorseCheckpoint", "$kind session=$session head=$head offset=$offset")
         }) {
@@ -69,7 +72,7 @@ class PlaybackRuntime internal constructor(
 
     init {
         worker.execute {
-            controller.restore(loadReading(catalog.loadBooks(), reading) {
+            controller.restore(loadReading(books, reading) {
                 catalog.loadChapterText(it.book, it.chapter)
             }.copy(settings = runBlocking { settings.load() }))
         }
@@ -136,6 +139,16 @@ class PlaybackRuntime internal constructor(
         worker.execute { controller.pause() }
     }
 
+    override fun next(source: ChapterKey) {
+        val ticket = request.get()
+        worker.execute {
+            if (controller.state.selected == source) {
+                tickSession = controller.next(source)
+                if (controller.state.selected != source) request.compareAndSet(ticket, ticket + 1)
+            }
+        }
+    }
+
     override fun restart() {
         request.incrementAndGet()
         worker.execute { tickSession = controller.restart() }
@@ -162,7 +175,7 @@ class PlaybackRuntime internal constructor(
             stopActiveService = stopped
             ticks = worker.scheduleWithFixedDelay({
                 try {
-                    controller.tick(tickSession)
+                    tickSession = controller.tick(tickSession)
                 } finally {
                     if (controller.state.phase == Phase.Paused) {
                         ticks?.cancel(false)
