@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.github.danieladams456.morsebook.app.data.Book
@@ -21,8 +22,19 @@ import com.github.danieladams456.morsebook.app.data.BundledCatalog
 import com.github.danieladams456.morsebook.app.playback.*
 
 class MainActivity : ComponentActivity() {
+    private companion object {
+        // Activity recreation keeps the route. A new process must initialize it from Room.
+        val processId = java.util.UUID.randomUUID().toString()
+        const val PROCESS_KEY = "morsebook.process"
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(PROCESS_KEY, processId)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+        super.onCreate(savedInstanceState?.takeIf { it.getString(PROCESS_KEY) == processId })
         val books = BundledCatalog(assets::open).loadBooks()
         setContent { MaterialTheme { LibraryBrowser(books, (application as MorseApplication).playback) } }
     }
@@ -31,8 +43,14 @@ class MainActivity : ComponentActivity() {
 @Composable
 internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls) {
     val playbackState by playback.state.collectAsState()
-    var bookId by rememberSaveable { mutableStateOf<String?>(null) }
-    var chapterId by rememberSaveable { mutableStateOf<String?>(null) }
+    if (playbackState.historyStatus == HistoryStatus.Loading) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(Modifier.semantics { contentDescription = "Loading reading history" })
+        }
+        return
+    }
+    var bookId by rememberSaveable { mutableStateOf(playbackState.selected?.book) }
+    var chapterId by rememberSaveable { mutableStateOf(playbackState.selected?.chapter) }
     val book = books.find { it.id == bookId }
     val chapter = book?.chapters?.find { it.id == chapterId }
     val libraryScroll = rememberScrollState()
@@ -48,6 +66,9 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls) {
                 modifier = Modifier.padding(vertical = 16.dp),
                 style = MaterialTheme.typography.headlineMedium
             )
+            if (playbackState.historyStatus == HistoryStatus.Unavailable) {
+                Text("Reading history unavailable", style = MaterialTheme.typography.bodySmall)
+            }
             when {
                 chapter != null -> {
                     Text(chapter.title, style = MaterialTheme.typography.titleLarge)
@@ -66,7 +87,10 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls) {
                 book != null -> Column(Modifier.verticalScroll(bookScroll)) {
                     book.chapters.forEach { item ->
                         val id = ChapterKey(book.id, item.id)
-                        BrowseRow(item.title, playbackState.lastPlayed == id, playbackState.progress(id, item.textLength)) {
+                        BrowseRow(
+                            item.title, playbackState.lastPlayed == id,
+                            playbackState.progress(id, item.textLength), id in playbackState.readChapters
+                        ) {
                             playback.select(id)
                             chapterId = item.id
                         }
@@ -81,10 +105,14 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls) {
 }
 
 @Composable
-private fun BrowseRow(title: String, lastPlayed: Boolean, progress: Float? = null, open: () -> Unit) {
+private fun BrowseRow(title: String, lastPlayed: Boolean, progress: Float? = null, read: Boolean = false, open: () -> Unit) {
     ListItem(
         headlineContent = { Text(title) },
-        supportingContent = progress?.let { value -> { LinearProgressIndicator(progress = { value }) } },
+        supportingContent = when {
+            read -> ({ Text("✓", Modifier.semantics { contentDescription = "Read" }) })
+            progress != null -> ({ LinearProgressIndicator(progress = { progress }) })
+            else -> null
+        },
         trailingContent = if (lastPlayed) ({
             Text("▶", modifier = Modifier.semantics { contentDescription = "Last played" })
         }) else null,

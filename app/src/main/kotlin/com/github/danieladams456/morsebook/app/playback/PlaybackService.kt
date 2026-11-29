@@ -1,7 +1,10 @@
 package com.github.danieladams456.morsebook.app.playback
 
 import android.app.*
+import android.util.Log
 import androidx.room.Room
+import com.github.danieladams456.morsebook.app.BuildConfig
+import com.github.danieladams456.morsebook.app.data.loadReading
 import com.github.danieladams456.morsebook.app.data.ReadingDatabase
 import android.content.Context
 import android.content.Intent
@@ -29,13 +32,16 @@ class PlaybackRuntime(
     private val context: Context,
     private val worker: java.util.concurrent.ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
 ) : PlaybackControls {
-    private val mutableState = MutableStateFlow(PlaybackState())
+    private val mutableState = MutableStateFlow(PlaybackState(historyStatus = HistoryStatus.Loading))
     override val state: StateFlow<PlaybackState> = mutableState
     private val catalog = BundledCatalog(context.assets::open)
     private val audio = AndroidAudio(context, ::focusLost)
     private val database = Room.databaseBuilder(context, ReadingDatabase::class.java, "reading.db").build()
     private val reading = database.reading()
-    private val controller = PlaybackController({ catalog.loadChapterText(it.book, it.chapter) }, audio, reading) {
+    private val controller = PlaybackController({ catalog.loadChapterText(it.book, it.chapter) }, audio, reading,
+        onCommit = { kind, session, head, offset ->
+            if (BuildConfig.DEBUG) Log.d("MorseCheckpoint", "$kind session=$session head=$head offset=$offset")
+        }) {
         mutableState.value = it
     }
     private var ticks: ScheduledFuture<*>? = null
@@ -45,11 +51,9 @@ class PlaybackRuntime(
 
     init {
         worker.execute {
-            val bookmarks = reading.chapters().mapNotNull { row ->
-                row.offset?.let { ChapterKey(row.book, row.chapter) to it }
-            }.toMap()
-            val last = reading.lastPlayed()?.let { ChapterKey(it.book, it.chapter) }
-            controller.restore(PlaybackState(lastPlayed = last, bookmarks = bookmarks))
+            controller.restore(loadReading(catalog.loadBooks(), reading) {
+                catalog.loadChapterText(it.book, it.chapter)
+            })
         }
     }
 
@@ -93,12 +97,15 @@ class PlaybackRuntime(
             activeOwner = owner
             stopActiveService = stopped
             ticks = worker.scheduleWithFixedDelay({
-                controller.tick(session)
-                if (controller.state.phase == Phase.Paused) {
-                    ticks?.cancel(false)
-                    activeOwner = null
-                    stopActiveService?.invoke()
-                    stopActiveService = null
+                try {
+                    controller.tick(session)
+                } finally {
+                    if (controller.state.phase == Phase.Paused) {
+                        ticks?.cancel(false)
+                        activeOwner = null
+                        stopActiveService?.invoke()
+                        stopActiveService = null
+                    }
                 }
             }, 0, 10, TimeUnit.MILLISECONDS)
         }
