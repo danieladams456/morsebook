@@ -12,7 +12,11 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.github.danieladams456.morsebook.app.playback.AudioDevice
 import com.github.danieladams456.morsebook.app.playback.ChapterKey
+import com.github.danieladams456.morsebook.app.playback.PcmOutput
+import com.github.danieladams456.morsebook.app.playback.PlaybackController
+import com.github.danieladams456.morsebook.app.playback.PlaybackState
 import org.junit.Assert.*
 import org.xmlpull.v1.XmlPullParser
 import org.junit.Test
@@ -20,6 +24,35 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ReadingDatabaseTest {
+    @Test fun restartWhilePausedRestoresTheRewoundPartialBookmarkFromDisk() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "restart-${java.util.UUID.randomUUID()}.db"
+        val chapter = ChapterKey("book", "02")
+        val previous = ChapterKey("book", "01")
+        fun open() = Room.databaseBuilder(context, ReadingDatabase::class.java, name).build()
+        try {
+            val writer = open()
+            try {
+                val reading = writer.reading()
+                reading.started(chapter, 5)
+                reading.started(previous, 0)
+                val controller = PlaybackController({ "😀 E T" }, object : AudioDevice {
+                    override fun acquireFocus(): Boolean = throw AssertionError("Paused restart requested focus")
+                    override fun abandonFocus() = Unit
+                    override fun open(): PcmOutput = throw AssertionError("Paused restart opened audio")
+                }, reading)
+                controller.restore(PlaybackState(selected = chapter, lastPlayed = previous, bookmarks = mapOf(chapter to 5)))
+                controller.restart()
+            } finally { writer.close() }
+            val reader = open()
+            try {
+                assertEquals(setOf(ChapterReading("book", "01", 0), ChapterReading("book", "02", 3)),
+                    reader.reading().chapters().toSet())
+                assertEquals(LastPlayed("book", "01"), reader.reading().lastPlayed())
+            } finally { reader.close() }
+        } finally { context.deleteDatabase(name) }
+    }
+
     @Test fun reopeningFileRestoresPartialReadAndUnreadWithLastPlayed() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "reopen-${java.util.UUID.randomUUID()}.db"

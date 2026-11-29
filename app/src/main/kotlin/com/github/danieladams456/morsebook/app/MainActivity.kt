@@ -75,9 +75,12 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls) {
                     val key = ChapterKey(book.id, chapter.id)
                     val selected = playbackState.selected == key
                     val active = selected && playbackState.phase != Phase.Paused
-                    Button(onClick = {
-                        if (active) playback.pause() else playback.requestPlay(key)
-                    }) { Text(if (active) "Pause" else "Play") }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Button(onClick = {
+                            if (active) playback.pause() else playback.requestPlay(key)
+                        }) { Text(if (active) "Pause" else "Play") }
+                        TextButton(enabled = selected, onClick = playback::restart) { Text("Restart") }
+                    }
                     if (selected) when (playbackState.startupError) {
                         StartupError.FocusDenied -> Text("Audio focus unavailable. Please try again.")
                         StartupError.PlaybackFailed -> Text("Couldn’t start playback. Please try again.")
