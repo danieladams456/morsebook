@@ -20,8 +20,9 @@ jobs:
           java-version: '25'
       - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v3
-      - name: Install Android platform
-        run: sdkmanager "platforms;android-36"
+        id: sdk
+        with:
+          packages: platform-tools platforms;android-36
 
       - uses: actions/setup-python@v5
         with:
@@ -33,7 +34,7 @@ jobs:
 
       - name: Boot Android emulator
         id: emulator
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
         timeout-minutes: 12
         env:
           IMAGE: system-images;android-34;google_apis;x86_64
