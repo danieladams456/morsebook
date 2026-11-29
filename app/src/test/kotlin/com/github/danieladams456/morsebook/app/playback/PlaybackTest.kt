@@ -16,6 +16,7 @@ class PlaybackTest {
     private var grantsFocus = true
     private var brokenOutput = false
     private var rejectStart = false
+    private var rejectRead = false
     private var abandoned = 0
     private val track = FakeOutput()
     private val writes = mutableListOf<Triple<String, ChapterKey, Int>>()
@@ -30,6 +31,7 @@ class PlaybackTest {
             writes += Triple("pause", chapter, offset)
         }
         override fun setRead(chapter: ChapterKey, read: Boolean) {
+            check(!rejectRead)
             readEdits += chapter to read
         }
     }
@@ -283,6 +285,62 @@ class PlaybackTest {
         player.tick(next)
         assertEquals(destination, player.state.lastPlayed)
         assertEquals(5, player.state.audibleWord)
+    }
+
+    @Test fun settingsChangeAtFinalFramePreservesCompletion() {
+        val edited = SynthesisOptions(25, 700)
+        for (hasSuccessor in listOf(true, false)) {
+            restoreBook()
+            if (!hasSuccessor) book = null
+            val original = reachUnobservedFinalFrame()
+
+            val rebuilt = player.changeSettings(edited)
+            assertEquals(edited, player.state.settings)
+            assertTrue(key in player.state.readChapters)
+            assertNull(player.state.bookmarks[key])
+            assertEquals(key, player.state.lastPlayed)
+            assertEquals(if (hasSuccessor) destination else key, player.state.selected)
+            assertEquals(if (hasSuccessor) Phase.Starting else Phase.Paused, player.state.phase)
+            player.tick(original)
+            player.tick(rebuilt)
+            if (hasSuccessor) {
+                player.tick(rebuilt)
+                track.head = 1
+                player.tick(rebuilt)
+                assertEquals(Triple("start", destination, 5), writes.last())
+                assertEquals(destination, player.state.lastPlayed)
+                player.pause()
+            } else {
+                assertEquals(Phase.Paused, player.state.phase)
+                assertEquals(key, player.state.lastPlayed)
+            }
+        }
+    }
+
+    @Test fun rejectedCompletionSaveKeepsTheBookmarkAndReportsTheFailure() {
+        for (editSettings in listOf(false, true)) {
+            restoreBook()
+            val original = reachUnobservedFinalFrame()
+            rejectRead = true
+            if (editSettings) player.changeSettings(SynthesisOptions(25, 700)) else player.tick(original)
+
+            assertEquals(Phase.Paused, player.state.phase)
+            assertEquals(key, player.state.selected)
+            assertEquals(key, player.state.lastPlayed)
+            assertEquals(mapOf(key to 0, destination to 5), player.state.bookmarks)
+            assertEquals(setOf(skipped), player.state.readChapters)
+            assertEquals(StartupError.CompletionSaveFailed, player.state.startupError)
+            assertTrue(readEdits.isEmpty())
+            assertEquals("close", track.events.last())
+        }
+    }
+
+    private fun reachUnobservedFinalFrame(): Long {
+        val original = player.play()
+        repeat(100) { player.tick(original) }
+        track.head = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+            .read(settings, ShortArray(100000)).framesWritten
+        return original
     }
 
     @Test fun partialFinalBufferOfPlayingChapterPadsWithSilence() {

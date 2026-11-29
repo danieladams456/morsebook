@@ -4,7 +4,7 @@ import com.github.danieladams456.morsebook.*
 import com.github.danieladams456.morsebook.app.data.Book
 
 data class ChapterKey(val book: String, val chapter: String)
-enum class StartupError { FocusDenied, PlaybackFailed }
+enum class StartupError { FocusDenied, PlaybackFailed, CompletionSaveFailed }
 enum class HistoryStatus { Loading, Loaded, Unavailable }
 enum class Phase { Paused, Starting, Playing }
 data class PlaybackState(
@@ -166,8 +166,13 @@ class PlaybackController(
     fun changeSettings(settings: SynthesisOptions): Long {
         if (state.settings == settings) return generation
         val resume = state.phase != Phase.Paused
-        pause()
-        state = state.copy(settings = settings, phase = if (resume) Phase.Starting else Phase.Paused)
+        val completed = stopOutput(saveAudibleWord = true)
+        val destination = if (completed && state.startupError == null) successor() else null
+        state = state.copy(
+            settings = settings,
+            selected = destination ?: state.selected,
+            phase = if (destination != null || (resume && !completed)) Phase.Starting else Phase.Paused
+        )
         return generation
     }
 
@@ -207,11 +212,21 @@ class PlaybackController(
         val heard = state.phase == Phase.Playing
         release()
         if (!heard || chapter == null) return
-        updateRead(chapter, true)
+        if (!saveCompletion(chapter)) return
         successor()?.let { destination ->
             select(destination)
             play()
         }
+    }
+
+    private fun saveCompletion(chapter: ChapterKey): Boolean {
+        try {
+            updateRead(chapter, true)
+        } catch (_: RuntimeException) {
+            state = state.copy(startupError = StartupError.CompletionSaveFailed)
+            return false
+        }
+        return true
     }
 
     /** A rejected start transaction leaves the previous reading history intact. */
@@ -235,31 +250,34 @@ class PlaybackController(
         return true
     }
 
-    fun pause() = stopOutput(saveAudibleWord = true)
+    fun pause() {
+        stopOutput(saveAudibleWord = true)
+    }
 
-    private fun stopOutput(saveAudibleWord: Boolean) {
+    private fun stopOutput(saveAudibleWord: Boolean): Boolean {
         val track = output
         if (track == null) {
             if (state.phase == Phase.Starting) {
                 generation++
                 state = state.copy(phase = Phase.Paused)
             }
-            return
+            return false
         }
+        var completed = false
         try {
             track.pause()
             val head = track.playedFrames()
             observe(head)
-            if (saveAudibleWord && state.phase == Phase.Playing && queue?.finished(head) == true) {
-                updateRead(checkNotNull(state.selected), true)
-            }
+            completed = saveAudibleWord && state.phase == Phase.Playing && queue?.finished(head) == true
         } finally {
             try {
-                if (saveAudibleWord) checkpoint()
+                if (saveAudibleWord && !completed) checkpoint()
             } finally {
                 release()
             }
         }
+        if (completed) saveCompletion(checkNotNull(state.selected))
+        return completed
     }
 
     private fun checkpoint() {
