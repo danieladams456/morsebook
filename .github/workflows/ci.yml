@@ -37,14 +37,23 @@ jobs:
         if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
         timeout-minutes: 12
         env:
+          ANDROID_AVD_HOME: ${{ runner.temp }}/avd
           IMAGE: system-images;android-34;google_apis;x86_64
         run: |
           sudo chmod a+rw /dev/kvm
           sdkmanager "emulator" "$IMAGE"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd --name ci --package "$IMAGE" --device pixel_6
           "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          adb wait-for-device
-          until [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == "1" ]]; do sleep 2; done
+          emulator_pid=$!
+          boot_deadline=$((SECONDS + 360))
+          until [[ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; do
+            if ! kill -0 "$emulator_pid" 2>/dev/null || (( SECONDS >= boot_deadline )); then
+              cat "$RUNNER_TEMP/emulator.log"
+              exit 1
+            fi
+            sleep 2
+          done
           adb shell input keyevent KEYCODE_WAKEUP
           adb shell wm dismiss-keyguard
           adb shell settings put global window_animation_scale 0
