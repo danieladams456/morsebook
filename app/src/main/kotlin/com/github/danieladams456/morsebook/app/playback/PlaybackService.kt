@@ -34,6 +34,7 @@ class PlaybackRuntime(
 ) : PlaybackControls {
     private val mutableState = MutableStateFlow(PlaybackState(historyStatus = HistoryStatus.Loading))
     override val state: StateFlow<PlaybackState> = mutableState
+    internal val media by lazy { PlaybackMedia(context, this) }
     private val catalog = BundledCatalog(context.assets::open)
     private val audio = AndroidAudio(context, ::focusLost)
     private val database = Room.databaseBuilder(context, ReadingDatabase::class.java, "reading.db").build()
@@ -66,8 +67,10 @@ class PlaybackRuntime(
         worker.execute { controller.select(chapter) }
     }
 
+    fun nextRequest() = request.incrementAndGet()
+
     override fun requestPlay(chapter: ChapterKey) {
-        val ticket = request.incrementAndGet()
+        val ticket = nextRequest()
         worker.execute { controller.select(chapter) }
         context.startForegroundService(Intent(context, PlaybackService::class.java)
             .putExtra("request", ticket)
@@ -79,9 +82,11 @@ class PlaybackRuntime(
         worker.execute { controller.pause() }
     }
 
-    fun start(ticket: Long, chapter: ChapterKey, owner: PlaybackService, stopped: () -> Unit) {
+    fun start(ticket: Long, chapter: ChapterKey?, owner: PlaybackService, stopped: () -> Unit) {
         worker.execute {
-            if (request.get() != ticket || controller.state.selected != chapter) {
+            // A notification Play has no chapter. Restoration runs first on this worker.
+            val selected = controller.state.selected
+            if (request.get() != ticket || selected == null || (chapter != null && selected != chapter)) {
                 // stopSelf must use the latest start ID when this session eventually finishes.
                 if (activeOwner === owner) stopActiveService = stopped else stopped()
                 return@execute
@@ -126,18 +131,37 @@ class PlaybackRuntime(
 class PlaybackService : Service() {
     private val playback get() = (application as MorseApplication).playback
 
+    private var latestStart = 0
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val channel = "playback"
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(channel, "Playback", NotificationManager.IMPORTANCE_LOW))
-        val notice = Notification.Builder(this, channel).setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle("MorseBook").setContentText("Morse playback").setOngoing(true).build()
-        startForeground(1, notice)
+        latestStart = startId
+        val state = playback.state.value
         val book = intent?.getStringExtra("book")
         val chapter = intent?.getStringExtra("chapter")
-        if (book == null || chapter == null) stopSelf(startId)
-        else playback.start(intent.getLongExtra("request", -1), ChapterKey(book, chapter), this) { stopSelf(startId) }
+        val key = if (book != null && chapter != null) ChapterKey(book, chapter) else state.selected
+        if (key == null && intent?.action != PlaybackMedia.PLAY && intent?.action != PlaybackMedia.PAUSE) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        startForeground(PlaybackMedia.ID, playback.media.notification(state.selected ?: key, state.phase))
+        if (intent?.action == PlaybackMedia.PAUSE) {
+            playback.pause()
+            finishStart(startId)
+        } else {
+            val ticket = if (intent?.action == PlaybackMedia.PLAY) playback.nextRequest()
+                else intent?.getLongExtra("request", -1) ?: -1
+            playback.start(ticket, key, this) { mainHandler.post { finishStart(startId) } }
+        }
         return START_NOT_STICKY
+    }
+
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun finishStart(startId: Int) {
+        if (latestStart == startId) {
+            stopForeground(if (playback.state.value.selected == null) STOP_FOREGROUND_REMOVE else STOP_FOREGROUND_DETACH)
+            stopSelf(startId)
+        }
     }
 
     override fun onDestroy() {
