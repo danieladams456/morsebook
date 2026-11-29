@@ -82,9 +82,11 @@ class PlaybackRuntime(
         worker.execute { controller.pause() }
     }
 
-    fun start(ticket: Long, chapter: ChapterKey, owner: PlaybackService, stopped: () -> Unit) {
+    fun start(ticket: Long, chapter: ChapterKey?, owner: PlaybackService, stopped: () -> Unit) {
         worker.execute {
-            if (request.get() != ticket || controller.state.selected != chapter) {
+            // A notification Play has no chapter. Restoration runs first on this worker.
+            val selected = controller.state.selected
+            if (request.get() != ticket || selected == null || (chapter != null && selected != chapter)) {
                 // stopSelf must use the latest start ID when this session eventually finishes.
                 if (activeOwner === owner) stopActiveService = stopped else stopped()
                 return@execute
@@ -137,7 +139,7 @@ class PlaybackService : Service() {
         val book = intent?.getStringExtra("book")
         val chapter = intent?.getStringExtra("chapter")
         val key = if (book != null && chapter != null) ChapterKey(book, chapter) else state.selected
-        if (key == null) {
+        if (key == null && intent?.action != PlaybackMedia.PLAY && intent?.action != PlaybackMedia.PAUSE) {
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -157,7 +159,7 @@ class PlaybackService : Service() {
 
     private fun finishStart(startId: Int) {
         if (latestStart == startId) {
-            stopForeground(STOP_FOREGROUND_DETACH)
+            stopForeground(if (playback.state.value.selected == null) STOP_FOREGROUND_REMOVE else STOP_FOREGROUND_DETACH)
             stopSelf(startId)
         }
     }

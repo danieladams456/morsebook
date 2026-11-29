@@ -46,9 +46,11 @@ internal class PlaybackMedia(private val context: Context, private val controls:
     @android.annotation.SuppressLint("NotificationPermission")
     private fun post(key: ChapterKey, phase: Phase) = manager.notify(ID, notification(key, phase))
 
-    fun notification(key: ChapterKey, phase: Phase): Notification {
-        val book = books.first { it.id == key.book }
-        val title = book.chapters.first { it.id == key.chapter }.title
+    fun notification(key: ChapterKey?, phase: Phase): Notification {
+        val book = books.firstOrNull { it.id == key?.book }
+        val chapter = book?.chapters?.firstOrNull { it.id == key?.chapter }
+        val title = chapter?.title ?: context.applicationInfo.loadLabel(context.packageManager).toString()
+        val artist = book?.title
         val active = phase != Phase.Paused
         val icon = if (active) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
         val label = if (active) "Pause" else "Play"
@@ -57,13 +59,13 @@ internal class PlaybackMedia(private val context: Context, private val controls:
             else PendingIntent.getForegroundService(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
         session.setMetadata(MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-            .putString(MediaMetadata.METADATA_KEY_ARTIST, book.title).build())
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, artist).build())
         session.setPlaybackState(SystemState.Builder()
             .setActions(SystemState.ACTION_PLAY or SystemState.ACTION_PAUSE or SystemState.ACTION_PLAY_PAUSE)
             .setState(if (active) SystemState.STATE_PLAYING else SystemState.STATE_PAUSED,
                 SystemState.PLAYBACK_POSITION_UNKNOWN, if (active) 1f else 0f).build())
         return Notification.Builder(context, CHANNEL).setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle(title).setContentText(book.title).setContentIntent(activity)
+            .setContentTitle(title).setContentText(artist).setContentIntent(activity)
             .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0))
             .addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(context, icon), label, action).build())
             .setOnlyAlertOnce(true).setOngoing(active).build()

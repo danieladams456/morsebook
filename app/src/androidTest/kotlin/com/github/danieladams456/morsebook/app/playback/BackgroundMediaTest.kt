@@ -34,7 +34,7 @@ class BackgroundMediaTest {
     private fun mediaButton(label: String) {
         ui.waitUntil(10000) {
             automation.rootInActiveWindow?.findAccessibilityNodeInfosByText(label)?.any {
-                it.packageName == "com.android.systemui" && it.contentDescription == label &&
+                it.packageName == "com.android.systemui" && it.contentDescription?.toString() == label &&
                     it.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             } == true
         }
@@ -59,7 +59,7 @@ class BackgroundMediaTest {
         val title = "Chapter III. The Dominant Primordial Beast"
         val notices = app.getSystemService(NotificationManager::class.java)
         try {
-            ui.waitUntil(10000) { playback.state.value.historyLoaded }
+            ui.waitUntil(10000) { playback.state.value.historyStatus == HistoryStatus.Loaded }
             while (ui.onAllNodesWithText("Back").fetchSemanticsNodes().isNotEmpty()) {
                 ui.onNodeWithText("Back").performClick()
             }
@@ -102,7 +102,7 @@ class BackgroundMediaTest {
             shell("cmd statusbar expand-notifications")
             mediaButton("Play")
             ui.waitUntil(10000) { playback.state.value.phase == Phase.Playing }
-            assertEquals(SystemState.STATE_PLAYING, checkNotNull(card.playbackState).state)
+            ui.waitUntil(10000) { card.playbackState?.state == SystemState.STATE_PLAYING }
             assertEquals(saved, playback.state.value.bookmarks.getValue(key))
             ui.waitUntil(10000) { playback.state.value.audibleWord!! > saved }
             shell("cmd statusbar collapse")
