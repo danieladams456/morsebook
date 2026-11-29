@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.github.danieladams456.morsebook.app.data.Book
@@ -42,7 +43,12 @@ class MainActivity : ComponentActivity() {
 @Composable
 internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls) {
     val playbackState by playback.state.collectAsState()
-    if (!playbackState.historyLoaded) return
+    if (playbackState.historyStatus == HistoryStatus.Loading) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(Modifier.semantics { contentDescription = "Loading reading history" })
+        }
+        return
+    }
     var bookId by rememberSaveable { mutableStateOf(playbackState.selected?.book) }
     var chapterId by rememberSaveable { mutableStateOf(playbackState.selected?.chapter) }
     val book = books.find { it.id == bookId }
@@ -60,6 +66,9 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls) {
                 modifier = Modifier.padding(vertical = 16.dp),
                 style = MaterialTheme.typography.headlineMedium
             )
+            if (playbackState.historyStatus == HistoryStatus.Unavailable) {
+                Text("Reading history unavailable", style = MaterialTheme.typography.bodySmall)
+            }
             when {
                 chapter != null -> {
                     Text(chapter.title, style = MaterialTheme.typography.titleLarge)

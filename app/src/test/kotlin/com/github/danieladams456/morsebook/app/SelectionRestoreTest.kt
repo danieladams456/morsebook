@@ -27,6 +27,48 @@ class SelectionRestoreTest {
         override fun requestPlay(chapter: ChapterKey) = error("unexpected play")
     }
 
+    @Test fun startupReadsOnceOnSuccessAndRetriesOnlyOnceOnFailure() {
+        val book = Book("a", "Book", listOf(Chapter("1", "One", 2)))
+        for (failures in 0..2) {
+            var attempts = 0
+            val dao = object : ReadingDao() {
+                override fun chapters(): List<ChapterReading> {
+                    attempts++
+                    return listOf(ChapterReading("a", "1", 1))
+                }
+                override fun lastPlayed(): LastPlayed {
+                    if (attempts <= failures) error("read failed")
+                    return LastPlayed("a", "1")
+                }
+                override fun save(row: ChapterReading) = error("unexpected write")
+                override fun save(row: LastPlayed) = error("unexpected write")
+            }
+            val state = loadReading(listOf(book), dao) { error("unexpected text read") }
+            assertEquals(if (failures == 0) 1 else 2, attempts)
+            if (failures == 2) {
+                assertEquals(HistoryStatus.Unavailable, state.historyStatus)
+                ui.setContent { LibraryBrowser(listOf(book), restoredControls(state)) }
+                ui.onNodeWithText("Reading history unavailable").assertIsDisplayed()
+                ui.onNodeWithText("Book").performClick()
+                ui.onNodeWithText("One").assertIsDisplayed()
+            } else {
+                val key = ChapterKey("a", "1")
+                assertEquals(HistoryStatus.Loaded, state.historyStatus)
+                assertEquals(key, state.selected)
+                assertEquals(1, state.bookmarks[key])
+            }
+        }
+    }
+
+    @Test fun unplayableBookmarkDoesNotHideOtherProgress() {
+        val book = Book("a", "Book", listOf(Chapter("1", "One", 2), Chapter("2", "Two", 8)))
+        val history = restoreReading(listOf(book),
+            listOf(ChapterReading("a", "1", 20), ChapterReading("a", "2", 3)),
+            LastPlayed("a", "2")) { "😀" }
+        assertEquals(mapOf(ChapterKey("a", "2") to 3), history.bookmarks)
+        assertEquals(ChapterKey("a", "2"), history.selected)
+    }
+
     @Test fun freshRouteOpensLastPlayedChapterPausedWithBothIconsAndReadStatuses() {
         val last = ChapterKey("a", "2")
         val read = ChapterKey("a", "1")

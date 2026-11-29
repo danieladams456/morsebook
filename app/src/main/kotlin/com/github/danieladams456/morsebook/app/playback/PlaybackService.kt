@@ -4,7 +4,7 @@ import android.app.*
 import android.util.Log
 import androidx.room.Room
 import com.github.danieladams456.morsebook.app.BuildConfig
-import com.github.danieladams456.morsebook.app.data.restoreReading
+import com.github.danieladams456.morsebook.app.data.loadReading
 import com.github.danieladams456.morsebook.app.data.ReadingDatabase
 import android.content.Context
 import android.content.Intent
@@ -32,7 +32,7 @@ class PlaybackRuntime(
     private val context: Context,
     private val worker: java.util.concurrent.ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
 ) : PlaybackControls {
-    private val mutableState = MutableStateFlow(PlaybackState(historyLoaded = false))
+    private val mutableState = MutableStateFlow(PlaybackState(historyStatus = HistoryStatus.Loading))
     override val state: StateFlow<PlaybackState> = mutableState
     private val catalog = BundledCatalog(context.assets::open)
     private val audio = AndroidAudio(context, ::focusLost)
@@ -51,7 +51,7 @@ class PlaybackRuntime(
 
     init {
         worker.execute {
-            controller.restore(restoreReading(catalog.loadBooks(), reading.chapters(), reading.lastPlayed()) {
+            controller.restore(loadReading(catalog.loadBooks(), reading) {
                 catalog.loadChapterText(it.book, it.chapter)
             })
         }
@@ -97,12 +97,15 @@ class PlaybackRuntime(
             activeOwner = owner
             stopActiveService = stopped
             ticks = worker.scheduleWithFixedDelay({
-                controller.tick(session)
-                if (controller.state.phase == Phase.Paused) {
-                    ticks?.cancel(false)
-                    activeOwner = null
-                    stopActiveService?.invoke()
-                    stopActiveService = null
+                try {
+                    controller.tick(session)
+                } finally {
+                    if (controller.state.phase == Phase.Paused) {
+                        ticks?.cancel(false)
+                        activeOwner = null
+                        stopActiveService?.invoke()
+                        stopActiveService = null
+                    }
                 }
             }, 0, 10, TimeUnit.MILLISECONDS)
         }

@@ -4,6 +4,7 @@ import com.github.danieladams456.morsebook.*
 
 data class ChapterKey(val book: String, val chapter: String)
 enum class StartupError { FocusDenied, PlaybackFailed }
+enum class HistoryStatus { Loading, Loaded, Unavailable }
 enum class Phase { Paused, Starting, Playing }
 data class PlaybackState(
     val selected: ChapterKey? = null,
@@ -13,7 +14,7 @@ data class PlaybackState(
     val audibleWord: Int? = null,
     val startupError: StartupError? = null,
     val readChapters: Set<ChapterKey> = emptySet(),
-    val historyLoaded: Boolean = true
+    val historyStatus: HistoryStatus = HistoryStatus.Loaded
 )
 
 fun PlaybackState.progress(chapter: ChapterKey, length: Int): Float? {

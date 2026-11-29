@@ -34,6 +34,21 @@ abstract class ReadingDatabase : RoomDatabase() {
     abstract fun reading(): ReadingDao
 }
 
+internal fun loadReading(books: List<Book>, reading: ReadingDao, text: (ChapterKey) -> String): PlaybackState {
+    fun readHistory() = reading.chapters() to reading.lastPlayed()
+    val (rows, lastPlayed) = try {
+        readHistory()
+    } catch (_: RuntimeException) {
+        try {
+            readHistory()
+        } catch (failure: RuntimeException) {
+            android.util.Log.w("ReadingDatabase", "Could not load reading history after retry", failure)
+            return PlaybackState(historyStatus = HistoryStatus.Unavailable)
+        }
+    }
+    return restoreReading(books, rows, lastPlayed, text)
+}
+
 /** Reconcile history with the installed catalog before publishing the first route. */
 internal fun restoreReading(
     books: List<Book>,
@@ -51,8 +66,13 @@ internal fun restoreReading(
         val offset = row.offset
         if (offset == null) read += key
         else bookmarks[key] = if (offset in 0 until chapter.textLength) offset else {
-            DefaultMorsePcmStream(StreamOptions(text(key), DEFAULT_SAMPLE_RATE_HZ, offset.coerceAtLeast(0)))
-                .startingWordOffset ?: error("No playable word in ${chapter.id}")
+            val chapterText = try {
+                text(key)
+            } catch (_: java.io.IOException) {
+                continue
+            }
+            DefaultMorsePcmStream(StreamOptions(chapterText, DEFAULT_SAMPLE_RATE_HZ, offset.coerceAtLeast(0)))
+                .startingWordOffset ?: continue
         }
     }
     return PlaybackState(selected = last, lastPlayed = last, bookmarks = bookmarks, readChapters = read)
