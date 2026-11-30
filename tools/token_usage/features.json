@@ -1,0 +1,12 @@
+{
+  "#1": {"name": "Browse the bundled offline library", "pr": 11, "commits": ["dd380d7", "4aa4ab5"], "outcome": "merged"},
+  "#2": {"name": "Stream Morse and resume at the audible word", "pr": 12, "commits": ["cc82bbd", "eb2b8ce"], "outcome": "merged"},
+  "#3": {"name": "Persist audible reading history", "pr": 13, "commits": ["4e54f89", "2cc2806"], "outcome": "merged"},
+  "#4": {"name": "Restore the last played chapter after process loss", "pr": 14, "commits": ["09c9520", "7cdd997"], "outcome": "merged"},
+  "#5": {"name": "Control background playback from Android", "pr": 15, "commits": ["b646103", "9a86fe6"], "outcome": "merged"},
+  "#6": {"name": "Replay the audible word after CW settings change", "pr": 16, "commits": ["2dc236e", "5d60d76"], "outcome": "merged"},
+  "#7": {"name": "Restart the selected chapter", "pr": 19, "commits": ["eb675d7"], "outcome": "merged"},
+  "#8": {"name": "Mark chapters read or unread", "pr": 20, "commits": ["e4e423d"], "outcome": "merged"},
+  "#9": {"name": "Advance to the next eligible chapter", "pr": 21, "commits": ["7ccbdb7", "210ca58"], "outcome": "merged"},
+  "#10": {"name": "Run Android tests in GitHub Actions", "pr": 23, "commits": ["a7ab9e6", "9931777", "7a230eb"], "outcome": "CI PR merged"}
+}

@@ -1,0 +1,4 @@
+# Local outputs from the token usage analyzer
+usage.sqlite3
+report.md
+review.jsonl

@@ -1,0 +1,16 @@
+{"version":1,"id":"range:01a22021-c7c5-7183-b757-4411849dadc6:setup","lines":[1,32],"feature":"shared setup","note":"Goal setup and initial issue lookup are bundled with common branch preparation."}
+{"version":1,"id":"range:01a22021-c7c5-7183-b757-4411849dadc6:1","lines":[33,364],"feature":"#1","note":"From dedicated issue 1 read through the verified dd380d7 checkpoint."}
+{"version":1,"id":"range:01a22021-c7c5-7183-b757-4411849dadc6:2","lines":[365,529],"feature":"#2","note":"From issue 2 read through commit cc82bbd and issue 2 evidence."}
+{"version":1,"id":"range:01a22021-c7c5-7183-b757-4411849dadc6:3","lines":[530,796],"feature":"#3","note":"From issue 3 read through the interrupted/resumed Room work, commit 4e54f89 and evidence."}
+{"version":1,"id":"range:01a22021-c7c5-7183-b757-4411849dadc6:4","lines":[797,965],"feature":"#4","note":"Dedicated issue4 spawn through commit 09c9520 and evidence."}
+{"version":1,"id":"range:01a22021-c7c5-7183-b757-4411849dadc6:5","lines":[966,1065],"feature":"#5","note":"Dedicated issue5 spawn through commit b646103 and evidence."}
+{"version":1,"id":"range:01a22021-c7c5-7183-b757-4411849dadc6:6","lines":[1066,1232],"feature":"#6","note":"Dedicated issue6 spawn through commit 2dc236e and evidence."}
+{"version":1,"id":"range:01a22021-c7c5-7183-b757-4411849dadc6:handoff","lines":[1233,99999],"feature":"shared setup","note":"Packaging handoff covers issues 1–6."}
+{"version":1,"id":"turn:01a2201a-005a-7ac3-9782-a203405fd5b2","feature":"shared setup","note":"Designing the workflow for all stories."}
+{"version":1,"id":"turn:01a2201c-f198-7e22-af87-979b2d318d64","feature":"shared setup","note":"Drafting a multi-feature goal."}
+{"version":1,"id":"turn:01a2201f-11b1-7322-aa41-d66cb1c2c1e5","feature":"shared setup","note":"Delegation strategy for the multi-feature goal."}
+{"version":1,"id":"turn:01a228e1-9163-7303-8db8-320ae94f5fbe","feature":"unattributed","note":"Interpreting JVM and Android toolchain warnings."}
+{"version":1,"id":"turn:01a228e6-2956-7032-a68d-40c165180a81","feature":"unattributed","note":"DataStore release discussion after issue 9."}
+{"version":1,"id":"turn:01a22903-598b-78a3-9981-3dd2b7394874","feature":"unattributed","note":"Dependabot setup while starting from the issue 9 checkout."}
+{"version":1,"id":"turn:01a22904-0a5b-7043-a478-3e4cc04d76d9","feature":"unattributed","note":"Dependabot delivery."}
+{"version":1,"id":"turn:01a22904-425b-7ee1-8a1d-66dbe46e52df","feature":"unattributed","note":"Token-analysis issue drafting, after the issue 9 feature work."}

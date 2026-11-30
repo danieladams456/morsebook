@@ -12,3 +12,6 @@ Provide the user experience of top-tier audiobook apps with the advantage of a r
 
 ## Validator
 Python scripts used by the agentic loop to validate the produced audio files.
+
+## Codex token usage
+[Analyze local Codex traces](tools/token_usage/README.md) to see how token usage changes once feature testing begins.
