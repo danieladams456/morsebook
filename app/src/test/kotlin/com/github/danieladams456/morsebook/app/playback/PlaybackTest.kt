@@ -54,7 +54,7 @@ class PlaybackTest {
         player.changeSettings(settings)
         val session = player.play()
         repeat(100) { player.tick(session) }
-        assertEquals(ChapterPassage(key, text, WordRange(0, 5)), player.state.passage)
+        assertEquals(ChapterPassage(key, text, WordRange(0, 1)), player.state.passage)
         assertTrue(writes.isEmpty())
 
         for ((previous, next) in positions.zipWithNext()) {
@@ -493,7 +493,7 @@ class PlaybackTest {
         player.tick(session)
         track.head = 1
         player.tick(session)
-        assertEquals(history.copy(startupError = StartupError.PlaybackFailed, passage = ChapterPassage(key, text, WordRange(0, 5))), player.state)
+        assertEquals(history.copy(startupError = StartupError.PlaybackFailed, passage = ChapterPassage(key, text, WordRange(0, 1))), player.state)
         assertTrue(writes.isEmpty())
         assertEquals("close", track.events.last())
         assertEquals(1, abandoned)

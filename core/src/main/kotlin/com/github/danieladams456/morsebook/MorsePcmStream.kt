@@ -21,8 +21,8 @@ data class SynthesisOptions(val wpm: Int, val toneHz: Int) {
     }
 }
 
-/** A playable word's highlight range in original UTF-16 offsets, including trailing
- * separators up to the next playable word or the end of the text. [frameOffset] marks
+/** A word's range in original UTF-16 offsets, including straight or curly apostrophes between ASCII letters.
+ * The range starts at the first character and ends just past the last. [frameOffset] marks
  * its first frame relative to this read, independent of the destination slice.
  */
 data class WordPosition(val sourceStart: Int, val sourceEndExclusive: Int, val frameOffset: Int)

@@ -9,22 +9,31 @@ private val codes = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".toList().zip(
     ".- -... -.-. -.. . ..-. --. .... .. .--- -.- .-.. -- -. --- .--. --.- .-. ... - ..- ...- .-- -..- -.-- --.. ----- .---- ..--- ...-- ....- ..... -.... --... ---.. ----.".split(' ')
 ).toMap()
 
+private fun Char?.isAsciiLetter() = this != null && (this in 'A'..'Z' || this in 'a'..'z')
+
 class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
-    private data class Word(val sourceOffset: Int, val messageOffset: Int)
+    private data class Word(val sourceOffset: Int, var sourceEndExclusive: Int, val messageOffset: Int)
 
     private val sampleRateHz = options.sampleRateHz
-    private val sourceLength = options.text.length
     private val words = mutableListOf<Word>()
     private val message = buildString {
-        var separated = false
-        for ((sourceOffset, c) in options.text.withIndex()) {
-            if (c.isWhitespace()) separated = isNotEmpty()
+        val text = options.text
+        var word: Word? = null
+        for ((offset, c) in text.withIndex()) {
             val key = if (c in 'a'..'z') c.uppercaseChar() else c
             if (key in codes) {
-                if (separated) append(' ')
-                if (separated || isEmpty()) words.add(Word(sourceOffset, length))
+                if (word == null) {
+                    if (isNotEmpty()) append(' ')
+                    word = Word(offset, offset + 1, length)
+                    words.add(word)
+                } else {
+                    word.sourceEndExclusive = offset + 1
+                }
                 append(key)
-                separated = false
+            } else {
+                val joinsLetters = (c == '\'' || c == '’') &&
+                    text.getOrNull(offset - 1).isAsciiLetter() && text.getOrNull(offset + 1).isAsciiLetter()
+                if (!joinsLetters) word = null
             }
         }
     }
@@ -60,8 +69,7 @@ class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
                 if (next == message.length) return false
                 val word = words.getOrNull(nextWord)
                 if (word != null && word.messageOffset == next) {
-                    val end = words.getOrNull(nextWord + 1)?.sourceOffset ?: sourceLength
-                    starts.add(WordPosition(word.sourceOffset, end, frameOffset))
+                    starts.add(WordPosition(word.sourceOffset, word.sourceEndExclusive, frameOffset))
                     nextWord++
                 }
                 unitSamples = sampleRateHz * 1.2 / options.wpm

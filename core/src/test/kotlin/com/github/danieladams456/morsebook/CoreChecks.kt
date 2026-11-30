@@ -10,11 +10,11 @@ class CoreChecks {
         val first = text.indexOf("Alpha")
         val last = text.indexOf("Beta")
         for ((offset, expected) in listOf(
-            0 to WordPosition(first, last, 0),
-            first + 2 to WordPosition(first, last, 0),
-            last - 1 to WordPosition(first, last, 0),
-            last to WordPosition(last, text.length, 0),
-            text.length + 10 to WordPosition(last, text.length, 0)
+            0 to WordPosition(first, first + "Alpha".length, 0),
+            first + 2 to WordPosition(first, first + "Alpha".length, 0),
+            last - 1 to WordPosition(first, first + "Alpha".length, 0),
+            last to WordPosition(last, last + "Beta".length, 0),
+            text.length + 10 to WordPosition(last, last + "Beta".length, 0)
         )) {
             val source = StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ, offset)
             val preview = DefaultMorsePcmStream(source).read(options, ShortArray(1))
@@ -23,6 +23,45 @@ class CoreChecks {
         }
         val empty = DefaultMorsePcmStream(StreamOptions("😀 !", DEFAULT_SAMPLE_RATE_HZ))
         check(empty.read(options, ShortArray(1)) == ReadResult(0, emptyList()))
+    }
+
+    @org.junit.Test
+    fun hyphenSplitsHighlightsAndTrailingPunctuationStaysOutsideTheRange() {
+        val text = "one-two.\""
+        val stream = DefaultMorsePcmStream(StreamOptions(text, 8000))
+        val positions = stream.read(options, ShortArray(32000)).wordPositions
+        check(positions.map { text.substring(it.sourceStart, it.sourceEndExclusive) } == listOf("one", "two"))
+        check(positions.first().frameOffset == 0 && positions.last().frameOffset > 0)
+
+        val resumed = DefaultMorsePcmStream(StreamOptions(text, 8000, text.indexOf('w')))
+        check(resumed.read(options, ShortArray(1)) == ReadResult(1, listOf(WordPosition(4, 7, 0))))
+    }
+
+    @org.junit.Test
+    fun internalApostrophesJoinLettersForAudioHighlightAndResume() {
+        for (apostrophe in listOf("'", "’")) {
+            val word = "don${apostrophe}t"
+            val text = "'$word'"
+            check(render(text, 4096).contentEquals(render("DONT", 4096)))
+            val expected = WordPosition(1, 1 + word.length, 0)
+            val stream = DefaultMorsePcmStream(StreamOptions(text, 8000))
+            check(stream.read(options, ShortArray(32000)).wordPositions == listOf(expected))
+            for (offset in 1..text.lastIndex) {
+                val resumed = DefaultMorsePcmStream(StreamOptions(text, 8000, offset))
+                check(resumed.read(options, ShortArray(1)) == ReadResult(1, listOf(expected)))
+            }
+        }
+    }
+
+    @org.junit.Test
+    fun separatorRunsGiveOneWordGapAndOnlyLettersCanJoinAcrossAnApostrophe() {
+        val expected = render("E T", 4096)
+        for (separator in listOf("-", "...  ", "😀", "''", " ’", "' ")) {
+            check(render("--E${separator}T!!", 257).contentEquals(expected))
+        }
+        for (text in listOf("3'4", "E’4", "3'T")) {
+            check(render(text, 257).contentEquals(render("${text.first()} ${text.last()}", 4096)))
+        }
     }
 
     private fun render(text: String, size: Int): ShortArray {
@@ -52,7 +91,7 @@ class CoreChecks {
 
     @org.junit.Test
     fun readsAreContinuousAcrossBufferSlices() {
-        check(render("AE T", 4096).contentEquals(render(" a!e \t t ", 257)))
+        check(render("A E T", 4096).contentEquals(render(" a!e \t t ", 257)))
         check(render(" ? ", 1).isEmpty())
     }
 
@@ -91,7 +130,7 @@ class CoreChecks {
         val stream = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
         val halfSecond = ShortArray(DEFAULT_SAMPLE_RATE_HZ / 2)
         check(stream.read(options, halfSecond) ==
-            ReadResult(halfSecond.size, listOf(WordPosition(0, 5, 0))))
+            ReadResult(halfSecond.size, listOf(WordPosition(0, 4, 0))))
 
         repeat(2) {
             halfSecond.fill(0)
@@ -112,11 +151,13 @@ class CoreChecks {
         val second = text.lastIndexOf('E')
         val third = text.lastIndexOf('T')
         val stream = DefaultMorsePcmStream(StreamOptions(text, 48000))
-        val prefix = ShortArray(14 * unit)
-        check(stream.read(options, prefix) == ReadResult(prefix.size, listOf(WordPosition(first, second, 0))))
+        val prefix = ShortArray(18 * unit)
+        check(stream.read(options, prefix) == ReadResult(prefix.size, listOf(
+            WordPosition(first, first + 1, 0), WordPosition(first + 2, first + 3, 8 * unit)
+        )))
         val tail = ShortArray(12 * unit + 2)
         check(stream.read(options, tail, 1, 0) == ReadResult(0, emptyList()))
-        val expected = ReadResult(11 * unit, listOf(WordPosition(second, third, 0), WordPosition(third, text.length, 8 * unit)))
+        val expected = ReadResult(11 * unit, listOf(WordPosition(second, second + 1, 0), WordPosition(third, third + 1, 8 * unit)))
         check(stream.read(options, tail, 1) == expected)
         check(stream.read(options, tail) == ReadResult(0, emptyList()))
         val resumed = DefaultMorsePcmStream(StreamOptions(text, 48000, textStartOffset = second + 1))
