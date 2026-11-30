@@ -21,6 +21,8 @@ import com.github.danieladams456.morsebook.app.data.BundledCatalog
 
 import com.github.danieladams456.morsebook.app.playback.*
 
+private const val TONE_STEP_HZ = 10
+
 class MainActivity : ComponentActivity() {
     private companion object {
         // Activity recreation keeps the route. A new process must initialize it from Room.
@@ -96,7 +98,7 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls) {
                     SettingControl("CW speed", "${settings.wpm} WPM", settings.wpm > 5, settings.wpm < 100,
                         { playback.adjustSettings(wpmDelta = -1) }, { playback.adjustSettings(wpmDelta = 1) })
                     SettingControl("Tone", "${settings.toneHz} Hz", settings.toneHz > 300, settings.toneHz < 1200,
-                        { playback.adjustSettings(toneDelta = -50) }, { playback.adjustSettings(toneDelta = 50) })
+                        { playback.adjustSettings(toneDelta = -TONE_STEP_HZ) }, { playback.adjustSettings(toneDelta = TONE_STEP_HZ) })
                 }
                 book != null -> Column(Modifier.verticalScroll(bookScroll)) {
                     book.chapters.forEach { item ->

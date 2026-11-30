@@ -206,6 +206,6 @@ class SelectionRestoreTest {
         ui.onNodeWithText("Tone 500 Hz").assertIsDisplayed()
         ui.onNodeWithContentDescription("Increase CW speed").performClick()
         ui.onNodeWithContentDescription("Decrease Tone").performClick()
-        assertEquals(listOf("select 5", "adjust 1 0", "adjust 0 -50"), commands)
+        assertEquals(listOf("select 5", "adjust 1 0", "adjust 0 -10"), commands)
     }
 }
