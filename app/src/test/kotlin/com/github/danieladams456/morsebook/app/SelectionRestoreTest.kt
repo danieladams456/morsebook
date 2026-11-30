@@ -22,10 +22,12 @@ class SelectionRestoreTest {
 
     private fun restoredControls(
         history: PlaybackState,
+        probe: suspend (ChapterKey, Int) -> ChapterPassage = { chapter, _ -> ChapterPassage(chapter, "A", WordRange(0, 1)) },
         onRestart: () -> Unit = { error("unexpected restart") },
         onNext: (PlaybackState, ChapterKey) -> PlaybackState = { _, _ -> error("unexpected next") },
         edit: (PlaybackState, ChapterKey, Boolean) -> PlaybackState = { _, _, _ -> error("unexpected reading edit") }
     ) = object : PlaybackControls {
+        override suspend fun preview(chapter: ChapterKey, offset: Int) = probe(chapter, offset)
         override val state = MutableStateFlow(history)
         override fun select(chapter: ChapterKey) = error("unexpected selection")
         override fun adjustSettings(wpmDelta: Int, toneDelta: Int) = error("unexpected edit")
@@ -100,6 +102,61 @@ class SelectionRestoreTest {
         ui.onNode(hasText("Two") and hasContentDescription("Last played")).assertExists()
         ui.onNodeWithText("Back").performClick()
         ui.onNode(hasText("Book") and hasContentDescription("Last played")).assertExists()
+    }
+
+    @Test fun restoredPreviewAndLiveRangesShowSixLinesAnchoredOnTheWordStart() {
+        val chapter = ChapterKey("a", "1")
+        val source = (0..9).joinToString("\n") { "Line $it" }
+        val book = Book("a", "Book", listOf(Chapter("1", "One", source.length)))
+        val offset = source.indexOf("Line 4") + 1
+        val history = PlaybackState(selected = chapter, bookmarks = mapOf(chapter to offset))
+        var probes = 0
+        val controls = restoredControls(history, probe = { key, requested ->
+            probes++
+            assertEquals(chapter, key)
+            assertEquals(offset, requested)
+            previewPassage(key, source, requested, history.settings)
+        })
+        ui.setContent { LibraryBrowser(listOf(book), controls) }
+        fun window(from: Int, until: Int) = ui.onNodeWithText(
+            source.substring(source.indexOf("Line $from"), if (until == 10) source.length else source.indexOf("Line $until"))
+        )
+        window(2, 8).assertIsDisplayed()
+        assertEquals(history, controls.state.value)
+        for ((line, first) in listOf(0 to 0, 2 to 0, 3 to 1, 9 to 4)) {
+            val start = source.indexOf("Line $line")
+            ui.runOnIdle {
+                controls.state.value = history.copy(phase = Phase.Playing,
+                    passage = ChapterPassage(chapter, source, WordRange(start, minOf(start + 10, source.length))))
+            }
+            window(first, first + 6).assertIsDisplayed()
+        }
+        assertEquals(1, probes)
+    }
+
+    @Test fun latePreviewsCannotReplaceANewSelectionOrItsLiveRange() {
+        val one = ChapterKey("a", "1")
+        val two = ChapterKey("a", "2")
+        val book = Book("a", "Book", listOf(Chapter("1", "One", 8), Chapter("2", "Two", 8)))
+        val pending = mutableMapOf<ChapterKey, kotlinx.coroutines.CompletableDeferred<ChapterPassage>>()
+        val controls = restoredControls(PlaybackState(selected = one), probe = { key, _ ->
+            val result = kotlinx.coroutines.CompletableDeferred<ChapterPassage>()
+            pending[key] = result
+            result.await()
+        }, onNext = { state, _ -> state.copy(selected = two) })
+        ui.setContent { LibraryBrowser(listOf(book), controls) }
+        ui.onNodeWithText("Next").performClick()
+        ui.runOnIdle {
+            pending.getValue(one).complete(ChapterPassage(one, "Old chapter", WordRange(0, 4)))
+            controls.state.value = PlaybackState(selected = two, phase = Phase.Playing,
+                passage = ChapterPassage(two, "Live chapter", WordRange(0, 5)))
+        }
+        ui.runOnIdle {
+            pending.getValue(two).complete(ChapterPassage(two, "Late preview", WordRange(0, 5)))
+        }
+        ui.onNodeWithText("Live chapter").assertIsDisplayed()
+        ui.onNodeWithText("Old chapter").assertDoesNotExist()
+        ui.onNodeWithText("Late preview").assertDoesNotExist()
     }
 
     @Test fun removedLastChapterDoesNotRestoreSelectionOrOrphanedIcon() {
@@ -179,6 +236,7 @@ class SelectionRestoreTest {
         val last = ChapterKey("a", "2")
         val commands = mutableListOf<String>()
         val controls = object : PlaybackControls {
+            override suspend fun preview(chapter: ChapterKey, offset: Int) = error("unexpected preview")
             override val state = MutableStateFlow(PlaybackState(lastPlayed = last,
                 bookmarks = mapOf(last to 7)))
             override fun select(chapter: ChapterKey) { commands += "select ${chapter.chapter}" }

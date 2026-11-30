@@ -4,6 +4,27 @@ class CoreChecks {
     private val options = SynthesisOptions(DEFAULT_WPM, DEFAULT_TONE_HZ)
     private val unit = 2880
 
+    @org.junit.Test
+    fun oneFramePreviewMatchesFirstNormalReadAtRequestedBookmark() {
+        val text = "😀 ! Alpha,  — Beta! "
+        val first = text.indexOf("Alpha")
+        val last = text.indexOf("Beta")
+        for ((offset, expected) in listOf(
+            0 to WordPosition(first, last, 0),
+            first + 2 to WordPosition(first, last, 0),
+            last - 1 to WordPosition(first, last, 0),
+            last to WordPosition(last, text.length, 0),
+            text.length + 10 to WordPosition(last, text.length, 0)
+        )) {
+            val source = StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ, offset)
+            val preview = DefaultMorsePcmStream(source).read(options, ShortArray(1))
+            check(preview == ReadResult(1, listOf(expected)))
+            check(DefaultMorsePcmStream(source).read(options, ShortArray(8192)).wordPositions.first() == expected)
+        }
+        val empty = DefaultMorsePcmStream(StreamOptions("😀 !", DEFAULT_SAMPLE_RATE_HZ))
+        check(empty.read(options, ShortArray(1)) == ReadResult(0, emptyList()))
+    }
+
     private fun render(text: String, size: Int): ShortArray {
         val stream = DefaultMorsePcmStream(StreamOptions(text, 48000))
         val buffer = ShortArray(size + 2) { -123 }

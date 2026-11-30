@@ -29,6 +29,7 @@ class MorseApplication : Application() {
 }
 
 interface PlaybackControls {
+    suspend fun preview(chapter: ChapterKey, offset: Int): ChapterPassage
     fun setRead(chapter: ChapterKey, read: Boolean)
     val state: StateFlow<PlaybackState>
     fun select(chapter: ChapterKey)
@@ -81,6 +82,11 @@ class PlaybackRuntime internal constructor(
     private fun focusLost(focus: android.media.AudioFocusRequest) {
         worker.execute { if (audio.owns(focus)) controller.pause() }
     }
+
+    override suspend fun preview(chapter: ChapterKey, offset: Int): ChapterPassage =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            previewPassage(chapter, catalog.loadChapterText(chapter.book, chapter.chapter), offset, state.value.settings)
+        }
 
     override fun select(chapter: ChapterKey) {
         request.incrementAndGet()
