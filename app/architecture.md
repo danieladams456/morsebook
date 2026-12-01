@@ -72,7 +72,7 @@ The worker calls `read` with its existing PCM buffer. The returned `ReadResult` 
 
 The worker adds the read’s starting frame to each reported frame offset. The latest start crossed by the playback head supplies the bookmark, even halfway through a read. A read can contain several word starts or continue a long word without introducing a new one.
 
-For highlighting, each word supplies the half-open UTF-16 range `[sourceStart, sourceEndExclusive)`. The exclusive end is the next playable word’s source start, or the chapter text length for the final word. This includes intervening punctuation and whitespace and is available as soon as the word begins.
+For highlighting, each word supplies the half-open UTF-16 range `[sourceStart, sourceEndExclusive)`. The range covers the printed word, including any straight or curly apostrophe directly between ASCII letters. Playback skips that apostrophe and uses the usual letter gap. Any other run of unplayable characters between words produces one seven-unit gap. [Word definition](../GLOSSARY.md#language)
 
 ## Implementation references and checks
 

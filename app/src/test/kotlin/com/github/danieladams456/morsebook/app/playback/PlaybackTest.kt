@@ -46,6 +46,32 @@ class PlaybackTest {
         }, reading = reading, lookupBook = { book }
     )
 
+    @Test fun displayAdvancesOnlyAfterEachFirstFrameAndPauseSavesItsStart() {
+        track.bufferSizeFrames = 100000
+        val positions = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+            .read(settings, ShortArray(track.bufferSizeFrames)).wordPositions
+        player.select(key)
+        player.changeSettings(settings)
+        val session = player.play()
+        repeat(100) { player.tick(session) }
+        assertEquals(ChapterPassage(key, text, WordRange(0, 1)), player.state.passage)
+        assertTrue(writes.isEmpty())
+
+        for ((previous, next) in positions.zipWithNext()) {
+            track.head = next.frameOffset
+            player.tick(session)
+            assertEquals(WordRange(previous.sourceStart, previous.sourceEndExclusive), player.state.passage?.word)
+            track.head++
+            player.tick(session)
+            assertEquals(WordRange(next.sourceStart, next.sourceEndExclusive), player.state.passage?.word)
+            assertEquals(0, player.state.bookmarks[key])
+        }
+        val last = player.state.passage
+        player.pause()
+        assertEquals(last, player.state.passage)
+        assertEquals(positions.last().sourceStart, player.state.bookmarks[key])
+    }
+
     @Test fun pauseAndResumeUseWordTwoWhileThreeWordsAreQueued() {
         val reference = ShortArray(100000)
         val render = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
@@ -467,7 +493,7 @@ class PlaybackTest {
         player.tick(session)
         track.head = 1
         player.tick(session)
-        assertEquals(history.copy(startupError = StartupError.PlaybackFailed), player.state)
+        assertEquals(history.copy(startupError = StartupError.PlaybackFailed, passage = ChapterPassage(key, text, WordRange(0, 1))), player.state)
         assertTrue(writes.isEmpty())
         assertEquals("close", track.events.last())
         assertEquals(1, abandoned)

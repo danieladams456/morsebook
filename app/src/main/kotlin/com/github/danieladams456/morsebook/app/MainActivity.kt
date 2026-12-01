@@ -99,6 +99,10 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls) {
                         { playback.adjustSettings(wpmDelta = -1) }, { playback.adjustSettings(wpmDelta = 1) })
                     SettingControl("Tone", "${settings.toneHz} Hz", settings.toneHz > 300, settings.toneHz < 1200,
                         { playback.adjustSettings(toneDelta = -TONE_STEP_HZ) }, { playback.adjustSettings(toneDelta = TONE_STEP_HZ) })
+                    if (selected) {
+                        Spacer(Modifier.height(8.dp))
+                        ChapterTextPane(key, playbackState, playback)
+                    }
                 }
                 book != null -> Column(Modifier.verticalScroll(bookScroll)) {
                     book.chapters.forEach { item ->

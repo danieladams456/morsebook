@@ -11,7 +11,7 @@
 
 Scrubbing within a chapter is out of scope for the MVP, including through Android’s system media controls. Revisit the `MorsePcmStream` interface when adding scrubbing.
 
-1. Progress tracks the word the listener is hearing. The Book screen computes the progress fraction for display from that word’s starting offset and the chapter text length. Playback ignores unsupported characters. If paused mid-word, playback resumes from the beginning of that word.
+1. Progress tracks the word the listener is hearing. The Book screen computes the progress fraction for display from that word’s starting offset and the chapter text length. Playback inserts one word gap for each run of separators between words. If paused mid-word, playback resumes from the beginning of that word.
 2. A chapter can be unread, partially read, or read. Starting an unread chapter or replaying a read chapter makes it partially read.
 3. Long-press an unread or partially read chapter and choose “Mark as read” to mark it finished. Long-press a read chapter and choose “Mark as unread” to mark it unread again. Marking the playing chapter as read pauses playback and keeps that chapter selected. Changing the status of any other chapter leaves playback uninterrupted.
 4. Selecting a different chapter from the list pauses any active playback and leaves the newly selected chapter paused until the user taps Play. Both chapters keep their reading status. Opening the chapter already playing leaves playback uninterrupted.
@@ -29,5 +29,5 @@ All MVP state stays on the device.  There is no server-side system.
 
 ## Long Term Vision
 1. A Now Playing bar at the bottom is persistent across all other screens except for the full-screen Now Playing view.  Tapping it navigates to the Now Playing screen.
-2. As a stretch goal, Now Playing highlights the chapter text from the audible word’s start up to the next playable word’s start, or to the end of the chapter for the final word.
+2. Now Playing highlights the whole audible word as printed. For example, `don’t` has one highlight and plays as `DONT`. In `one-two`, the highlight moves from `one` to `two` when the second word becomes audible.
 3. A content search screen allows searching for and downloading new books from Project Gutenberg
