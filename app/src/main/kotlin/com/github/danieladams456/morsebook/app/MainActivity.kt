@@ -78,6 +78,16 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls) {
                 chapter != null -> Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(chapter.title, style = MaterialTheme.typography.titleLarge)
                     val key = ChapterKey(book.id, chapter.id)
+                    val progress = when {
+                        key in playbackState.readChapters -> 1f
+                        chapter.textLength > 0 -> playbackState.progress(key, chapter.textLength) ?: 0f
+                        else -> 0f
+                    }
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        drawStopIndicator = {}
+                    )
                     val selected = playbackState.selected == key
                     val active = selected && playbackState.phase != Phase.Paused
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -149,7 +159,9 @@ private fun BrowseRow(title: String, lastPlayed: Boolean, progress: Float? = nul
         headlineContent = { Text(title) },
         supportingContent = when {
             read -> ({ Text("✓", Modifier.semantics { contentDescription = "Read" }) })
-            progress != null -> ({ LinearProgressIndicator(progress = { progress }) })
+            progress != null -> ({
+                LinearProgressIndicator(progress = { progress }, drawStopIndicator = {})
+            })
             else -> null
         },
         trailingContent = if (lastPlayed) ({
