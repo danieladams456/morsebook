@@ -72,7 +72,7 @@ jobs:
           echo "ccc536679ed35e3a84b7e9e5c364f2371204c291fb331fec8c00e3e496dda5ff  $RUNNER_TEMP/maestro.zip" | sha256sum --check
           unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP/maestro-cli"
           ./gradlew :app:installDebug
-          "$RUNNER_TEMP/maestro-cli/maestro/bin/maestro" test --format junit --output build/maestro.xml .maestro/
+          "$RUNNER_TEMP/maestro-cli/maestro/bin/maestro" test --format junit --output build/maestro.xml --debug-output build/maestro-debug .maestro/
 
       - name: Upload test results
         if: ${{ !cancelled() }}
@@ -84,4 +84,5 @@ jobs:
             app/build/outputs/androidTest-results/
             build/validator/
             build/maestro.xml
+            build/maestro-debug/
             ${{ runner.temp }}/emulator.log
