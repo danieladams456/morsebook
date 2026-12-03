@@ -8,6 +8,18 @@ plugins {
 android {
     namespace = "com.github.danieladams456.morsebook.app"
     compileSdk = 36
+
+    val uploadStorePath = providers.gradleProperty("morsebookUploadStoreFile").orNull
+    if (uploadStorePath != null) {
+        val uploadSigning = signingConfigs.create("release") {
+            storeFile = file(uploadStorePath)
+            storePassword = providers.gradleProperty("morsebookUploadStorePassword").get()
+            keyAlias = providers.gradleProperty("morsebookUploadKeyAlias").get()
+            keyPassword = providers.gradleProperty("morsebookUploadKeyPassword").get()
+        }
+        buildTypes.getByName("release").signingConfig = uploadSigning
+    }
+
     defaultConfig {
         applicationId = "com.github.danieladams456.morsebook"
         minSdk = 26
