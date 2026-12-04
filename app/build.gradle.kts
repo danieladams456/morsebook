@@ -7,7 +7,11 @@ plugins {
 
 android {
     namespace = "com.github.danieladams456.morsebook.app"
-    compileSdk = 36
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     val uploadStorePath = providers.gradleProperty("morsebookUploadStoreFile").orNull
     if (uploadStorePath != null) {
@@ -42,21 +46,21 @@ android {
 }
 
 dependencies {
-    implementation("androidx.datastore:datastore-preferences:1.3.0")
+    implementation(libs.androidx.datastore.preferences)
     implementation(libs.room.runtime)
     ksp(libs.room.compiler)
     implementation(project(":core"))
     implementation(libs.kotlinx.serialization.json)
-    implementation(platform("androidx.compose:compose-bom:2025.09.01"))
-    implementation("androidx.activity:activity-compose:1.10.1")
-    implementation("androidx.compose.material3:material3")
-    debugImplementation("androidx.compose.ui:ui-test-manifest")
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.compose.material3)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
     testImplementation(libs.kotlin.test.junit)
-    testImplementation("androidx.compose.ui:ui-test-junit4")
-    testImplementation("org.robolectric:robolectric:4.18.1")
-    androidTestImplementation(platform("androidx.compose:compose-bom:2025.09.01"))
-    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
-    androidTestImplementation("androidx.test:runner:1.6.2")
-    androidTestImplementation("androidx.test:core-ktx:1.6.1")
-    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    testImplementation(libs.robolectric)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.core.ktx)
+    androidTestImplementation(libs.androidx.test.ext.junit)
 }
