@@ -20,4 +20,18 @@ class CliChecks {
             Files.delete(output)
         }
     }
+
+    @org.junit.Test
+    fun bufferBoundariesDoNotChangeMultiwordAudio() {
+        val output = Files.createTempFile("cli-check", ".wav")
+        try {
+            val args = arrayOf("--text", "AE T", "--output", output.toString(), "--wpm", "23", "--tone-hz", "613")
+            render(args + arrayOf("--buffer-size", "100000"))
+            val whole = Files.readAllBytes(output)
+            render(args + arrayOf("--buffer-size", "257"))
+            check(Files.readAllBytes(output).contentEquals(whole))
+        } finally {
+            Files.delete(output)
+        }
+    }
 }
