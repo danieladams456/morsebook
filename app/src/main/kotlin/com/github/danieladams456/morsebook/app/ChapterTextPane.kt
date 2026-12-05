@@ -3,6 +3,7 @@ package com.github.danieladams456.morsebook.app
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -10,8 +11,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.semantics
@@ -44,14 +47,15 @@ internal fun ChapterTextPane(chapter: ChapterKey, state: PlaybackState, playback
     }
     val passage = live ?: preview
     if (passage != null) {
-        key(chapter) { PassageWindow(passage) }
+        key(chapter) { PassageWindow(passage) { playback.seek(chapter, it) } }
     } else if (failed) {
         Text("Couldn’t load chapter text.")
     }
 }
 
 @Composable
-private fun PassageWindow(passage: ChapterPassage) {
+private fun PassageWindow(passage: ChapterPassage, seek: (Int) -> Unit) {
+    val onSeek by rememberUpdatedState(seek)
     val measurer = rememberTextMeasurer(cacheSize = 0)
     val typography = MaterialTheme.typography.bodyLarge
     val foreground = MaterialTheme.colorScheme.onSurface
@@ -82,7 +86,12 @@ private fun PassageWindow(passage: ChapterPassage) {
                 previous = first
                 if (adjacent) scroll.animateTo(top, tween(120)) else scroll.snapTo(top)
             }
-            Canvas(Modifier.fillMaxWidth().height(height).semantics { text = visibleText }) {
+            Canvas(Modifier.fillMaxWidth().height(height).semantics { text = visibleText }
+                .pointerInput(layout) {
+                    detectTapGestures { tap ->
+                        onSeek(layout.getOffsetForPosition(Offset(tap.x, tap.y + scroll.value)))
+                    }
+                }) {
                 clipRect {
                     translate(top = -scroll.value) {
                         if (path != null) drawPath(path, highlight)

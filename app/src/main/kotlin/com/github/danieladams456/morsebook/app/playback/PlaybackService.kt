@@ -3,6 +3,13 @@ package com.github.danieladams456.morsebook.app.playback
 import android.app.*
 import com.github.danieladams456.morsebook.app.data.PlaybackSettings
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.util.Log
 import androidx.room.Room
 import com.github.danieladams456.morsebook.app.BuildConfig
@@ -15,6 +22,7 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
 import com.github.danieladams456.morsebook.app.data.BundledCatalog
+import com.github.danieladams456.morsebook.SynthesisOptions
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.util.concurrent.Executors
@@ -22,7 +30,6 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
-import java.io.IOException
 
 class MorseApplication : Application() {
     val playback by lazy { PlaybackRuntime(this) }
@@ -36,6 +43,7 @@ interface PlaybackControls {
     fun requestPlay(chapter: ChapterKey)
     fun pause()
     fun next(source: ChapterKey)
+    fun seek(chapter: ChapterKey, sourceOffset: Int)
     fun restart()
     fun adjustSettings(wpmDelta: Int = 0, toneDelta: Int = 0)
 }
@@ -43,7 +51,8 @@ interface PlaybackControls {
 class PlaybackRuntime internal constructor(
     private val context: Context,
     private val worker: ScheduledExecutorService,
-    private val settings: PlaybackSettings
+    private val settings: PlaybackSettings,
+    audioDevice: AudioDevice? = null
 ) : PlaybackControls {
     constructor(
         context: Context,
@@ -57,9 +66,11 @@ class PlaybackRuntime internal constructor(
     private val books by lazy { catalog.loadBooks() }
     private var tickSession = 0L
     private val audio = AndroidAudio(context, ::focusLost)
+    private val playbackDispatcher = worker.asCoroutineDispatcher()
+    private val pendingSettings = Channel<SynthesisOptions>(Channel.CONFLATED)
     private val database = Room.databaseBuilder(context, ReadingDatabase::class.java, "reading.db").build()
     private val reading = database.reading()
-    private val controller = PlaybackController({ catalog.loadChapterText(it.book, it.chapter) }, audio, reading,
+    private val controller = PlaybackController({ catalog.loadChapterText(it.book, it.chapter) }, audioDevice ?: audio, reading,
         lookupBook = { id -> books.find { it.id == id } },
         onCommit = { kind, session, head, offset ->
             if (BuildConfig.DEBUG) Log.d("MorseCheckpoint", "$kind session=$session head=$head offset=$offset")
@@ -72,6 +83,21 @@ class PlaybackRuntime internal constructor(
     private val request = AtomicLong()
 
     init {
+        // The runtime belongs to the application, so service teardown cannot cancel a save.
+        CoroutineScope(Dispatchers.IO).launch {
+            for (pair in pendingSettings) {
+                try {
+                    settings.save(pair)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Log.w("PlaybackRuntime", "Couldn’t save playback settings", error)
+                    Handler(Looper.getMainLooper()).post {
+                        Toast.makeText(context, "Settings couldn’t be saved", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
         worker.execute {
             controller.restore(loadReading(books, reading) {
                 catalog.loadChapterText(it.book, it.chapter)
@@ -84,9 +110,7 @@ class PlaybackRuntime internal constructor(
     }
 
     override suspend fun preview(chapter: ChapterKey, offset: Int): ChapterPassage =
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            previewPassage(chapter, catalog.loadChapterText(chapter.book, chapter.chapter), offset, state.value.settings)
-        }
+        withContext(playbackDispatcher) { controller.preview(chapter, offset) }
 
     override fun select(chapter: ChapterKey) {
         request.incrementAndGet()
@@ -127,15 +151,8 @@ class PlaybackRuntime internal constructor(
             val updated = old.copy(wpm = (old.wpm + wpmDelta).coerceIn(5, 100),
                 toneHz = (old.toneHz + toneDelta).coerceIn(300, 1200))
             if (updated != old) {
-                tickSession = controller.changeSettings(updated)
-                try {
-                    runBlocking { settings.save(updated) }
-                } catch (error: IOException) {
-                    Log.w("PlaybackRuntime", "Couldn’t save playback settings", error)
-                    Handler(Looper.getMainLooper()).post {
-                        Toast.makeText(context, "Settings couldn’t be saved", Toast.LENGTH_SHORT).show()
-                    }
-                }
+                controller.changeSettings(updated)
+                pendingSettings.trySend(updated)
             }
         }
     }
@@ -158,6 +175,10 @@ class PlaybackRuntime internal constructor(
     override fun restart() {
         request.incrementAndGet()
         worker.execute { tickSession = controller.restart() }
+    }
+
+    override fun seek(chapter: ChapterKey, sourceOffset: Int) {
+        worker.execute { tickSession = controller.seek(chapter, sourceOffset) }
     }
 
     fun start(ticket: Long, chapter: ChapterKey?, owner: PlaybackService, stopped: () -> Unit) {

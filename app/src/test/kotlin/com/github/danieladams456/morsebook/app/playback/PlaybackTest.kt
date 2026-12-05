@@ -18,6 +18,7 @@ class PlaybackTest {
     private var rejectStart = false
     private var rejectRead = false
     private var abandoned = 0
+    private var opens = 0
     private val track = FakeOutput()
     private val writes = mutableListOf<Triple<String, ChapterKey, Int>>()
     private val readEdits = mutableListOf<Pair<ChapterKey, Boolean>>()
@@ -41,6 +42,7 @@ class PlaybackTest {
             override fun abandonFocus() { abandoned++ }
             override fun open(): PcmOutput {
                 check(!brokenOutput)
+                opens++
                 return track.apply { head = 0; accepted.clear() }
             }
         }, reading = reading, lookupBook = { book }
@@ -97,26 +99,73 @@ class PlaybackTest {
         assertEquals(reference.drop(render.wordPositions[1].frameOffset).take(track.accepted.size), track.accepted)
     }
 
-    @Test fun midWordEditsRebuildFromAudibleBookmarkAndDiscardQueuedTail() {
-        for (edited in listOf(SynthesisOptions(25, 500), SynthesisOptions(20, 700))) {
-            val defaults = SynthesisOptions(DEFAULT_WPM, DEFAULT_TONE_HZ)
-            player.restore(PlaybackState(selected = key))
-            val original = player.play()
-            repeat(100) { player.tick(original) }
-            val old = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
-                .read(defaults, ShortArray(100000))
-            assertTrue(track.accepted.size > old.wordPositions[2].frameOffset)
-            track.head = old.wordPositions[1].frameOffset + 500
-            val rebuilt = player.changeSettings(edited)
-            assertEquals(Triple("pause", key, 5), writes.last())
-            assertEquals(listOf("pause", "head", "checkpoint", "flush", "close"), track.events.takeLast(5))
-            player.tick(original)
-            repeat(100) { player.tick(rebuilt) }
+    @Test fun settingsEditsReplaceOnlyWordsWithNoSubmittedFrames() {
+        text = "E EE T"
+        val original = SynthesisOptions(23, 613)
+        fun stream() = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+        val old = stream().read(original, ShortArray(100000))
+        val b = old.wordPositions[1].frameOffset
+        for (acceptedInB in listOf(-17, 0, 1)) {
+            val latest = SynthesisOptions(if (acceptedInB == 0) 17 else 29, 721)
+            player.restore(PlaybackState(selected = key, settings = original))
+            track.bufferSizeFrames = 100000
+            track.acceptThrough = b + acceptedInB
+            val session = player.play()
+            repeat(100) { player.tick(session) }
+            assertEquals(track.acceptThrough, track.accepted.size)
+            track.head = 500
+            player.tick(session)
+            assertEquals(0, player.state.audibleWord)
+            val beforeEdit = player.state
+            val oldWrites = writes.toList()
+            val audioEvents = track.events.toList()
+            val opened = opens
+            player.changeSettings(original.copy(wpm = 27))
+            player.changeSettings(SynthesisOptions(27, latest.toneHz))
+            assertEquals(session, player.changeSettings(latest))
+            assertEquals(audioEvents, track.events)
+            assertEquals(oldWrites, writes)
+            assertEquals(beforeEdit.copy(settings = latest), player.state)
+            track.acceptThrough = Int.MAX_VALUE
+            repeat(110) { player.tick(session) }
+
+            val boundary = old.wordPositions[if (acceptedInB > 0) 2 else 1].frameOffset
+            val reference = stream()
             val expected = ShortArray(100000)
-            val read = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ, 5)).read(edited, expected)
-            assertEquals(expected.take(read.framesWritten), track.accepted.take(read.framesWritten))
-            assertTrue(track.accepted.drop(read.framesWritten).all { it == 0.toShort() })
-            player.pause()
+            reference.read(original, expected, length = boundary)
+            val tail = reference.read(latest, expected, boundary)
+            val end = boundary + tail.framesWritten
+            assertEquals(expected.toList(), track.accepted)
+            assertEquals(opened, opens)
+            assertEquals(audioEvents.filter { it != "head" }, track.events.filter { it != "head" })
+            assertEquals(0, player.state.audibleWord)
+            track.head = b
+            player.tick(session)
+            assertEquals(0, player.state.audibleWord)
+            track.head++
+            player.tick(session)
+            assertEquals(2, player.state.audibleWord)
+            val c = boundary + tail.wordPositions.last().frameOffset
+            track.head = c
+            player.tick(session)
+            assertEquals(2, player.state.audibleWord)
+            track.head++
+            player.tick(session)
+            assertEquals(5, player.state.audibleWord)
+            assertEquals(0, player.state.bookmarks[key])
+            track.head = end - 1
+            player.tick(session)
+            assertEquals(Phase.Playing, player.state.phase)
+            if (acceptedInB == 0) {
+                track.head = end
+                player.tick(session)
+                assertEquals(Phase.Paused, player.state.phase)
+                assertEquals(key to true, readEdits.last())
+                assertNull(player.state.bookmarks[key])
+            } else {
+                player.pause()
+                assertEquals(Triple("pause", key, 5), writes.last())
+            }
         }
     }
 
@@ -172,33 +221,6 @@ class PlaybackTest {
         player.tick(resumed)
         assertEquals(Phase.Playing, player.state.phase)
         assertEquals(3, player.state.audibleWord)
-    }
-
-    @Test fun consecutiveEditsAndPauseOrSwitchCancelPendingRebuild() {
-        player.restore(PlaybackState(selected = key, bookmarks = mapOf(key to 5)))
-        for (switch in listOf(false, true)) {
-            player.select(key)
-            val old = player.play()
-            player.tick(old)
-            track.head = 1
-            val first = player.changeSettings(SynthesisOptions(26, 500))
-            val second = player.changeSettings(SynthesisOptions(26, 750))
-            player.tick(first)
-            if (switch) {
-                player.select(ChapterKey("book", "two"))
-            } else {
-                player.tick(second)
-                assertTrue(track.accepted.isEmpty())
-                player.pause()
-            }
-            val before = track.events.size
-            player.tick(second)
-            val paused = player.changeSettings(SynthesisOptions(20, 500))
-            player.tick(paused)
-            assertEquals(before, track.events.size)
-            assertEquals(Phase.Paused, player.state.phase)
-            assertEquals(5, player.state.bookmarks[key])
-        }
     }
 
     @Test fun pauseBeforeFirstFrameAndStartupFailureLeaveHistoryUntouched() {
@@ -313,52 +335,46 @@ class PlaybackTest {
         assertEquals(5, player.state.audibleWord)
     }
 
-    @Test fun settingsChangeAtFinalFramePreservesCompletion() {
+    @Test fun settingsChangeAtFinalFrameLeavesCompletionToThePlaybackTick() {
+        restoreBook()
+        val original = reachUnobservedFinalFrame()
+        val before = player.state
         val edited = SynthesisOptions(25, 700)
-        for (hasSuccessor in listOf(true, false)) {
-            restoreBook()
-            if (!hasSuccessor) book = null
-            val original = reachUnobservedFinalFrame()
+        player.changeSettings(edited)
+        assertEquals(before.copy(settings = edited), player.state)
+        val next = player.tick(original)
+        assertEquals(listOf(key to true), readEdits)
+        assertNull(player.state.bookmarks[key])
+        assertEquals(destination, player.state.selected)
+        assertEquals(key, player.state.lastPlayed)
 
-            val rebuilt = player.changeSettings(edited)
-            assertEquals(edited, player.state.settings)
-            assertTrue(key in player.state.readChapters)
-            assertNull(player.state.bookmarks[key])
-            assertEquals(key, player.state.lastPlayed)
-            assertEquals(if (hasSuccessor) destination else key, player.state.selected)
-            assertEquals(if (hasSuccessor) Phase.Starting else Phase.Paused, player.state.phase)
-            player.tick(original)
-            player.tick(rebuilt)
-            if (hasSuccessor) {
-                player.tick(rebuilt)
-                track.head = 1
-                player.tick(rebuilt)
-                assertEquals(Triple("start", destination, 5), writes.last())
-                assertEquals(destination, player.state.lastPlayed)
-                player.pause()
-            } else {
-                assertEquals(Phase.Paused, player.state.phase)
-                assertEquals(key, player.state.lastPlayed)
-            }
-        }
+        player.tick(original)
+        player.tick(next)
+        track.head = 1
+        player.tick(next)
+        assertEquals(destination, player.state.lastPlayed)
+        val pcm = ShortArray(100000)
+        val frames = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ, 5))
+            .read(edited, pcm).framesWritten
+        repeat(25) { player.tick(next) }
+        assertEquals(pcm.take(frames), track.accepted.take(frames))
+        assertEquals(listOf(key to true), readEdits)
     }
 
     @Test fun rejectedCompletionSaveKeepsTheBookmarkAndReportsTheFailure() {
-        for (editSettings in listOf(false, true)) {
-            restoreBook()
-            val original = reachUnobservedFinalFrame()
-            rejectRead = true
-            if (editSettings) player.changeSettings(SynthesisOptions(25, 700)) else player.tick(original)
+        restoreBook()
+        val original = reachUnobservedFinalFrame()
+        rejectRead = true
+        player.tick(original)
 
-            assertEquals(Phase.Paused, player.state.phase)
-            assertEquals(key, player.state.selected)
-            assertEquals(key, player.state.lastPlayed)
-            assertEquals(mapOf(key to 0, destination to 5), player.state.bookmarks)
-            assertEquals(setOf(skipped), player.state.readChapters)
-            assertEquals(StartupError.CompletionSaveFailed, player.state.startupError)
-            assertTrue(readEdits.isEmpty())
-            assertEquals("close", track.events.last())
-        }
+        assertEquals(Phase.Paused, player.state.phase)
+        assertEquals(key, player.state.selected)
+        assertEquals(key, player.state.lastPlayed)
+        assertEquals(mapOf(key to 0, destination to 5), player.state.bookmarks)
+        assertEquals(setOf(skipped), player.state.readChapters)
+        assertEquals(StartupError.CompletionSaveFailed, player.state.startupError)
+        assertTrue(readEdits.isEmpty())
+        assertEquals("close", track.events.last())
     }
 
     private fun reachUnobservedFinalFrame(): Long {
@@ -554,6 +570,91 @@ class PlaybackTest {
         assertEquals(committed, writes)
     }
 
+    @Test fun playingSeekDiscardsQueuedAudioResetsTheIntervalAndRejectsStaleChapterTaps() {
+        text = "E ".repeat(100)
+        player.restore(PlaybackState(selected = key, settings = settings))
+        val old = player.play()
+        val interval = 10 * DEFAULT_SAMPLE_RATE_HZ
+        repeat(510) { player.tick(old) }
+        track.head = 9 * DEFAULT_SAMPLE_RATE_HZ
+        player.tick(old)
+        assertEquals(listOf(Triple("start", key, 0)), writes)
+        val seekOffset = 43 // Separator after the word at 42.
+        val newSettings = SynthesisOptions(25, 760)
+        player.changeSettings(newSettings)
+        val seek = player.seek(key, seekOffset)
+        assertEquals(42, player.state.audibleWord)
+        assertEquals(Triple("pause", key, 42), writes.last())
+        assertTrue(track.accepted.isEmpty())
+        player.tick(old)
+        assertTrue(track.accepted.isEmpty())
+        assertEquals(1, opens)
+        repeat(510) { player.tick(seek) }
+        val expected = ShortArray(interval)
+        val positions = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ, 42))
+            .read(newSettings, expected).wordPositions
+        assertEquals(expected.toList(), track.accepted.take(interval))
+        val finalWord = positions.last().sourceStart
+        track.head = interval - 1
+        player.tick(seek)
+        assertEquals(listOf(Triple("start", key, 0), Triple("pause", key, 42)), writes)
+        track.head++
+        player.tick(seek)
+        assertEquals(Triple("pause", key, finalWord), writes.last())
+        assertEquals(finalWord, player.state.audibleWord)
+        player.select(destination)
+        val selected = player.state
+        val saved = writes.toList()
+        player.seek(key, 1)
+        assertEquals(selected, player.state)
+        assertEquals(saved, writes)
+    }
+
+    @Test fun settingsEditAtNineSecondsLeavesTheOriginalCheckpointInterval() {
+        text = "E ".repeat(100)
+        player.restore(PlaybackState(selected = key, settings = settings))
+        val session = player.play()
+        repeat(510) { player.tick(session) }
+        track.head = 9 * DEFAULT_SAMPLE_RATE_HZ
+        player.tick(session)
+        val before = player.state
+        val updated = SynthesisOptions(25, 710)
+        player.changeSettings(updated)
+        assertEquals(before.copy(settings = updated), player.state)
+        track.head = 10 * DEFAULT_SAMPLE_RATE_HZ - 1
+        player.tick(session)
+        assertEquals(listOf(Triple("start", key, 0)), writes)
+        track.head++
+        player.tick(session)
+        assertEquals(listOf(Triple("start", key, 0), Triple("pause", key, 40)), writes)
+        assertEquals(1, opens)
+        assertEquals(0, abandoned)
+    }
+
+    @Test fun pausedSeekStartsTheNewIntervalOnResume() {
+        text = "E ".repeat(100)
+        player.restore(PlaybackState(selected = key, settings = settings))
+        val old = player.play()
+        repeat(510) { player.tick(old) }
+        track.head = 9 * DEFAULT_SAMPLE_RATE_HZ
+        player.pause()
+        player.seek(key, 42)
+        assertEquals(Triple("pause", key, 42), writes.last())
+        val saved = writes.toList()
+        player.tick(old)
+        assertEquals(saved, writes)
+        assertEquals(Phase.Paused, player.state.phase)
+
+        val resumed = player.play()
+        repeat(510) { player.tick(resumed) }
+        track.head = 10 * DEFAULT_SAMPLE_RATE_HZ - 1
+        player.tick(resumed)
+        assertEquals(saved + Triple("start", key, 42), writes)
+        track.head++
+        player.tick(resumed)
+        assertEquals(Triple("pause", key, 82), writes.last())
+    }
+
     @Test fun settingReadStatusCreatesReadStateAndClearsPartialBookmarks() {
         val partial = ChapterKey("book", "partial")
         val history = PlaybackState(selected = partial, lastPlayed = partial, bookmarks = mapOf(partial to 5))
@@ -627,6 +728,7 @@ class PlaybackTest {
         override var bufferSizeFrames = 24000
         var rejectWrites = false
         var blockWrites = false
+        var acceptThrough = Int.MAX_VALUE
         var failStart = false
         var head = 0
         val events = mutableListOf<String>()
@@ -635,13 +737,18 @@ class PlaybackTest {
         override fun write(samples: ShortArray, offset: Int, length: Int): Int {
             if (rejectWrites) return -1
             if (blockWrites) return 0
-            val count = minOf(length, 997)
+            val count = minOf(length, 997, acceptThrough - accepted.size)
             accepted.addAll(samples.slice(offset until offset + count))
             return count
         }
-        override fun start() { check(!failStart) }
+        override fun start() {
+            check(!failStart)
+            if (flushed) accepted.clear()
+            flushed = false
+        }
         override fun pause() { events += "pause" }
-        override fun flush() { events += "flush" }
+        override fun flush() { events += "flush"; head = 0; flushed = true }
+        private var flushed = false
         override fun close() { events += "close" }
     }
 }

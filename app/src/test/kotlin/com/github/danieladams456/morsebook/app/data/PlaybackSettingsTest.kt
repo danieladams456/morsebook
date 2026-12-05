@@ -8,12 +8,18 @@ import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.test.core.app.ApplicationProvider
 import com.github.danieladams456.morsebook.DEFAULT_TONE_HZ
 import com.github.danieladams456.morsebook.DEFAULT_WPM
+import com.github.danieladams456.morsebook.DEFAULT_SAMPLE_RATE_HZ
+import com.github.danieladams456.morsebook.DefaultMorsePcmStream
+import com.github.danieladams456.morsebook.StreamOptions
 import com.github.danieladams456.morsebook.SynthesisOptions
-import com.github.danieladams456.morsebook.app.playback.HistoryStatus
-import com.github.danieladams456.morsebook.app.playback.PlaybackRuntime
+import com.github.danieladams456.morsebook.app.playback.*
 import java.io.IOException
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -63,11 +69,136 @@ class PlaybackSettingsTest {
             assertEquals(HistoryStatus.Loaded, runtime.state.value.historyStatus)
             runtime.adjustSettings(wpmDelta = 1)
             worker.submit {}.get(10, TimeUnit.SECONDS)
-            shadowOf(Looper.getMainLooper()).idle()
             assertEquals(DEFAULT_WPM + 1, runtime.state.value.settings.wpm)
+            await {
+                shadowOf(Looper.getMainLooper()).idle()
+                ShadowToast.getTextOfLatestToast() != null
+            }
             assertEquals("Settings couldn’t be saved", ShadowToast.getTextOfLatestToast())
         } finally {
             worker.shutdownNow()
         }
+    }
+
+    @Test fun delayedSavesConflateWhilePausedAndWhileTheFinalWordCompletes() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val catalog = BundledCatalog(context.assets::open)
+        val book = catalog.loadBooks().first()
+        val chapter = ChapterKey(book.id, book.chapters.first().id)
+        val successor = ChapterKey(book.id, book.chapters[1].id)
+        val source = catalog.loadChapterText(chapter.book, chapter.chapter)
+        val starts = LinkedBlockingQueue<Int>()
+        val commits = LinkedBlockingQueue<Int>()
+        val releases = Channel<Unit>(Channel.UNLIMITED)
+        val writes = AtomicInteger()
+        val settings = PlaybackSettings(context.testStore)
+        val delayed = object : DataStore<Preferences> by context.testStore {
+            override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
+                val write = writes.incrementAndGet()
+                starts.add(write)
+                releases.receive()
+                return context.testStore.updateData(transform).also { commits.add(write) }
+            }
+        }
+        val tracks = mutableListOf<TestTrack>()
+        val audio = object : AudioDevice {
+            override fun acquireFocus() = true
+            override fun abandonFocus() = Unit
+            override fun open() = TestTrack().also { tracks += it }
+        }
+        val worker = Executors.newSingleThreadScheduledExecutor()
+        val runtime = PlaybackRuntime(context, worker, PlaybackSettings(delayed), audio)
+        val owner = PlaybackService()
+        fun drain() { worker.submit {}.get(10, TimeUnit.SECONDS) }
+        fun started(write: Int) { assertEquals(write, starts.poll(10, TimeUnit.SECONDS)) }
+        fun commit(write: Int, expected: SynthesisOptions) {
+            releases.trySend(Unit)
+            assertEquals(write, commits.poll(10, TimeUnit.SECONDS))
+            assertEquals(expected, runBlocking { settings.load() })
+        }
+        try {
+            runtime.select(chapter)
+            runtime.adjustSettings(wpmDelta = 1)
+            started(1)
+            runtime.adjustSettings(toneDelta = 40)
+            runtime.adjustSettings(wpmDelta = 2)
+            runtime.adjustSettings(toneDelta = 60)
+            drain()
+            val pausedPair = SynthesisOptions(DEFAULT_WPM + 3, DEFAULT_TONE_HZ + 100)
+            assertEquals(pausedPair, runtime.state.value.settings)
+            assertEquals(Phase.Paused, runtime.state.value.phase)
+            assertEquals(0, tracks.size)
+            commit(1, defaults.copy(wpm = DEFAULT_WPM + 1))
+            started(2)
+            commit(2, pausedPair)
+
+            runtime.seek(chapter, source.length)
+            runtime.start(runtime.nextRequest(), chapter, owner) {}
+            drain()
+            val lastWord = runtime.state.value.bookmarks.getValue(chapter)
+            val track = tracks.single()
+            val finalWordFrames = DefaultMorsePcmStream(StreamOptions(source, DEFAULT_SAMPLE_RATE_HZ, lastWord))
+                .read(pausedPair, ShortArray(100000)).framesWritten
+            await { track.submitted.get() > 0 }
+            track.head.set(1)
+            await { runtime.state.value.phase == Phase.Playing }
+
+            runtime.adjustSettings(toneDelta = 30)
+            started(3)
+            val submitted = track.submitted.get()
+            runtime.adjustSettings(wpmDelta = 2)
+            runtime.adjustSettings(toneDelta = 50)
+            runtime.adjustSettings(wpmDelta = 1)
+            drain()
+            val finalPair = pausedPair.copy(wpm = pausedPair.wpm + 3, toneHz = pausedPair.toneHz + 80)
+            assertEquals(finalPair, runtime.state.value.settings)
+            assertEquals(lastWord, runtime.state.value.bookmarks[chapter])
+            assertEquals(chapter, runtime.state.value.lastPlayed)
+            track.acceptThrough.set(Int.MAX_VALUE)
+            await { track.submitted.get() > submitted && track.submitted.get() >= finalWordFrames }
+            track.head.set(finalWordFrames.toLong())
+            await { runtime.state.value.selected == successor }
+            drain()
+            assertEquals(setOf(chapter), runtime.state.value.readChapters)
+            assertEquals(2, tracks.size)
+            assertEquals(chapter, runtime.state.value.lastPlayed)
+
+            runtime.pause()
+            runtime.destroyed(owner)
+            drain()
+            assertEquals(Phase.Paused, runtime.state.value.phase)
+            commit(3, pausedPair.copy(toneHz = pausedPair.toneHz + 30))
+            started(4)
+            commit(4, finalPair)
+            assertEquals(4, writes.get())
+            assertEquals(2, tracks.size)
+        } finally {
+            releases.cancel()
+            runtime.destroyed(owner)
+            drain()
+            worker.shutdownNow()
+        }
+    }
+
+    private fun await(condition: () -> Boolean) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (!condition()) {
+            check(System.nanoTime() < deadline) { "Timed out waiting for playback or settings" }
+            Thread.sleep(10)
+        }
+    }
+
+    private class TestTrack : PcmOutput {
+        override val bufferSizeFrames = 24000
+        val submitted = AtomicInteger()
+        val head = AtomicLong()
+        val acceptThrough = AtomicInteger(997)
+        override fun start() = Unit
+        override fun pause() = Unit
+        override fun flush() = Unit
+        override fun close() = Unit
+        override fun playedFrames() = head.get()
+        override fun write(samples: ShortArray, offset: Int, length: Int): Int =
+            minOf(length, 997, acceptThrough.get() - submitted.get()).also { submitted.addAndGet(it) }
     }
 }

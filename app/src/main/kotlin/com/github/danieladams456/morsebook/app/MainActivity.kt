@@ -102,6 +102,7 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls) {
                         StartupError.FocusDenied -> Text("Audio focus unavailable. Please try again.")
                         StartupError.PlaybackFailed -> Text("Couldn’t start playback. Please try again.")
                         StartupError.CompletionSaveFailed -> Text("Couldn’t save chapter completion.")
+                        StartupError.SeekSaveFailed -> Text("Couldn’t save the selected word.")
                         null -> Unit
                     }
                     val settings = playbackState.settings

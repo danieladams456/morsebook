@@ -1,6 +1,9 @@
 package com.github.danieladams456.morsebook.app
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import com.github.danieladams456.morsebook.DefaultMorsePcmStream
+import com.github.danieladams456.morsebook.StreamOptions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -13,6 +16,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import kotlin.test.assertEquals
 
 @RunWith(RobolectricTestRunner::class)
@@ -23,6 +27,7 @@ class SelectionRestoreTest {
     private fun restoredControls(
         history: PlaybackState,
         probe: suspend (ChapterKey, Int) -> ChapterPassage = { chapter, _ -> ChapterPassage(chapter, "A", WordRange(0, 1)) },
+        onSeek: (ChapterKey, Int) -> Unit = { _, _ -> error("unexpected seek") },
         onRestart: () -> Unit = { error("unexpected restart") },
         onNext: (PlaybackState, ChapterKey) -> PlaybackState = { _, _ -> error("unexpected next") },
         edit: (PlaybackState, ChapterKey, Boolean) -> PlaybackState = { _, _, _ -> error("unexpected reading edit") }
@@ -34,6 +39,7 @@ class SelectionRestoreTest {
         override fun pause() = error("unexpected pause")
         override fun next(source: ChapterKey) { state.value = onNext(state.value, source) }
         override fun restart() = onRestart()
+        override fun seek(chapter: ChapterKey, sourceOffset: Int) = onSeek(chapter, sourceOffset)
         override fun requestPlay(chapter: ChapterKey) = error("unexpected play")
         override fun setRead(chapter: ChapterKey, read: Boolean) {
             state.value = edit(state.value, chapter, read)
@@ -115,7 +121,8 @@ class SelectionRestoreTest {
             probes++
             assertEquals(chapter, key)
             assertEquals(offset, requested)
-            previewPassage(key, source, requested, history.settings)
+            val word = DefaultMorsePcmStream(StreamOptions(source, 48000)).seekToWord(requested)
+            ChapterPassage(key, source, word?.let { WordRange(it.start, it.endExclusive) })
         })
         ui.setContent { LibraryBrowser(listOf(book), controls) }
         fun window(from: Int, until: Int) = ui.onNodeWithText(
@@ -132,6 +139,27 @@ class SelectionRestoreTest {
             window(first, first + 6).assertIsDisplayed()
         }
         assertEquals(1, probes)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun tappingScrolledTextSendsTheDisplayedChapterAndOriginalOffset() {
+        val chapter = ChapterKey("a", "1")
+        val lines = (0..9).map { "Line $it" }
+        val source = lines.joinToString("\n")
+        val start = source.indexOf(lines[5])
+        val firstVisible = source.indexOf(lines[3])
+        val book = Book("a", "Book", listOf(Chapter("1", "One", source.length)))
+        var target: Pair<ChapterKey, Int>? = null
+        val controls = restoredControls(PlaybackState(selected = chapter,
+            passage = ChapterPassage(chapter, source, WordRange(start, start + 4))),
+            onSeek = { key, offset -> target = key to offset })
+        ui.setContent { LibraryBrowser(listOf(book), controls) }
+        val visible = source.substring(firstVisible, source.indexOf(lines[9]))
+        ui.onNodeWithText(visible).performTouchInput {
+            click(Offset(1f, height / 12f))
+        }
+        assertEquals(chapter to firstVisible, target)
     }
 
     @Test fun latePreviewsCannotReplaceANewSelectionOrItsLiveRange() {
@@ -244,6 +272,7 @@ class SelectionRestoreTest {
             override fun adjustSettings(wpmDelta: Int, toneDelta: Int) { commands += "adjust $wpmDelta $toneDelta" }
             override fun pause() { commands += "pause" }
             override fun next(source: ChapterKey) { commands += "next" }
+            override fun seek(chapter: ChapterKey, sourceOffset: Int) = error("unexpected seek")
             override fun restart() { commands += "restart" }
             override fun setRead(chapter: ChapterKey, read: Boolean) { commands += "set read ${chapter.chapter} $read" }
         }

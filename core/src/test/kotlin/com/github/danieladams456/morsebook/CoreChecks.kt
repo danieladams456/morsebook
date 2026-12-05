@@ -5,6 +5,39 @@ class CoreChecks {
     private val unit = 2880
 
     @org.junit.Test
+    fun seeksReuseTheStreamAndResetSynthesisEvenAtEof() {
+        val text = "😀 ! E, T-don’t! "
+        val e = text.indexOf('E')
+        val t = text.indexOf('T')
+        val dont = text.indexOf("don")
+        val stream: MorsePcmStream = DefaultMorsePcmStream(StreamOptions(text, 8000))
+        val expected = ShortArray(32000)
+        val actual = ShortArray(expected.size)
+        stream.read(options, actual, length = 721)
+        check(stream.seekToWord(e + 1) == SourceRange(e, e + 1))
+        check(stream.read(options, actual, length = 721).wordPositions == listOf(WordPosition(e, e + 1, 0)))
+        for ((offset, start, end) in listOf(
+            Triple(t + 1, t, t + 1), // Forward onto punctuation.
+            Triple(t, t, t + 1), // Rewind within the same word.
+            Triple(dont + 3, dont, dont + 5), // UTF-16 offset of the apostrophe.
+            Triple(1, e, e + 1), // Backward onto the leading surrogate pair.
+            Triple(text.length + 10, dont, dont + 5)
+        )) {
+            val fresh = DefaultMorsePcmStream(StreamOptions(text, 8000, offset))
+            check(stream.seekToWord(offset) == SourceRange(start, end))
+            val read = stream.read(options, actual)
+            check(read == fresh.read(options, expected))
+            check(read.wordPositions.first() == WordPosition(start, end, 0))
+            check(read.wordPositions.map { it.sourceStart } == listOf(e, t, dont).filter { it >= start })
+            check(actual.take(read.framesWritten) == expected.take(read.framesWritten))
+            check(stream.read(options, actual).framesWritten == 0)
+        }
+        val empty: MorsePcmStream = DefaultMorsePcmStream(StreamOptions("😀?!", 8000))
+        check(empty.seekToWord(2) == null)
+        check(empty.read(options, actual) == ReadResult(0, emptyList()))
+    }
+
+    @org.junit.Test
     fun oneFramePreviewMatchesFirstNormalReadAtRequestedBookmark() {
         val text = "😀 ! Alpha,  — Beta! "
         val first = text.indexOf("Alpha")
@@ -111,16 +144,16 @@ class CoreChecks {
     fun latestOptionsApplyAfterTheFollowingGap() {
         val original = render("AE T", 4096)
         val stream = DefaultMorsePcmStream(StreamOptions("AE T", 48000))
-        val prefix = ShortArray(8 * unit)
+        val prefix = ShortArray(16 * unit)
         check(stream.read(options, prefix, 0, 317).framesWritten == 317)
         check(stream.read(SynthesisOptions(25, 900), prefix, 317, 1).framesWritten == 1)
         val latest = SynthesisOptions(40, 800)
         check(stream.read(latest, prefix, 318).framesWritten == prefix.size - 318)
         check(prefix.contentEquals(original.copyOf(prefix.size)))
-        val tail = ShortArray(11 * unit / 2)
+        val tail = ShortArray(3 * unit / 2)
         check(stream.read(latest, tail).framesWritten == tail.size && stream.read(latest, tail).framesWritten == 0)
         val expected = ShortArray(tail.size)
-        check(DefaultMorsePcmStream(StreamOptions("E T", 48000)).read(latest, expected).framesWritten == expected.size)
+        check(DefaultMorsePcmStream(StreamOptions("T", 48000)).read(latest, expected).framesWritten == expected.size)
         check(tail.contentEquals(expected))
     }
 
