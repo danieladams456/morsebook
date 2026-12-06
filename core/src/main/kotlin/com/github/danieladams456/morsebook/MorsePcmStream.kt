@@ -34,7 +34,7 @@ data class SourceRange(val start: Int, val endExclusive: Int)
 
 interface MorsePcmStream {
     companion object {
-        fun open(options: StreamOptions): MorsePcmStream = DefaultMorsePcmStream(options)
+        fun open(options: StreamOptions): MorsePcmStream = createMorsePcmStream(options)
     }
 
     /** Resolve [sourceOffset] as in [StreamOptions] and begin the next read at that word's first mark.

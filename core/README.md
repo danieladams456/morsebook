@@ -4,6 +4,13 @@ Call `MorsePcmStream.open` with `StreamOptions` containing the original text, sa
 
 Pass the WPM and tone together on each `read`. A word uses the pair supplied when its first frame is rendered, including for its trailing gap. A read can span multiple words and reports each word that starts in that read using a frame offset relative to the requested slice. For buffered output, seek to the first word whose frames are still entirely local and render again with the new settings. Seeking starts with fresh tone phase and sample rounding.
 
-## Planned synthesis options factory
+The stream derives mark timing, ramp length in samples, and tone phase increment from its sample rate and the settings in effect at the start of each word.
 
-Keep synthesis options in an immutable data class. A future factory will accept user-facing values such as speed and tone frequency and return the full options, including derived values such as the ramp rate.
+```kotlin
+val stream = MorsePcmStream.open(StreamOptions(text = "CQ TEST", sampleRateHz = 48_000))
+val buffer = ShortArray(4096)
+val settings = SynthesisOptions(wpm = 20, toneHz = 500)
+val first = stream.read(settings, buffer)
+// After consuming the first buffer, pass the edited settings on the same stream.
+val next = stream.read(settings.copy(wpm = 25, toneHz = 600), buffer)
+```

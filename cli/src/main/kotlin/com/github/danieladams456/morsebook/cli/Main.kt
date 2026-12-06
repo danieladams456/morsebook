@@ -3,7 +3,7 @@ package com.github.danieladams456.morsebook.cli
 import com.github.danieladams456.morsebook.DEFAULT_SAMPLE_RATE_HZ
 import com.github.danieladams456.morsebook.DEFAULT_TONE_HZ
 import com.github.danieladams456.morsebook.DEFAULT_WPM
-import com.github.danieladams456.morsebook.DefaultMorsePcmStream
+import com.github.danieladams456.morsebook.MorsePcmStream
 import com.github.danieladams456.morsebook.StreamOptions
 import com.github.danieladams456.morsebook.SynthesisOptions
 import java.io.RandomAccessFile
@@ -45,7 +45,7 @@ internal fun render(args: Array<String>) {
     val sampleRateHz = values["--sample-rate"]?.toInt() ?: DEFAULT_SAMPLE_RATE_HZ
     val size = values.getOrDefault("--buffer-size", "4096").toInt()
     require(size in 1..1048576) { "buffer size must be between 1 and 1048576 samples" }
-    val stream = DefaultMorsePcmStream(StreamOptions(text, sampleRateHz))
+    val stream = MorsePcmStream.open(StreamOptions(text, sampleRateHz))
     val buffer = ShortArray(size)
     val bytes = ByteBuffer.allocate(size * 2).order(ByteOrder.LITTLE_ENDIAN)
     val output = Path.of(values.getOrDefault("--output", "morse.wav")).toAbsolutePath()

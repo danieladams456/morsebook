@@ -5,13 +5,16 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+@JvmSynthetic
+internal fun createMorsePcmStream(options: StreamOptions): MorsePcmStream = DefaultMorsePcmStream(options)
+
 private val codes = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".toList().zip(
     ".- -... -.-. -.. . ..-. --. .... .. .--- -.- .-.. -- -. --- .--. --.- .-. ... - ..- ...- .-- -..- -.-- --.. ----- .---- ..--- ...-- ....- ..... -.... --... ---.. ----.".split(' ')
 ).toMap()
 
 private fun Char?.isAsciiLetter() = this != null && (this in 'A'..'Z' || this in 'a'..'z')
 
-class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
+private class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
     private data class Word(val sourceOffset: Int, var sourceEndExclusive: Int, val messageOffset: Int) {
         fun range() = SourceRange(sourceOffset, sourceEndExclusive)
     }
