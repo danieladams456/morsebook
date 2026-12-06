@@ -16,8 +16,6 @@ class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
         fun range() = SourceRange(sourceOffset, sourceEndExclusive)
     }
 
-    private data class Boundary(val wordIndex: Int, val phase: Double, val roundingError: Double)
-
     private val sampleRateHz = options.sampleRateHz
     private val words = mutableListOf<Word>()
     private val message = buildString {
@@ -46,8 +44,6 @@ class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
     private var rampSamples = 0
     private var phaseStep = 0.0
     private var nextWord = wordIndex(options.textStartOffset)
-    /** Resolved UTF-16 word start, or null for text with no playable content. */
-    val startingWordOffset: Int? = words.getOrNull(nextWord)?.sourceOffset
     private var next = words.getOrNull(nextWord)?.messageOffset ?: 0
     private var pattern = ""
     private var mark = 0
@@ -56,7 +52,6 @@ class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
     private var duration = 0
     private var phase = 0.0
     private var roundingError = 0.0
-    private val boundaries = mutableListOf<Boundary>()
 
     private fun wordIndex(sourceOffset: Int): Int {
         require(sourceOffset >= 0) { "source offset must be nonnegative" }
@@ -64,35 +59,20 @@ class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
         return if (index >= 0) index else (-index - 2).coerceAtLeast(0)
     }
 
-    /** Resolve a source offset without moving the stream. */
-    fun wordAtSourceOffset(sourceOffset: Int): SourceRange? = words.getOrNull(wordIndex(sourceOffset))?.range()
-
     @Synchronized
     override fun seekToWord(sourceOffset: Int): SourceRange? {
         val index = wordIndex(sourceOffset)
         val word = words.getOrNull(index) ?: return null
-        reset(Boundary(index, 0.0, 0.0))
-        return word.range()
-    }
-
-    /** Re-render a word reported by the last read, carrying phase and sample rounding from its prefix. */
-    @Synchronized
-    fun rewindToWordInLastRead(sourceStart: Int) {
-        val boundary = boundaries.first { words[it.wordIndex].sourceOffset == sourceStart }
-        reset(boundary)
-    }
-
-    private fun reset(boundary: Boundary) {
-        nextWord = boundary.wordIndex
-        next = words[nextWord].messageOffset
+        nextWord = index
+        next = word.messageOffset
         pattern = ""
         mark = 0
         keyed = false
         position = 0
         duration = 0
-        phase = boundary.phase
-        roundingError = boundary.roundingError
-        boundaries.clear()
+        phase = 0.0
+        roundingError = 0.0
+        return word.range()
     }
 
     private fun startSegment(options: SynthesisOptions, starts: MutableList<WordPosition>, frameOffset: Int): Boolean {
@@ -112,7 +92,6 @@ class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
                 val word = words.getOrNull(nextWord)
                 if (word != null && word.messageOffset == next) {
                     starts.add(WordPosition(word.sourceOffset, word.sourceEndExclusive, frameOffset))
-                    boundaries += Boundary(nextWord, phase, roundingError)
                     nextWord++
                     unitSamples = sampleRateHz * 1.2 / options.wpm
                     rampSamples = minOf(sampleRateHz * 0.005, unitSamples / 2).roundToInt()
@@ -134,7 +113,6 @@ class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
     @Synchronized
     override fun read(options: SynthesisOptions, buffer: ShortArray, bufferWriteOffset: Int, length: Int): ReadResult {
         require(bufferWriteOffset in 0..buffer.size && length in 0..buffer.size - bufferWriteOffset)
-        boundaries.clear()
         val starts = mutableListOf<WordPosition>()
         var written = 0
         while (written < length) {

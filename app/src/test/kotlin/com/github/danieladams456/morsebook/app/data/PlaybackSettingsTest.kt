@@ -9,7 +9,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.github.danieladams456.morsebook.DEFAULT_TONE_HZ
 import com.github.danieladams456.morsebook.DEFAULT_WPM
 import com.github.danieladams456.morsebook.DEFAULT_SAMPLE_RATE_HZ
-import com.github.danieladams456.morsebook.DefaultMorsePcmStream
+import com.github.danieladams456.morsebook.MorsePcmStream
 import com.github.danieladams456.morsebook.StreamOptions
 import com.github.danieladams456.morsebook.SynthesisOptions
 import com.github.danieladams456.morsebook.app.playback.*
@@ -137,7 +137,7 @@ class PlaybackSettingsTest {
             drain()
             val lastWord = runtime.state.value.bookmarks.getValue(chapter)
             val track = tracks.single()
-            val finalWordFrames = DefaultMorsePcmStream(StreamOptions(source, DEFAULT_SAMPLE_RATE_HZ, lastWord))
+            val finalWordFrames = MorsePcmStream.open(StreamOptions(source, DEFAULT_SAMPLE_RATE_HZ, lastWord))
                 .read(pausedPair, ShortArray(100000)).framesWritten
             await { track.submitted.get() > 0 }
             track.head.set(1)

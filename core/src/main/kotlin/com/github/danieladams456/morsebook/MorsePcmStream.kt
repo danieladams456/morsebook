@@ -33,6 +33,10 @@ data class ReadResult(val framesWritten: Int, val wordPositions: List<WordPositi
 data class SourceRange(val start: Int, val endExclusive: Int)
 
 interface MorsePcmStream {
+    companion object {
+        fun open(options: StreamOptions): MorsePcmStream = DefaultMorsePcmStream(options)
+    }
+
     /** Resolve [sourceOffset] as in [StreamOptions] and begin the next read at that word's first mark.
      * Works during playback and after EOF. Returns null if the text has no playable words.
      */

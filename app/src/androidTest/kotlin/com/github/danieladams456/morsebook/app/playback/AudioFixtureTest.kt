@@ -138,7 +138,7 @@ class AudioFixtureTest {
                 assertTrue(chapter in player.state.readChapters)
                 assertEquals(1, opened)
                 val expected = ShortArray(100000)
-                val read = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ, 5))
+                val read = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ, 5))
                     .read(latest, expected)
                 assertEquals(expected.take(read.framesWritten), accepted.take(read.framesWritten))
                 assertTrue(accepted.drop(read.framesWritten).all { it == 0.toShort() })

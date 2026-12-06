@@ -16,6 +16,7 @@ class PlaybackTest {
     private var grantsFocus = true
     private var brokenOutput = false
     private var rejectStart = false
+    private var rejectCheckpoint = false
     private var rejectRead = false
     private var abandoned = 0
     private var opens = 0
@@ -28,6 +29,7 @@ class PlaybackTest {
             writes += Triple("start", chapter, offset)
         }
         override fun checkpoint(chapter: ChapterKey, offset: Int) {
+            check(!rejectCheckpoint)
             track.events += "checkpoint"
             writes += Triple("pause", chapter, offset)
         }
@@ -50,7 +52,7 @@ class PlaybackTest {
 
     @Test fun displayAdvancesOnlyAfterEachFirstFrameAndPauseSavesItsStart() {
         track.bufferSizeFrames = 100000
-        val positions = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+        val positions = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
             .read(settings, ShortArray(track.bufferSizeFrames)).wordPositions
         player.select(key)
         player.changeSettings(settings)
@@ -76,7 +78,7 @@ class PlaybackTest {
 
     @Test fun pauseAndResumeUseWordTwoWhileThreeWordsAreQueued() {
         val reference = ShortArray(100000)
-        val render = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+        val render = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
             .read(settings, reference)
         assertEquals(listOf(0, 5, 7), render.wordPositions.map { it.sourceStart })
         player.select(key)
@@ -102,7 +104,7 @@ class PlaybackTest {
     @Test fun settingsEditsReplaceOnlyWordsWithNoSubmittedFrames() {
         text = "E EE T"
         val original = SynthesisOptions(23, 613)
-        fun stream() = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+        fun stream() = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
         val old = stream().read(original, ShortArray(100000))
         val b = old.wordPositions[1].frameOffset
         for (acceptedInB in listOf(-17, 0, 1)) {
@@ -129,10 +131,12 @@ class PlaybackTest {
             track.acceptThrough = Int.MAX_VALUE
             repeat(110) { player.tick(session) }
 
-            val boundary = old.wordPositions[if (acceptedInB > 0) 2 else 1].frameOffset
+            val restartWord = old.wordPositions[if (acceptedInB > 0) 2 else 1]
+            val boundary = restartWord.frameOffset
             val reference = stream()
             val expected = ShortArray(100000)
             reference.read(original, expected, length = boundary)
+            reference.seekToWord(restartWord.sourceStart)
             val tail = reference.read(latest, expected, boundary)
             val end = boundary + tail.framesWritten
             assertEquals(expected.toList(), track.accepted)
@@ -172,7 +176,7 @@ class PlaybackTest {
     @Test fun restartWhilePlayingRewindsAndIgnoresTicksFromTheDiscardedStream() {
         text = "😀 E T A"
         val reference = ShortArray(100000)
-        val rendered = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+        val rendered = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
             .read(settings, reference)
         val (first, second, third) = rendered.wordPositions
         player.restore(PlaybackState(selected = key, bookmarks = mapOf(key to second.sourceStart), settings = settings))
@@ -312,7 +316,7 @@ class PlaybackTest {
 
     @Test fun finalFrameCompletesSourceAndSuccessorBecomesLastPlayedWhenHeard() {
         restoreBook()
-        val frames = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+        val frames = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
             .read(settings, ShortArray(100000)).framesWritten
         val original = player.play()
         repeat(100) { player.tick(original) }
@@ -354,7 +358,7 @@ class PlaybackTest {
         player.tick(next)
         assertEquals(destination, player.state.lastPlayed)
         val pcm = ShortArray(100000)
-        val frames = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ, 5))
+        val frames = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ, 5))
             .read(edited, pcm).framesWritten
         repeat(25) { player.tick(next) }
         assertEquals(pcm.take(frames), track.accepted.take(frames))
@@ -380,7 +384,7 @@ class PlaybackTest {
     private fun reachUnobservedFinalFrame(): Long {
         val original = player.play()
         repeat(100) { player.tick(original) }
-        track.head = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+        track.head = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
             .read(settings, ShortArray(100000)).framesWritten
         return original
     }
@@ -396,7 +400,7 @@ class PlaybackTest {
         track.head = 1
         repeat(100) { player.tick(session) }
         val pcm = ShortArray(54720)
-        DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ)).read(settings, pcm)
+        MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ)).read(settings, pcm)
         assertEquals(pcm.toList(), track.accepted.take(pcm.size))
         assertEquals(5 * track.bufferSizeFrames, track.accepted.size)
         assertTrue(track.accepted.drop(pcm.size).all { it == 0.toShort() })
@@ -550,7 +554,7 @@ class PlaybackTest {
         player.changeSettings(settings)
         player.select(key)
         val session = player.play()
-        val reference = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+        val reference = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
             .read(settings, ShortArray(21 * DEFAULT_SAMPLE_RATE_HZ))
         val expected = mutableListOf(Triple("start", key, 0))
         for (second in 0..20) {
@@ -568,6 +572,33 @@ class PlaybackTest {
         track.head += 10 * DEFAULT_SAMPLE_RATE_HZ
         player.tick(session)
         assertEquals(committed, writes)
+    }
+
+    @Test fun failedSeekSaveStillPlaysTheTappedWordAndPauseRetries() {
+        player.select(key)
+        val session = player.play()
+        player.tick(session)
+        track.head = 1
+        player.tick(session)
+
+        rejectCheckpoint = true
+        val seek = player.seek(key, 5)
+        assertEquals(StartupError.SeekSaveFailed, player.state.startupError)
+        assertEquals(5, player.state.bookmarks[key])
+        assertEquals(0, writes.last().third)
+        player.preview(key, 0)
+        player.tick(seek)
+        val expected = ShortArray(track.accepted.size)
+        MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ, 5)).read(player.state.settings, expected)
+        assertTrue(expected.isNotEmpty())
+        assertEquals(expected.toList(), track.accepted)
+        track.head = 1
+        player.tick(seek)
+        assertEquals(5, player.state.audibleWord)
+
+        rejectCheckpoint = false
+        player.pause()
+        assertEquals(Triple("pause", key, 5), writes.last())
     }
 
     @Test fun playingSeekDiscardsQueuedAudioResetsTheIntervalAndRejectsStaleChapterTaps() {
@@ -591,7 +622,7 @@ class PlaybackTest {
         assertEquals(1, opens)
         repeat(510) { player.tick(seek) }
         val expected = ShortArray(interval)
-        val positions = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ, 42))
+        val positions = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ, 42))
             .read(newSettings, expected).wordPositions
         assertEquals(expected.toList(), track.accepted.take(interval))
         val finalWord = positions.last().sourceStart

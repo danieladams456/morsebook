@@ -2,7 +2,7 @@ package com.github.danieladams456.morsebook.app
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
-import com.github.danieladams456.morsebook.DefaultMorsePcmStream
+import com.github.danieladams456.morsebook.MorsePcmStream
 import com.github.danieladams456.morsebook.StreamOptions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -121,7 +121,7 @@ class SelectionRestoreTest {
             probes++
             assertEquals(chapter, key)
             assertEquals(offset, requested)
-            val word = DefaultMorsePcmStream(StreamOptions(source, 48000)).seekToWord(requested)
+            val word = MorsePcmStream.open(StreamOptions(source, 48000)).seekToWord(requested)
             ChapterPassage(key, source, word?.let { WordRange(it.start, it.endExclusive) })
         })
         ui.setContent { LibraryBrowser(listOf(book), controls) }

@@ -130,7 +130,8 @@ class PlaybackController(
     }
 
     private class ChapterStream(val chapter: ChapterKey, val source: String) {
-        val pcm = DefaultMorsePcmStream(StreamOptions(source, DEFAULT_SAMPLE_RATE_HZ))
+        fun openStream() = MorsePcmStream.open(StreamOptions(source, DEFAULT_SAMPLE_RATE_HZ))
+        val pcm = openStream()
     }
 
     private fun streamFor(chapter: ChapterKey): ChapterStream {
@@ -142,7 +143,8 @@ class PlaybackController(
 
     fun preview(chapter: ChapterKey, offset: Int): ChapterPassage {
         val stream = streamFor(chapter)
-        return ChapterPassage(chapter, stream.source, stream.pcm.wordAtSourceOffset(offset)?.wordRange())
+        val preview = if (stream === activeStream && output != null) stream.openStream() else stream.pcm
+        return ChapterPassage(chapter, stream.source, preview.seekToWord(offset)?.wordRange())
     }
 
     private fun open(chapter: ChapterKey) {
@@ -173,7 +175,7 @@ class PlaybackController(
         if (!resume && chapter !in state.bookmarks) return generation
         try {
             stopOutput(saveAudibleWord = false)
-            val first = streamFor(chapter).pcm.startingWordOffset
+            val first = streamFor(chapter).pcm.seekToWord(0)?.start
             val bookmarks = if (first != null && chapter in state.bookmarks) {
                 reading?.checkpoint(chapter, first)
                 state.bookmarks + (chapter to first)
@@ -193,7 +195,7 @@ class PlaybackController(
         val track = output
         try {
             val stream = streamFor(chapter)
-            val word = stream.pcm.wordAtSourceOffset(sourceOffset)?.wordRange() ?: return generation
+            val word = stream.pcm.seekToWord(sourceOffset)?.wordRange() ?: return generation
             if (track != null) {
                 track.pause()
                 if (!observe(track.playedFrames())) {
@@ -201,19 +203,17 @@ class PlaybackController(
                     return generation
                 }
             }
-            try {
+            val saveError = try {
                 reading?.checkpoint(chapter, word.start)
+                null
             } catch (_: RuntimeException) {
-                track?.start()
-                state = state.copy(startupError = StartupError.SeekSaveFailed)
-                return generation
+                StartupError.SeekSaveFailed
             }
-            stream.pcm.seekToWord(word.start)
             state = state.copy(
                 passage = ChapterPassage(chapter, stream.source, word),
                 bookmarks = state.bookmarks + (chapter to word.start),
                 readChapters = state.readChapters - chapter,
-                startupError = null
+                startupError = saveError
             )
             if (track != null) {
                 track.flush()
@@ -361,7 +361,7 @@ class PlaybackController(
     }
 }
 
-private class RenderQueue(val text: String, private val stream: DefaultMorsePcmStream, bufferSizeFrames: Int) {
+private class RenderQueue(val text: String, private val stream: MorsePcmStream, bufferSizeFrames: Int) {
     private data class Start(val frame: Long, val word: WordRange)
     private val starts = ArrayDeque<Start>()
     private val samples = ShortArray(bufferSizeFrames)
@@ -385,7 +385,7 @@ private class RenderQueue(val text: String, private val stream: DefaultMorsePcmS
                 // Keep every frame before the boundary, including the preceding word's remaining gap.
                 val bufferStart = submitted - writeOffset
                 val offset = (boundary.frame - bufferStart).toInt()
-                stream.rewindToWordInLastRead(boundary.word.start)
+                stream.seekToWord(boundary.word.start)
                 while (starts.last().frame > boundary.frame) starts.removeLast()
                 starts.removeLast()
                 render(settings, offset, bufferStart)
