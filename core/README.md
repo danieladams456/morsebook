@@ -3,3 +3,7 @@ ASCII letters are case insensitive. Digits use International Morse. A straight o
 Call `MorsePcmStream.open` with `StreamOptions` containing the original text, sample rate, and optional text start offset. Offsets are UTF-16 code units. The stream resolves an offset to the latest playable word starting at or before it, or the first playable word if the offset precedes it. `seekToWord(sourceOffset)` uses the same rule and returns the resolved source range. The next read begins at that word’s first mark, including after EOF or when seeking within the current word. Unplayable text returns no range and produces no frames.
 
 Pass the WPM and tone together on each `read`. A word uses the pair supplied when its first frame is rendered, including for its trailing gap. A read can span multiple words and reports each word that starts in that read using a frame offset relative to the requested slice. For buffered output, seek to the first word whose frames are still entirely local and render again with the new settings. Seeking starts with fresh tone phase and sample rounding.
+
+## Planned synthesis options factory
+
+Keep synthesis options in an immutable data class. A future factory will accept user-facing values such as speed and tone frequency and return the full options, including derived values such as the ramp rate.

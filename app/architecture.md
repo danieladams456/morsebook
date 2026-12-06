@@ -4,7 +4,7 @@ This draft covers the three-screen, on-device MVP in the [functional requirement
 
 ## Modules and ownership
 
-Gradle builds `:core`, `:cli` and the JVM catalog in `:app`. When adding the Android application, switch `:app` to the Android plugin and depend on `:core` so the app and CLI share the same Kotlin synthesizer. Keep Compose, Android audio APIs and persistence in `:app`, with packages for UI, data and playback. Use constructor injection and share repository instances between the activity and service through an application-scoped container. Retain the project's Java 17 target and JDK 25 build decision. [Project decisions](../decisions.md) · [Android architecture recommendations](https://developer.android.com/topic/architecture/recommendations)
+Gradle builds `:core`, `:cli` and the JVM catalog in `:app`. When adding the Android application, switch `:app` to the Android plugin and depend on `:core` so the app and CLI share the same Kotlin synthesizer. Keep Compose, Android audio APIs and persistence in `:app`, with packages for UI, data and playback. Use constructor injection and share repository instances between the activity and service through an application-scoped container. [Android architecture recommendations](https://developer.android.com/topic/architecture/recommendations)
 
 | State | Owner | Lifetime |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ Gradle builds `:core`, `:cli` and the JVM catalog in `:app`. When adding the And
 | Selected chapter, playback phase (paused, starting, playing), current audible word | Playback controller shared by UI and service in one process | Live session. Initialize paused from durable state on cold start. |
 | Back stack, expanded menus and scrolling | Navigation host and Compose | UI lifetime, with saved UI state for recreation. |
 
-Repositories expose observable reads as `Flow` and one-shot writes as suspending functions. Room groups a chapter's transition to partially read and its last-played update in one transaction when playback starts. Keep next-chapter selection as a pure Kotlin function used by the controller for both the Next button's availability and the transition itself. That shared rule is enough domain logic for the MVP. [Data layer](https://developer.android.com/topic/architecture/data-layer) · [Domain layer](https://developer.android.com/topic/architecture/domain-layer)
+Repositories expose observable reads as `Flow` and one-shot writes as suspending functions. Room groups a chapter's transition to partially read and its last-played update in one transaction when playback starts. The controller uses a pure Kotlin function to select the next eligible chapter at completion. [Data layer](https://developer.android.com/topic/architecture/data-layer) · [Domain layer](https://developer.android.com/topic/architecture/domain-layer)
 
 Keep reading history and settings on the originating device. Configure Android backup rules for the supported OS versions to exclude the Room database and DataStore files from cloud backup and device-to-device transfer. [Android backup rules](https://developer.android.com/identity/data/autobackup)
 
@@ -35,13 +35,13 @@ Each destination has a ViewModel that combines repository flows and live playbac
 
 - **Library** lists the bundled books and marks the book last played. Opening a book changes only the route.
 - **Book** takes a book ID and joins the ordered catalog with reading progress. Unread rows have no progress indicator, partially read rows show the audible or saved word’s position within the chapter text, and read rows show a checkmark. The last-played icon is independent of status. Tapping a chapter selects it and opens Now Playing. Long-press actions send explicit mark-read or mark-unread commands.
-- **Now Playing** follows the controller's selected chapter, including automatic transitions. It renders Play/Pause, Restart, Next and the two app-wide settings. For example, playing chapter 2 and then opening chapter 5 shows chapter 5 paused. Chapter 2 keeps its icon until another chapter actually plays.
+- **Now Playing** follows the controller's selected chapter, including automatic transitions. It renders Play/Pause, Restart and the two app-wide settings. For example, playing chapter 2 and then opening chapter 5 shows chapter 5 paused. Chapter 2 keeps its icon until another chapter actually plays.
 
 On cold start, load the catalog, settings and reading state before choosing the initial route. Open Now Playing paused if the stored chapter exists, otherwise open Library. Restore the back stack and reconnect to the live selection when the activity is recreated in the same process. After process death, the cold-start rule takes precedence even if Android supplies saved navigation state. Recreating the UI must never issue a select, pause or play command as a side effect of drawing a screen.
 
 ## Playback and recovery
 
-A user-initiated Play starts a foreground service of type `mediaPlayback` with a playback notification. Declare the foreground-service permissions for media playback. The service owns audio focus, a streaming `AudioTrack`, and the worker that pulls PCM from `MorsePcmStream`. Route UI commands, notification controls, focus loss and playback completion through one serialized controller. Whenever active playback pauses, persist the source offset of the audible word’s start and release audio resources when idle. Keep the paused selection available while the process lives. The choice of a higher-level player remains open under the existing project decision. [Foreground service types](https://developer.android.com/develop/background-work/services/fgs/service-types#media) · [Project decisions](../decisions.md)
+A user-initiated Play starts a foreground service of type `mediaPlayback` with a playback notification. Declare the foreground-service permissions for media playback. The service owns audio focus, a streaming `AudioTrack`, and the worker that pulls PCM from `MorsePcmStream`. Route UI commands, notification controls, focus loss and playback completion through one serialized controller. Whenever active playback pauses, persist the source offset of the audible word’s start and release audio resources when idle. Keep the paused selection available while the process lives. The choice of a higher-level player remains open. [Foreground service types](https://developer.android.com/develop/background-work/services/fgs/service-types#media)
 
 Play enters the starting phase while the service acquires focus and prepares output. When the playback head first advances into this chapter’s frames, the controller enters playing and commits the chapter status, starting word and last-played IDs together. Apply the same rule to automatic continuation. If focus is denied or output initialization fails before that point, release the attempt’s resources and return to paused with the attempted chapter selected. Its prior status, resume position and the last-played record survive the failure.
 
@@ -51,10 +51,9 @@ Pause or a chapter switch during startup samples the playback head before flushi
 | --- | --- |
 | Play | Resume a partially read chapter at its saved word. Start an unread or read chapter at the first playable word. As audio starts, mark the chapter partially read and record it as last played. |
 | Pause or select another chapter | Capture the audible word before flushing queued audio. Pause saves that position. Switching also selects the destination paused and preserves both chapters' statuses. Selecting the current chapter leaves the session as it is. |
-| Restart | Return to the first playable word, update the saved position for a partially read chapter, and preserve playing or paused mode. |
+| Seek | A tap seeks to the selected word and checkpoints it. Restart seeks to the first playable word and updates any existing bookmark. Both preserve playing or paused mode. |
 | Mark read or unread | Persist the chosen status and clear the bookmark. Marking the playing chapter read pauses it and keeps it selected. Editing another chapter leaves playback running. |
-| Next | Find the first later unread or partially read chapter in this book. Checkpoint the outgoing chapter and select the destination at its usual start position. Start it only if playback was active. Disable Next when there is no candidate. |
-| Final audio frame heard | Mark the chapter read. Start the same eligible successor that Next would choose. If there is none, keep the finished chapter selected and paused. Its next Play starts at the first playable word. |
+| Final audio frame heard | Mark the chapter read. Start the first later unread or partially read chapter in this book at its usual starting position. If there is none, keep the finished chapter selected and paused. Its next Play starts at the first playable word. |
 
 ### From PCM frames to saved words
 
