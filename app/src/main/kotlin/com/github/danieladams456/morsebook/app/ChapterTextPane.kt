@@ -3,13 +3,12 @@ package com.github.danieladams456.morsebook.app
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,14 +32,11 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import com.github.danieladams456.morsebook.app.playback.*
+import kotlinx.coroutines.launch
 import java.io.IOException
 
 private const val VisibleLines = 15
 private const val FollowLine = 7
-private object NoFling : FlingBehavior {
-    override suspend fun ScrollScope.performFling(initialVelocity: Float): Float = 0f
-}
-
 private enum class FollowMode { Following, Manual, Syncing }
 
 @Composable
@@ -101,6 +97,7 @@ private fun PassageWindow(passage: ChapterPassage, seek: (Int) -> Unit) {
             mutableFloatStateOf(initial)
         }
         var previous by remember(layout) { mutableIntStateOf(first) }
+        val scope = rememberCoroutineScope()
         val scroll = rememberScrollableState { delta ->
             val next = (offset - delta).coerceIn(0f, maxOffset)
             val consumed = offset - next
@@ -149,7 +146,7 @@ private fun PassageWindow(passage: ChapterPassage, seek: (Int) -> Unit) {
                             mode = FollowMode.Following
                         }
                     }
-                    .scrollable(scroll, Orientation.Vertical, flingBehavior = NoFling)
+                    .scrollable(scroll, Orientation.Vertical)
             ) {
                 clipRect {
                     translate(top = -offset) {
@@ -159,7 +156,12 @@ private fun PassageWindow(passage: ChapterPassage, seek: (Int) -> Unit) {
                 }
             }
             if (mode == FollowMode.Manual) {
-                TextButton(onClick = { mode = FollowMode.Syncing }) { Text("sync to audio") }
+                TextButton(onClick = {
+                    scope.launch {
+                        scroll.stopScroll()
+                        mode = FollowMode.Syncing
+                    }
+                }) { Text("sync to audio") }
             }
         }
     }

@@ -205,6 +205,32 @@ class SelectionRestoreTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun flickContinuesAfterReleaseAndSyncStopsIt() {
+        val chapter = ChapterKey("a", "1")
+        val source = (0..399).joinToString("\n") { "Line $it" }
+        val state = PlaybackState(selected = chapter, phase = Phase.Playing,
+            passage = ChapterPassage(chapter, source, WordRange(0, 4)))
+        val controls = restoredControls(state)
+        ui.setContent { ChapterTextPane(chapter, state, controls) }
+        val pane = ui.onNodeWithText("Line ", substring = true)
+        fun firstLine() = pane.fetchSemanticsNode().config[SemanticsProperties.Text].single().text
+            .substringBefore('\n').removePrefix("Line ").toInt()
+        ui.mainClock.autoAdvance = false
+        pane.performTouchInput { swipeUp(durationMillis = 100) }
+        val atRelease = firstLine()
+        ui.mainClock.advanceTimeBy(96)
+        assertTrue(firstLine() > atRelease)
+        val sync = ui.onNodeWithText("sync to audio")
+        sync.performSemanticsAction(SemanticsActions.OnClick)
+        ui.mainClock.advanceTimeBy(320)
+        assertEquals(0, firstLine())
+        sync.assertDoesNotExist()
+        ui.mainClock.advanceTimeBy(500)
+        assertEquals(0, firstLine())
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun resizingManuallyScrolledTextKeepsTheFirstVisibleWord() {
         val chapter = ChapterKey("a", "1")
         val source = (100..999).joinToString(" ") { "word$it" }
