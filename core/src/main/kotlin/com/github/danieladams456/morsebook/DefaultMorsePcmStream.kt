@@ -5,14 +5,19 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+@JvmSynthetic
+internal fun createMorsePcmStream(options: StreamOptions): MorsePcmStream = DefaultMorsePcmStream(options)
+
 private val codes = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".toList().zip(
     ".- -... -.-. -.. . ..-. --. .... .. .--- -.- .-.. -- -. --- .--. --.- .-. ... - ..- ...- .-- -..- -.-- --.. ----- .---- ..--- ...-- ....- ..... -.... --... ---.. ----.".split(' ')
 ).toMap()
 
 private fun Char?.isAsciiLetter() = this != null && (this in 'A'..'Z' || this in 'a'..'z')
 
-class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
-    private data class Word(val sourceOffset: Int, var sourceEndExclusive: Int, val messageOffset: Int)
+private class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
+    private data class Word(val sourceOffset: Int, var sourceEndExclusive: Int, val messageOffset: Int) {
+        fun range() = SourceRange(sourceOffset, sourceEndExclusive)
+    }
 
     private val sampleRateHz = options.sampleRateHz
     private val words = mutableListOf<Word>()
@@ -41,9 +46,7 @@ class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
     private var unitSamples = 0.0
     private var rampSamples = 0
     private var phaseStep = 0.0
-    private var nextWord = words.indexOfLast { it.sourceOffset <= options.textStartOffset }.coerceAtLeast(0)
-    /** Resolved UTF-16 word start, or null for text with no playable content. */
-    val startingWordOffset: Int? = words.getOrNull(nextWord)?.sourceOffset
+    private var nextWord = wordIndex(options.textStartOffset)
     private var next = words.getOrNull(nextWord)?.messageOffset ?: 0
     private var pattern = ""
     private var mark = 0
@@ -52,6 +55,28 @@ class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
     private var duration = 0
     private var phase = 0.0
     private var roundingError = 0.0
+
+    private fun wordIndex(sourceOffset: Int): Int {
+        require(sourceOffset >= 0) { "source offset must be nonnegative" }
+        val index = words.binarySearchBy(sourceOffset) { it.sourceOffset }
+        return if (index >= 0) index else (-index - 2).coerceAtLeast(0)
+    }
+
+    @Synchronized
+    override fun seekToWord(sourceOffset: Int): SourceRange? {
+        val index = wordIndex(sourceOffset)
+        val word = words.getOrNull(index) ?: return null
+        nextWord = index
+        next = word.messageOffset
+        pattern = ""
+        mark = 0
+        keyed = false
+        position = 0
+        duration = 0
+        phase = 0.0
+        roundingError = 0.0
+        return word.range()
+    }
 
     private fun startSegment(options: SynthesisOptions, starts: MutableList<WordPosition>, frameOffset: Int): Boolean {
         val units: Int
@@ -71,10 +96,10 @@ class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
                 if (word != null && word.messageOffset == next) {
                     starts.add(WordPosition(word.sourceOffset, word.sourceEndExclusive, frameOffset))
                     nextWord++
+                    unitSamples = sampleRateHz * 1.2 / options.wpm
+                    rampSamples = minOf(sampleRateHz * 0.005, unitSamples / 2).roundToInt()
+                    phaseStep = 2 * PI * options.toneHz / sampleRateHz
                 }
-                unitSamples = sampleRateHz * 1.2 / options.wpm
-                rampSamples = minOf(sampleRateHz * 0.005, unitSamples / 2).roundToInt()
-                phaseStep = 2 * PI * options.toneHz / sampleRateHz
                 pattern = codes.getValue(message[next++])
                 mark = 0
             }

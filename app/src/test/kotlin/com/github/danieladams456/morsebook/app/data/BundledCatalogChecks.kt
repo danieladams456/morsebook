@@ -3,7 +3,7 @@ package com.github.danieladams456.morsebook.app.data
 import com.github.danieladams456.morsebook.DEFAULT_SAMPLE_RATE_HZ
 import com.github.danieladams456.morsebook.DEFAULT_TONE_HZ
 import com.github.danieladams456.morsebook.DEFAULT_WPM
-import com.github.danieladams456.morsebook.DefaultMorsePcmStream
+import com.github.danieladams456.morsebook.MorsePcmStream
 import com.github.danieladams456.morsebook.StreamOptions
 import com.github.danieladams456.morsebook.SynthesisOptions
 import kotlin.test.Test
@@ -76,7 +76,7 @@ class BundledCatalogChecks {
                 val text = catalog.loadChapterText(book.id, chapter.id)
                 assertEquals(chapter.textLength, text.length, asset)
                 assertFalse(text.startsWith('\uFEFF') || '\r' in text, asset)
-                val stream = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+                val stream = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
                 assertEquals(1, stream.read(options, ShortArray(1)).framesWritten, asset)
             }
         }

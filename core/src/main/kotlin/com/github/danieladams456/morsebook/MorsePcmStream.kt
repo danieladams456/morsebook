@@ -29,9 +29,21 @@ data class WordPosition(val sourceStart: Int, val sourceEndExclusive: Int, val f
 
 data class ReadResult(val framesWritten: Int, val wordPositions: List<WordPosition>)
 
+/** A playable word's range in the original UTF-16 text. */
+data class SourceRange(val start: Int, val endExclusive: Int)
+
 interface MorsePcmStream {
+    companion object {
+        fun open(options: StreamOptions): MorsePcmStream = createMorsePcmStream(options)
+    }
+
+    /** Resolve [sourceOffset] as in [StreamOptions] and begin the next read at that word's first mark.
+     * Works during playback and after EOF. Returns null if the text has no playable words.
+     */
+    fun seekToWord(sourceOffset: Int): SourceRange?
+
     /** Fills the buffer slice and reports each word in the read containing its first frame.
-     * Each new character uses this read's options, including for the gap that follows it.
+     * Each new word uses this read's options for the whole word and its following gap.
      * The tone must be below half the stream's sample rate. At EOF, framesWritten is zero.
      */
     fun read(

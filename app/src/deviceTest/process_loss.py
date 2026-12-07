@@ -123,7 +123,7 @@ try:
     start, first, second = events[:3]
     assert [e[1] for e in events[:3]] == ["start", "periodic", "periodic"]
     for earlier, later in [(start, first), (first, second)]:
-        frames = later[3] - earlier[3]
+        frames = later[3] - (0 if earlier[1] == "start" else earlier[3])
         assert earlier[2] == later[2] and 480000 <= frames < 528000, events
         assert earlier[4] < later[4], events
         print(f"commit offset={later[4]} head={later[3]}, played={frames / 48000:.3f}s, "

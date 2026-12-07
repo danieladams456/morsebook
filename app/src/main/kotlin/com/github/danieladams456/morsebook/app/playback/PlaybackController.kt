@@ -6,16 +6,11 @@ import com.github.danieladams456.morsebook.app.data.Book
 data class ChapterKey(val book: String, val chapter: String)
 data class WordRange(val start: Int, val endExclusive: Int)
 private fun WordPosition.range() = WordRange(sourceStart, sourceEndExclusive)
+private fun SourceRange.wordRange() = WordRange(start, endExclusive)
 
 data class ChapterPassage(val chapter: ChapterKey, val text: String, val word: WordRange?)
 
-internal fun previewPassage(chapter: ChapterKey, text: String, offset: Int, settings: SynthesisOptions): ChapterPassage {
-    val stream = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ, offset))
-    val word = stream.read(settings, ShortArray(1)).wordPositions.firstOrNull()
-    return ChapterPassage(chapter, text, word?.range())
-}
-
-enum class StartupError { FocusDenied, PlaybackFailed, CompletionSaveFailed }
+enum class StartupError { FocusDenied, PlaybackFailed, CompletionSaveFailed, SeekSaveFailed }
 enum class HistoryStatus { Loading, Loaded, Unavailable }
 enum class Phase { Paused, Starting, Playing }
 data class PlaybackState(
@@ -86,15 +81,18 @@ class PlaybackController(
     private var lastSaveHead = 0L
     private var output: PcmOutput? = null
     private var queue: RenderQueue? = null
+    private var activeStream: ChapterStream? = null
 
     fun restore(history: PlaybackState) {
         check(output == null)
+        activeStream = null
         state = history
     }
 
     fun select(chapter: ChapterKey) {
         if (chapter == state.selected) return
         pause()
+        activeStream = null
         state = state.copy(selected = chapter, passage = null, startupError = null)
     }
 
@@ -131,26 +129,37 @@ class PlaybackController(
         return generation
     }
 
-    private class ChapterStream(val source: String, offset: Int) {
-        val pcm = DefaultMorsePcmStream(StreamOptions(source, DEFAULT_SAMPLE_RATE_HZ, offset))
+    private class ChapterStream(val chapter: ChapterKey, val source: String) {
+        fun openStream() = MorsePcmStream.open(StreamOptions(source, DEFAULT_SAMPLE_RATE_HZ))
+        val pcm = openStream()
     }
 
-    private fun createStream(chapter: ChapterKey, offset: Int): ChapterStream {
-        val source = state.passage?.takeIf { it.chapter == chapter }?.text ?: text(chapter)
-        return ChapterStream(source, offset)
+    private fun streamFor(chapter: ChapterKey): ChapterStream {
+        activeStream?.takeIf { it.chapter == chapter }?.let { return it }
+        return ChapterStream(chapter, text(chapter)).also {
+            if (chapter == state.selected) activeStream = it
+        }
     }
 
-    private fun open(chapter: ChapterKey, prepared: ChapterStream? = null) {
+    fun preview(chapter: ChapterKey, offset: Int): ChapterPassage {
+        val stream = streamFor(chapter)
+        val preview = if (stream === activeStream && output != null) stream.openStream() else stream.pcm
+        return ChapterPassage(chapter, stream.source, preview.seekToWord(offset)?.wordRange())
+    }
+
+    private fun open(chapter: ChapterKey) {
         state = state.copy(startupError = null)
         if (!device.acquireFocus()) {
             state = state.copy(phase = Phase.Paused, startupError = StartupError.FocusDenied)
             return
         }
         try {
-            val stream = prepared ?: createStream(chapter, state.bookmarks[chapter] ?: 0)
+            val stream = streamFor(chapter)
+            stream.pcm.seekToWord(state.bookmarks[chapter] ?: 0)
             val track = device.open()
             output = track
-            queue = RenderQueue(stream.source, stream.pcm, state.settings, track.bufferSizeFrames)
+            queue = RenderQueue(stream.source, stream.pcm, track.bufferSizeFrames)
+            lastSaveHead = 0
             track.start()
             state = state.copy(phase = Phase.Starting)
         } catch (e: java.io.IOException) {
@@ -166,14 +175,13 @@ class PlaybackController(
         if (!resume && chapter !in state.bookmarks) return generation
         try {
             stopOutput(saveAudibleWord = false)
-            val stream = createStream(chapter, 0)
-            val first = stream.pcm.startingWordOffset
+            val first = streamFor(chapter).pcm.seekToWord(0)?.start
             val bookmarks = if (first != null && chapter in state.bookmarks) {
                 reading?.checkpoint(chapter, first)
                 state.bookmarks + (chapter to first)
             } else state.bookmarks
             state = state.copy(bookmarks = bookmarks, passage = null, startupError = null)
-            if (resume) open(chapter, stream)
+            if (resume) open(chapter)
         } catch (e: java.io.IOException) {
             state = state.copy(startupError = StartupError.PlaybackFailed)
         } catch (e: RuntimeException) {
@@ -182,26 +190,54 @@ class PlaybackController(
         return generation
     }
 
+    fun seek(chapter: ChapterKey, sourceOffset: Int): Long {
+        if (state.selected != chapter) return generation
+        val track = output
+        try {
+            val stream = streamFor(chapter)
+            val word = stream.pcm.seekToWord(sourceOffset)?.wordRange() ?: return generation
+            if (track != null) {
+                track.pause()
+                if (!observe(track.playedFrames())) {
+                    release(StartupError.PlaybackFailed)
+                    return generation
+                }
+            }
+            val saveError = try {
+                reading?.checkpoint(chapter, word.start)
+                null
+            } catch (_: RuntimeException) {
+                StartupError.SeekSaveFailed
+            }
+            state = state.copy(
+                passage = ChapterPassage(chapter, stream.source, word),
+                bookmarks = state.bookmarks + (chapter to word.start),
+                readChapters = state.readChapters - chapter,
+                startupError = saveError
+            )
+            if (track != null) {
+                track.flush()
+                queue = RenderQueue(stream.source, stream.pcm, track.bufferSizeFrames)
+                lastSaveHead = 0
+                generation++
+                track.start()
+            }
+        } catch (_: java.io.IOException) {
+            state = state.copy(startupError = StartupError.PlaybackFailed)
+        } catch (_: RuntimeException) {
+            if (track == null) state = state.copy(startupError = StartupError.PlaybackFailed)
+            else release(StartupError.PlaybackFailed)
+        }
+        return generation
+    }
+
     fun changeSettings(settings: SynthesisOptions): Long {
-        if (state.settings == settings) return generation
-        val resume = state.phase != Phase.Paused
-        val completed = stopOutput(saveAudibleWord = true)
-        val destination = if (completed && state.startupError == null) successor() else null
-        state = state.copy(
-            settings = settings,
-            selected = destination ?: state.selected,
-            phase = if (destination != null || (resume && !completed)) Phase.Starting else Phase.Paused
-        )
+        if (state.settings != settings) state = state.copy(settings = settings)
         return generation
     }
 
     fun tick(session: Long): Long {
         if (session != generation) return generation
-        // Defer the replacement track to the next worker tick so Pause or a further edit can cancel it.
-        if (state.phase == Phase.Starting && output == null) {
-            open(checkNotNull(state.selected))
-            return generation // Allow commands queued during preparation to run before supplying PCM.
-        }
         val track = output ?: return generation
         val rendered = checkNotNull(queue)
         try {
@@ -219,7 +255,7 @@ class PlaybackController(
                 lastSaveHead = head
                 onCommit("periodic", session, head, checkNotNull(state.audibleWord))
             }
-            rendered.feed(track)
+            rendered.feed(track, state.settings)
             val first = rendered.firstWord
             if (state.phase == Phase.Starting && first != null && first != state.passage?.word) {
                 state = state.copy(passage = ChapterPassage(checkNotNull(state.selected), rendered.text, first))
@@ -264,7 +300,6 @@ class PlaybackController(
             } catch (e: RuntimeException) {
                 return false
             }
-            lastSaveHead = head
             onCommit("start", generation, head, first)
             state = state.copy(
                 phase = Phase.Playing,
@@ -283,15 +318,8 @@ class PlaybackController(
         stopOutput(saveAudibleWord = true)
     }
 
-    private fun stopOutput(saveAudibleWord: Boolean): Boolean {
-        val track = output
-        if (track == null) {
-            if (state.phase == Phase.Starting) {
-                generation++
-                state = state.copy(phase = Phase.Paused)
-            }
-            return false
-        }
+    private fun stopOutput(saveAudibleWord: Boolean) {
+        val track = output ?: return
         var completed = false
         try {
             track.pause()
@@ -306,7 +334,6 @@ class PlaybackController(
             }
         }
         if (completed) saveCompletion(checkNotNull(state.selected))
-        return completed
     }
 
     private fun checkpoint() {
@@ -334,36 +361,57 @@ class PlaybackController(
     }
 }
 
-private class RenderQueue(val text: String, private val stream: MorsePcmStream, private val settings: SynthesisOptions, bufferSizeFrames: Int) {
+private class RenderQueue(val text: String, private val stream: MorsePcmStream, bufferSizeFrames: Int) {
     private data class Start(val frame: Long, val word: WordRange)
     private val starts = ArrayDeque<Start>()
     private val samples = ShortArray(bufferSizeFrames)
     private var writeOffset = samples.size
+    private var submitted = 0L
     private var rendered = 0L
+    private var renderSettings: SynthesisOptions? = null
     private var eof = false
     private var audible: WordRange? = null
     var firstWord: WordRange? = null
         private set
 
-    fun feed(output: PcmOutput) {
+    fun feed(output: PcmOutput, settings: SynthesisOptions) {
         if (writeOffset == samples.size) {
             if (eof) return
-            val read = stream.read(settings, samples)
-            eof = read.framesWritten < samples.size
-            if (read.framesWritten == 0) return
-            for (word in read.wordPositions) {
-                val range = word.range()
-                if (firstWord == null) firstWord = range
-                starts += Start(rendered + word.frameOffset, range)
-            }
-            rendered += read.framesWritten
-            if (eof) samples.fill(0, fromIndex = read.framesWritten)
+            if (!render(settings, 0, submitted)) return
             writeOffset = 0
+        } else if (settings != renderSettings) {
+            val boundary = starts.firstOrNull { it.frame >= submitted }
+            if (boundary != null) {
+                // Keep every frame before the boundary, including the preceding word's remaining gap.
+                val bufferStart = submitted - writeOffset
+                val offset = (boundary.frame - bufferStart).toInt()
+                stream.seekToWord(boundary.word.start)
+                while (starts.last().frame > boundary.frame) starts.removeLast()
+                starts.removeLast()
+                render(settings, offset, bufferStart)
+            }
         }
         val remaining = samples.size - writeOffset
         val written = output.write(samples, writeOffset, remaining)
         check(written in 0..remaining) { "Audio output rejected PCM ($written)" }
         writeOffset += written
+        submitted += written
+    }
+
+    private fun render(settings: SynthesisOptions, offset: Int, bufferStart: Long): Boolean {
+        val read = stream.read(settings, samples, offset)
+        renderSettings = settings
+        val end = offset + read.framesWritten
+        rendered = bufferStart + end
+        eof = end < samples.size
+        if (read.framesWritten == 0) return false
+        for (word in read.wordPositions) {
+            val range = word.range()
+            if (firstWord == null) firstWord = range
+            starts += Start(bufferStart + offset + word.frameOffset, range)
+        }
+        if (eof) samples.fill(0, fromIndex = end)
+        return true
     }
 
     fun wordAt(head: Long): WordRange? {

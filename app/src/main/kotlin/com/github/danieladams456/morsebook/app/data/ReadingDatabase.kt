@@ -78,8 +78,8 @@ internal fun restoreReading(
             } catch (_: java.io.IOException) {
                 continue
             }
-            DefaultMorsePcmStream(StreamOptions(chapterText, DEFAULT_SAMPLE_RATE_HZ, offset.coerceAtLeast(0)))
-                .startingWordOffset ?: continue
+            MorsePcmStream.open(StreamOptions(chapterText, DEFAULT_SAMPLE_RATE_HZ))
+                .seekToWord(offset.coerceAtLeast(0))?.start ?: continue
         }
     }
     return PlaybackState(selected = last, lastPlayed = last, bookmarks = bookmarks, readChapters = read)

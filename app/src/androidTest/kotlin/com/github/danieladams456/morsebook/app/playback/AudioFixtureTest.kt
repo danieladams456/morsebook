@@ -10,6 +10,8 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 @RunWith(AndroidJUnit4::class)
 class AudioFixtureTest {
@@ -102,20 +104,15 @@ class AudioFixtureTest {
         }
     }
 
-    @Test fun consecutiveMidWordEditsReplayTheWholeWordOnTheReplacementTrack() {
+    @Test fun playingSeekFlushesTheAndroidTrackAndPlaysTheSelectedWord() {
         ActivityScenario.launch(MainActivity::class.java).use {
             val context = InstrumentationRegistry.getInstrumentation().targetContext
-            val chapter = ChapterKey("fixture", "edited")
+            val chapter = ChapterKey("fixture", "seek")
             val text = "T AE T"
             var opened = 0
-            val capture = java.io.ByteArrayOutputStream()
+            val accepted = mutableListOf<Short>()
             val audio = AndroidAudio(context, {}) { samples, offset, count ->
-                if (opened == 2) {
-                    for (i in offset until offset + count) {
-                        capture.write(samples[i].toInt())
-                        capture.write(samples[i].toInt() shr 8)
-                    }
-                }
+                accepted.addAll(samples.slice(offset until offset + count))
             }
             val device = object : AudioDevice by audio {
                 override fun open(): PcmOutput = audio.open().also { opened++ }
@@ -125,31 +122,32 @@ class AudioFixtureTest {
             val old = player.play()
             try {
                 val deadline = SystemClock.elapsedRealtime() + 10000
-                while (player.state.audibleWord != 2 && SystemClock.elapsedRealtime() < deadline) {
+                while (player.state.phase == Phase.Starting && SystemClock.elapsedRealtime() < deadline) {
                     player.tick(old)
                     SystemClock.sleep(10)
                 }
-                assertEquals(2, player.state.audibleWord)
-                player.changeSettings(SynthesisOptions(25, DEFAULT_TONE_HZ))
-                val finalSettings = SynthesisOptions(25, 700)
-                val rebuilt = player.changeSettings(finalSettings)
-                assertEquals(2, player.state.bookmarks[chapter])
+                assertEquals(Phase.Playing, player.state.phase)
+                val latest = SynthesisOptions(25, 700)
+                player.changeSettings(latest)
+                val seek = player.seek(chapter, 5)
+                assertEquals(5, player.state.bookmarks[chapter])
+                accepted.clear()
                 while (player.state.phase != Phase.Paused && SystemClock.elapsedRealtime() < deadline) {
-                    player.tick(rebuilt)
+                    player.tick(seek)
                     SystemClock.sleep(10)
                 }
                 assertEquals(Phase.Paused, player.state.phase)
-                assertEquals(2, opened)
+                assertTrue(chapter in player.state.readChapters)
+                assertEquals(1, opened)
                 val expected = ShortArray(100000)
-                val read = DefaultMorsePcmStream(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ, 2))
-                    .read(finalSettings, expected)
-                val bytes = java.nio.ByteBuffer.allocate(read.framesWritten * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-                bytes.asShortBuffer().put(expected, 0, read.framesWritten)
-                val accepted = capture.toByteArray()
-                assertTrue(accepted.size >= bytes.capacity())
-                assertArrayEquals(bytes.array(), accepted.copyOf(bytes.capacity()))
-                assertTrue(accepted.drop(bytes.capacity()).all { it == 0.toByte() })
-                File(context.cacheDir, "ae-t-edited.pcm").writeBytes(capture.toByteArray())
+                val read = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ, 5))
+                    .read(latest, expected)
+                assertEquals(expected.take(read.framesWritten), accepted.take(read.framesWritten))
+                assertTrue(accepted.drop(read.framesWritten).all { it == 0.toShort() })
+                val pcm = ByteBuffer.allocate(accepted.size * Short.SIZE_BYTES)
+                    .order(ByteOrder.LITTLE_ENDIAN)
+                accepted.forEach { pcm.putShort(it) }
+                File(context.cacheDir, "ae-t-seek.pcm").writeBytes(pcm.array())
             } finally { player.pause() }
         }
     }

@@ -1,6 +1,8 @@
 # morsebook
 The best Morse code listening experience
 
+Build the Kotlin modules with JDK 25. They target Java 17.
+
 ## Core
 CW synthesizer optimized for pleasant, low-fatigue listening.  Think Elecraft sidetone.
 
