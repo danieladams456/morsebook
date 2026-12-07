@@ -1,15 +1,25 @@
 package com.github.danieladams456.morsebook.app
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
-import com.github.danieladams456.morsebook.MorsePcmStream
-import com.github.danieladams456.morsebook.StreamOptions
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
+import com.github.danieladams456.morsebook.MorsePcmStream
+import com.github.danieladams456.morsebook.StreamOptions
 import com.github.danieladams456.morsebook.app.data.*
 import com.github.danieladams456.morsebook.app.playback.*
+import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Rule
 import org.junit.Test
@@ -17,7 +27,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import kotlin.test.assertEquals
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -110,11 +119,13 @@ class SelectionRestoreTest {
         ui.onNode(hasText("Book") and hasContentDescription("Last played")).assertExists()
     }
 
-    @Test fun restoredPreviewAndLiveRangesShowSixLinesAnchoredOnTheWordStart() {
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun restoredPreviewAndLiveRangesFollowTheWordStartWithinChapterBounds() {
         val chapter = ChapterKey("a", "1")
-        val source = (0..9).joinToString("\n") { "Line $it" }
-        val book = Book("a", "Book", listOf(Chapter("1", "One", source.length)))
-        val offset = source.indexOf("Line 4") + 1
+        val lines = (0..39).map { "Line $it" }
+        val source = lines.joinToString("\n")
+        val offset = source.indexOf(lines[14]) + 1
         val history = PlaybackState(selected = chapter, bookmarks = mapOf(chapter to offset))
         var probes = 0
         val controls = restoredControls(history, probe = { key, requested ->
@@ -124,42 +135,128 @@ class SelectionRestoreTest {
             val word = MorsePcmStream.open(StreamOptions(source, 48000)).seekToWord(requested)
             ChapterPassage(key, source, word?.let { WordRange(it.start, it.endExclusive) })
         })
-        ui.setContent { LibraryBrowser(listOf(book), controls) }
-        fun window(from: Int, until: Int) = ui.onNodeWithText(
-            source.substring(source.indexOf("Line $from"), if (until == 10) source.length else source.indexOf("Line $until"))
-        )
-        window(2, 8).assertIsDisplayed()
+        ui.setContent { ChapterTextPane(chapter, controls.state.collectAsState().value, controls) }
+        fun assertWindow(from: Int) {
+            val shown = ui.onNodeWithText("Line ", substring = true)
+                .fetchSemanticsNode().config[SemanticsProperties.Text].single().text
+            assertEquals(lines.subList(from, from + 15), shown.trimEnd().lines())
+        }
+        assertWindow(7)
         assertEquals(history, controls.state.value)
-        for ((line, first) in listOf(0 to 0, 2 to 0, 3 to 1, 9 to 4)) {
-            val start = source.indexOf("Line $line")
+        for ((line, first) in listOf(0 to 0, 7 to 0, 8 to 1, 39 to 25)) {
+            val start = source.indexOf(lines[line])
             ui.runOnIdle {
                 controls.state.value = history.copy(phase = Phase.Playing,
                     passage = ChapterPassage(chapter, source, WordRange(start, minOf(start + 10, source.length))))
             }
-            window(first, first + 6).assertIsDisplayed()
+            assertWindow(first)
         }
         assertEquals(1, probes)
     }
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun tappingScrolledTextSendsTheDisplayedChapterAndOriginalOffset() {
+    fun manualScrollingAndSyncUseTheLiveViewport() {
         val chapter = ChapterKey("a", "1")
-        val lines = (0..9).map { "Line $it" }
+        val nextChapter = ChapterKey("a", "2")
+        val lines = (10..69).map { "Line $it" }
         val source = lines.joinToString("\n")
-        val start = source.indexOf(lines[5])
-        val firstVisible = source.indexOf(lines[3])
-        val book = Book("a", "Book", listOf(Chapter("1", "One", source.length)))
-        var target: Pair<ChapterKey, Int>? = null
-        val controls = restoredControls(PlaybackState(selected = chapter,
-            passage = ChapterPassage(chapter, source, WordRange(start, start + 4))),
-            onSeek = { key, offset -> target = key to offset })
-        ui.setContent { LibraryBrowser(listOf(book), controls) }
-        val visible = source.substring(firstVisible, source.indexOf(lines[9]))
-        ui.onNodeWithText(visible).performTouchInput {
-            click(Offset(1f, height / 12f))
+        fun passage(line: Int) = ChapterPassage(chapter, source, source.indexOf(lines[line]).let {
+            WordRange(it, it + 4)
+        })
+        val controls = restoredControls(PlaybackState(selected = chapter, phase = Phase.Playing, passage = passage(0)))
+        ui.setContent {
+            val state = controls.state.collectAsState().value
+            ChapterTextPane(checkNotNull(state.selected), state, controls)
         }
-        assertEquals(chapter to firstVisible, target)
+        val pane = ui.onNodeWithText("Line ", substring = true)
+        val sync = ui.onNodeWithText("sync to audio")
+        fun visible() = pane.fetchSemanticsNode().config[SemanticsProperties.Text].single().text
+        repeat(5) { pane.performTouchInput { swipeUp() } }
+        assertEquals(lines.last(), visible().lineSequence().last())
+        pane.performTouchInput { swipeDown() }
+        val manual = visible()
+        assertNotEquals(lines.last(), manual.lineSequence().last())
+        sync.assertIsDisplayed()
+        ui.runOnIdle { controls.state.value = controls.state.value.copy(passage = passage(12)) }
+        assertEquals(manual, visible())
+        ui.mainClock.autoAdvance = false
+        sync.performSemanticsAction(SemanticsActions.OnClick)
+        ui.waitForIdle()
+        ui.mainClock.advanceTimeBy(128)
+        sync.assertDoesNotExist()
+        assertNotEquals(manual, visible())
+        ui.runOnIdle { controls.state.value = controls.state.value.copy(passage = passage(19)) }
+        ui.mainClock.advanceTimeBy(176)
+        assertEquals(lines[12], visible().lineSequence().first())
+        sync.assertDoesNotExist()
+        ui.mainClock.autoAdvance = true
+        ui.runOnIdle { controls.state.value = controls.state.value.copy(passage = passage(20)) }
+        assertEquals(lines[13], visible().lineSequence().first())
+        pane.performTouchInput { swipeUp() }
+        sync.assertIsDisplayed()
+        ui.runOnIdle {
+            controls.state.value = PlaybackState(selected = nextChapter,
+                passage = ChapterPassage(nextChapter, "A short chapter", WordRange(0, 1)))
+        }
+        ui.onNodeWithText("A short chapter").assertIsDisplayed()
+        sync.assertDoesNotExist()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun resizingManuallyScrolledTextKeepsTheFirstVisibleWord() {
+        val chapter = ChapterKey("a", "1")
+        val source = (100..999).joinToString(" ") { "word$it" }
+        val state = PlaybackState(selected = chapter, phase = Phase.Playing,
+            passage = ChapterPassage(chapter, source, WordRange(0, 7)))
+        val controls = restoredControls(state)
+        val width = mutableStateOf(240.dp)
+        ui.setContent {
+            Box(Modifier.width(width.value)) { ChapterTextPane(chapter, state, controls) }
+        }
+        val pane = ui.onNodeWithText("word", substring = true)
+        fun visible() = pane.fetchSemanticsNode().config[SemanticsProperties.Text].single().text
+        repeat(3) { pane.performTouchInput { swipeUp() } }
+        val before = visible()
+        val anchor = before.substringBefore(' ')
+        assertNotEquals("word100", anchor)
+        ui.runOnIdle { width.value = 100.dp }
+        val after = visible()
+        assertTrue(after.length < before.length)
+        assertTrue(anchor in after)
+        ui.onNodeWithText("sync to audio").assertIsDisplayed()
+        ui.runOnIdle { width.value = 240.dp }
+        assertTrue(visible().startsWith(anchor))
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun tappingManuallyScrolledTextSeeksAndResumesFollowingWhilePausedOrPlaying() {
+        val chapter = ChapterKey("a", "1")
+        val lines = (10..29).map { "Line $it" }
+        val source = lines.joinToString("\n")
+        val firstVisible = source.indexOf(lines[5])
+        var target: Pair<ChapterKey, Int>? = null
+        val opening = ChapterPassage(chapter, source, WordRange(0, 4))
+        val controls = restoredControls(PlaybackState(selected = chapter, passage = opening),
+            onSeek = { key, offset -> target = key to offset })
+        ui.setContent { ChapterTextPane(chapter, controls.state.collectAsState().value, controls) }
+        val pane = ui.onNodeWithText("Line ", substring = true)
+        val sync = ui.onNodeWithText("sync to audio")
+        for (phase in listOf(Phase.Paused, Phase.Playing)) {
+            ui.runOnIdle { controls.state.value = controls.state.value.copy(phase = phase, passage = opening) }
+            pane.performTouchInput { swipeUp() }
+            sync.assertIsDisplayed()
+            assertEquals(null, target)
+            pane.performTouchInput { swipeRight() }
+            assertEquals(null, target)
+            sync.assertIsDisplayed()
+            pane.performTouchInput { click(Offset(1f, height / 30f)) }
+            assertEquals(chapter to firstVisible, target)
+            sync.assertDoesNotExist()
+            ui.runOnIdle { target = null }
+        }
     }
 
     @Test fun latePreviewsCannotReplaceANewSelectionOrItsLiveRange() {

@@ -1,22 +1,31 @@
 package com.github.danieladams456.morsebook.app
 
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.FlingBehavior
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.ScrollScope
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
@@ -26,7 +35,13 @@ import androidx.compose.ui.unit.Constraints
 import com.github.danieladams456.morsebook.app.playback.*
 import java.io.IOException
 
-private const val VisibleLines = 6
+private const val VisibleLines = 15
+private const val FollowLine = 7
+private object NoFling : FlingBehavior {
+    override suspend fun ScrollScope.performFling(initialVelocity: Float): Float = 0f
+}
+
+private enum class FollowMode { Following, Manual, Syncing }
 
 @Composable
 internal fun ChapterTextPane(chapter: ChapterKey, state: PlaybackState, playback: PlaybackControls) {
@@ -56,6 +71,7 @@ internal fun ChapterTextPane(chapter: ChapterKey, state: PlaybackState, playback
 @Composable
 private fun PassageWindow(passage: ChapterPassage, seek: (Int) -> Unit) {
     val onSeek by rememberUpdatedState(seek)
+    var mode by remember { mutableStateOf(FollowMode.Following) }
     val measurer = rememberTextMeasurer(cacheSize = 0)
     val typography = MaterialTheme.typography.bodyLarge
     val foreground = MaterialTheme.colorScheme.onSurface
@@ -70,35 +86,99 @@ private fun PassageWindow(passage: ChapterPassage, seek: (Int) -> Unit) {
             word?.let { layout.getPathForRange(it.start, it.endExclusive) }
         }
         val activeLine = word?.let { layout.getLineForOffset(it.start) } ?: 0
-        val first = (activeLine - 2).coerceIn(0, maxOf(0, layout.lineCount - VisibleLines))
-        val last = minOf(first + VisibleLines, layout.lineCount) - 1
-        val top = layout.getLineTop(first)
-        val height = with(LocalDensity.current) { (layout.getLineBottom(last) - top).toDp() }
-        val visibleText = remember(layout, first) {
-            AnnotatedString(passage.text.substring(layout.getLineStart(first), layout.getLineEnd(last)))
+        val lastFirst = maxOf(0, layout.lineCount - VisibleLines)
+        val first = (activeLine - FollowLine).coerceIn(0, lastFirst)
+        val viewportHeight = layout.getLineBottom(minOf(VisibleLines, layout.lineCount) - 1)
+        val maxOffset = layout.getLineBottom(layout.lineCount - 1) - viewportHeight
+        val target = if (first == lastFirst) maxOffset else layout.getLineTop(first)
+        val liveTarget by rememberUpdatedState(target)
+        val height = with(LocalDensity.current) { viewportHeight.toDp() }
+        var manualAnchor by remember(passage.text) { mutableIntStateOf(0) }
+        var offset by remember(layout) {
+            val initial = if (mode == FollowMode.Manual) {
+                layout.getLineTop(layout.getLineForOffset(manualAnchor)).coerceIn(0f, maxOffset)
+            } else target
+            mutableFloatStateOf(initial)
         }
-        // Recreate the viewport at its target when the window regains focus or text reflows.
-        key(layout, LocalWindowInfo.current.isWindowFocused) {
-            val scroll = remember { Animatable(top) }
-            var previous by remember { mutableIntStateOf(first) }
-            LaunchedEffect(first) {
-                val adjacent = first == previous + 1
-                previous = first
-                if (adjacent) scroll.animateTo(top, tween(120)) else scroll.snapTo(top)
+        var previous by remember(layout) { mutableIntStateOf(first) }
+        val scroll = rememberScrollableState { delta ->
+            val next = (offset - delta).coerceIn(0f, maxOffset)
+            val consumed = offset - next
+            if (consumed != 0f) {
+                manualAnchor = layout.getLineStart(layout.getLineForVerticalPosition(next))
+                mode = FollowMode.Manual
+                offset = next
             }
-            Canvas(Modifier.fillMaxWidth().height(height).semantics { text = visibleText }
-                .pointerInput(layout) {
-                    detectTapGestures { tap ->
-                        onSeek(layout.getOffsetForPosition(Offset(tap.x, tap.y + scroll.value)))
+            consumed
+        }
+        LaunchedEffect(layout, mode, first) {
+            if (mode != FollowMode.Following) return@LaunchedEffect
+            val adjacent = first == previous + 1
+            previous = first
+            if (adjacent) {
+                animate(offset, target, animationSpec = tween(120)) { value, _ ->
+                    if (mode == FollowMode.Following) offset = value
+                }
+            } else {
+                offset = target
+            }
+        }
+        LaunchedEffect(layout, mode) {
+            if (mode != FollowMode.Syncing) return@LaunchedEffect
+            val start = offset
+            // Keep the animation running as playback moves its destination.
+            animate(0f, 1f, animationSpec = tween(240)) { fraction, _ ->
+                if (mode == FollowMode.Syncing) offset = start + (liveTarget - start) * fraction
+            }
+            if (mode == FollowMode.Syncing) mode = FollowMode.Following
+        }
+        Column {
+            Canvas(
+                Modifier.fillMaxWidth().height(height)
+                    .semantics {
+                        val startLine = layout.getLineForVerticalPosition(offset)
+                        val bottom = offset + viewportHeight
+                        val endLine = layout.getLineForVerticalPosition(Math.nextDown(bottom))
+                        text = AnnotatedString(
+                            passage.text.substring(layout.getLineStart(startLine), layout.getLineEnd(endLine))
+                        )
                     }
-                }) {
+                    .pointerInput(layout) {
+                        detectPassageTaps { tap ->
+                            onSeek(layout.getOffsetForPosition(tap + Offset(0f, offset)))
+                            mode = FollowMode.Following
+                        }
+                    }
+                    .scrollable(scroll, Orientation.Vertical, flingBehavior = NoFling)
+            ) {
                 clipRect {
-                    translate(top = -scroll.value) {
+                    translate(top = -offset) {
                         if (path != null) drawPath(path, highlight)
                         drawText(layout, color = foreground)
                     }
                 }
             }
+            if (mode == FollowMode.Manual) {
+                TextButton(onClick = { mode = FollowMode.Syncing }) { Text("sync to audio") }
+            }
+        }
+    }
+}
+
+private suspend fun PointerInputScope.detectPassageTaps(onTap: (Offset) -> Unit) {
+    awaitEachGesture {
+        val down = awaitFirstDown()
+        down.consume()
+        while (true) {
+            val touch = awaitPointerEvent().changes.singleOrNull() ?: break
+            val distance = (touch.position - down.position).getDistance()
+            if (touch.isConsumed || distance > viewConfiguration.touchSlop) break
+            if (!touch.pressed) {
+                touch.consume()
+                onTap(touch.position)
+                break
+            }
+            if (awaitPointerEvent(PointerEventPass.Final).changes.any { it.isConsumed }) break
         }
     }
 }
