@@ -37,7 +37,11 @@ import java.io.IOException
 
 private const val VisibleLines = 15
 private const val FollowLine = 7
-private enum class FollowMode { Following, Manual, Syncing }
+private sealed interface FollowMode {
+    data object Following : FollowMode
+    data object Manual : FollowMode
+    class Syncing(val tappedOffset: Int?, val previousWord: WordRange?) : FollowMode
+}
 
 @Composable
 internal fun ChapterTextPane(chapter: ChapterKey, state: PlaybackState, playback: PlaybackControls) {
@@ -67,7 +71,7 @@ internal fun ChapterTextPane(chapter: ChapterKey, state: PlaybackState, playback
 @Composable
 private fun PassageWindow(passage: ChapterPassage, seek: (Int) -> Unit) {
     val onSeek by rememberUpdatedState(seek)
-    var mode by remember { mutableStateOf(FollowMode.Following) }
+    var mode by remember { mutableStateOf<FollowMode>(FollowMode.Following) }
     val measurer = rememberTextMeasurer(cacheSize = 0)
     val typography = MaterialTheme.typography.bodyLarge
     val foreground = MaterialTheme.colorScheme.onSurface
@@ -86,8 +90,17 @@ private fun PassageWindow(passage: ChapterPassage, seek: (Int) -> Unit) {
         val first = (activeLine - FollowLine).coerceIn(0, lastFirst)
         val viewportHeight = layout.getLineBottom(minOf(VisibleLines, layout.lineCount) - 1)
         val maxOffset = layout.getLineBottom(layout.lineCount - 1) - viewportHeight
-        val target = if (first == lastFirst) maxOffset else layout.getLineTop(first)
-        val liveTarget by rememberUpdatedState(target)
+        fun topForFirstLine(line: Int) = if (line == lastFirst) maxOffset else layout.getLineTop(line)
+        val target = topForFirstLine(first)
+        val syncing = mode as? FollowMode.Syncing
+        // A seek runs on the playback worker. Aim at the tap until it publishes the resolved word.
+        val tappedOffset = syncing?.tappedOffset
+        val syncTarget = if (tappedOffset != null && word == syncing.previousWord) {
+            val wordStart = word?.takeIf { tappedOffset in it.start until it.endExclusive }?.start ?: tappedOffset
+            val tappedFirst = (layout.getLineForOffset(wordStart) - FollowLine).coerceIn(0, lastFirst)
+            topForFirstLine(tappedFirst)
+        } else target
+        val liveTarget by rememberUpdatedState(syncTarget)
         val height = with(LocalDensity.current) { viewportHeight.toDp() }
         var manualAnchor by remember(passage.text) { mutableIntStateOf(0) }
         var offset by remember(layout) {
@@ -108,26 +121,31 @@ private fun PassageWindow(passage: ChapterPassage, seek: (Int) -> Unit) {
             }
             consumed
         }
+        val syncToAudio by rememberUpdatedState<(Int?) -> Unit> { tappedOffset ->
+            scope.launch {
+                scroll.stopScroll()
+                mode = FollowMode.Syncing(tappedOffset, word)
+                tappedOffset?.let(onSeek)
+            }
+        }
         LaunchedEffect(layout, mode, first) {
             if (mode != FollowMode.Following) return@LaunchedEffect
             val adjacent = first == previous + 1
             previous = first
-            if (adjacent) {
-                animate(offset, target, animationSpec = tween(120)) { value, _ ->
+            if (offset != target) {
+                animate(offset, target, animationSpec = tween(if (adjacent) 120 else 240)) { value, _ ->
                     if (mode == FollowMode.Following) offset = value
                 }
-            } else {
-                offset = target
             }
         }
         LaunchedEffect(layout, mode) {
-            if (mode != FollowMode.Syncing) return@LaunchedEffect
+            val request = syncing ?: return@LaunchedEffect
             val start = offset
             // Keep the animation running as playback moves its destination.
             animate(0f, 1f, animationSpec = tween(240)) { fraction, _ ->
-                if (mode == FollowMode.Syncing) offset = start + (liveTarget - start) * fraction
+                if (mode == request) offset = start + (liveTarget - start) * fraction
             }
-            if (mode == FollowMode.Syncing) mode = FollowMode.Following
+            if (mode == request) mode = FollowMode.Following
         }
         Column {
             Canvas(
@@ -142,8 +160,7 @@ private fun PassageWindow(passage: ChapterPassage, seek: (Int) -> Unit) {
                     }
                     .pointerInput(layout) {
                         detectPassageTaps { tap ->
-                            onSeek(layout.getOffsetForPosition(tap + Offset(0f, offset)))
-                            mode = FollowMode.Following
+                            syncToAudio(layout.getOffsetForPosition(tap + Offset(0f, offset)))
                         }
                     }
                     .scrollable(scroll, Orientation.Vertical)
@@ -156,12 +173,7 @@ private fun PassageWindow(passage: ChapterPassage, seek: (Int) -> Unit) {
                 }
             }
             if (mode == FollowMode.Manual) {
-                TextButton(onClick = {
-                    scope.launch {
-                        scroll.stopScroll()
-                        mode = FollowMode.Syncing
-                    }
-                }) { Text("sync to audio") }
+                TextButton(onClick = { syncToAudio(null) }) { Text("sync to audio") }
             }
         }
     }

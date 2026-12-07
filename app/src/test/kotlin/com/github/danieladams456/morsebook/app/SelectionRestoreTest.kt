@@ -285,6 +285,35 @@ class SelectionRestoreTest {
         }
     }
 
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun tappingAWordAnimatesToItsLineWhileTheSeekIsPublished() {
+        val chapter = ChapterKey("a", "1")
+        val lines = (100..179).map { "Line $it" }
+        val source = lines.joinToString("\n")
+        val opening = ChapterPassage(chapter, source, WordRange(0, 4))
+        var sought = -1
+        val controls = restoredControls(PlaybackState(selected = chapter, passage = opening),
+            onSeek = { _, offset -> sought = offset })
+        ui.setContent { ChapterTextPane(chapter, controls.state.collectAsState().value, controls) }
+        val pane = ui.onNodeWithText("Line ", substring = true)
+        fun firstLine() = pane.fetchSemanticsNode().config[SemanticsProperties.Text].single().text
+            .substringBefore('\n').removePrefix("Line ").toInt()
+        repeat(8) { pane.performTouchInput { swipeUp() } }
+        val before = firstLine()
+        assertEquals(165, before)
+        ui.mainClock.autoAdvance = false
+        pane.performTouchInput { click(Offset(1f, height / 30f)) }
+        ui.mainClock.advanceTimeBy(96)
+        assertEquals(source.indexOf("Line 165"), sought)
+        assertTrue(firstLine() in 159..164)
+        ui.runOnIdle { controls.state.value = controls.state.value.copy(
+            passage = ChapterPassage(chapter, source, WordRange(sought, sought + 4))) }
+        ui.mainClock.advanceTimeBy(256)
+        assertEquals(158, firstLine())
+        ui.onNodeWithText("sync to audio").assertDoesNotExist()
+    }
+
     @Test fun latePreviewsCannotReplaceANewSelectionOrItsLiveRange() {
         val one = ChapterKey("a", "1")
         val two = ChapterKey("a", "2")
