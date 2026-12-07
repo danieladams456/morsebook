@@ -48,7 +48,11 @@ class SelectionRestoreTest {
         override fun pause() = error("unexpected pause")
         override fun next(source: ChapterKey) { state.value = onNext(state.value, source) }
         override fun restart() = onRestart()
-        override fun seek(chapter: ChapterKey, sourceOffset: Int) = onSeek(chapter, sourceOffset)
+        private var seekId = 0L
+        override fun seek(chapter: ChapterKey, sourceOffset: Int): Long {
+            onSeek(chapter, sourceOffset)
+            return ++seekId
+        }
         override fun requestPlay(chapter: ChapterKey) = error("unexpected play")
         override fun setRead(chapter: ChapterKey, read: Boolean) {
             state.value = edit(state.value, chapter, read)
@@ -307,9 +311,19 @@ class SelectionRestoreTest {
         ui.mainClock.advanceTimeBy(96)
         assertEquals(source.indexOf("Line 165"), sought)
         assertTrue(firstLine() in 159..164)
+        ui.mainClock.advanceTimeBy(512)
+        assertEquals(158, firstLine())
         ui.runOnIdle { controls.state.value = controls.state.value.copy(
-            passage = ChapterPassage(chapter, source, WordRange(sought, sought + 4))) }
+            completedSeekId = 1, passage = ChapterPassage(chapter, source, WordRange(sought, sought + 4))) }
         ui.mainClock.advanceTimeBy(256)
+        assertEquals(158, firstLine())
+        // A second seek fails without moving the playback word. Resume following that word.
+        pane.performTouchInput { click(Offset(1f, height / 30f)) }
+        ui.mainClock.advanceTimeBy(512)
+        assertEquals(151, firstLine())
+        ui.runOnIdle { controls.state.value = controls.state.value.copy(
+            completedSeekId = 2, startupError = StartupError.PlaybackFailed) }
+        ui.mainClock.advanceTimeBy(512)
         assertEquals(158, firstLine())
         ui.onNodeWithText("sync to audio").assertDoesNotExist()
     }

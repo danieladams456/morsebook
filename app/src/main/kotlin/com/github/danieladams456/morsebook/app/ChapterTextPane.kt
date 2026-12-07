@@ -32,6 +32,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import com.github.danieladams456.morsebook.app.playback.*
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.IOException
 
@@ -40,7 +41,7 @@ private const val FollowLine = 7
 private sealed interface FollowMode {
     data object Following : FollowMode
     data object Manual : FollowMode
-    class Syncing(val tappedOffset: Int?, val previousWord: WordRange?) : FollowMode
+    class Syncing(val tappedOffset: Int?, val seekId: Long?) : FollowMode
 }
 
 @Composable
@@ -62,14 +63,14 @@ internal fun ChapterTextPane(chapter: ChapterKey, state: PlaybackState, playback
     }
     val passage = live ?: preview
     if (passage != null) {
-        key(chapter) { PassageWindow(passage) { playback.seek(chapter, it) } }
+        key(chapter) { PassageWindow(passage, state.completedSeekId) { playback.seek(chapter, it) } }
     } else if (failed) {
         Text("Couldn’t load chapter text.")
     }
 }
 
 @Composable
-private fun PassageWindow(passage: ChapterPassage, seek: (Int) -> Unit) {
+private fun PassageWindow(passage: ChapterPassage, completedSeekId: Long, seek: (Int) -> Long) {
     val onSeek by rememberUpdatedState(seek)
     var mode by remember { mutableStateOf<FollowMode>(FollowMode.Following) }
     val measurer = rememberTextMeasurer(cacheSize = 0)
@@ -94,8 +95,9 @@ private fun PassageWindow(passage: ChapterPassage, seek: (Int) -> Unit) {
         val target = topForFirstLine(first)
         val syncing = mode as? FollowMode.Syncing
         // A seek runs on the playback worker. Aim at the tap until it publishes the resolved word.
+        val seekPending by rememberUpdatedState(syncing?.seekId?.let { it > completedSeekId } == true)
         val tappedOffset = syncing?.tappedOffset
-        val syncTarget = if (tappedOffset != null && word == syncing.previousWord) {
+        val syncTarget = if (tappedOffset != null && seekPending) {
             val wordStart = word?.takeIf { tappedOffset in it.start until it.endExclusive }?.start ?: tappedOffset
             val tappedFirst = (layout.getLineForOffset(wordStart) - FollowLine).coerceIn(0, lastFirst)
             topForFirstLine(tappedFirst)
@@ -124,8 +126,7 @@ private fun PassageWindow(passage: ChapterPassage, seek: (Int) -> Unit) {
         val syncToAudio by rememberUpdatedState<(Int?) -> Unit> { tappedOffset ->
             scope.launch {
                 scroll.stopScroll()
-                mode = FollowMode.Syncing(tappedOffset, word)
-                tappedOffset?.let(onSeek)
+                mode = FollowMode.Syncing(tappedOffset, tappedOffset?.let(onSeek))
             }
         }
         LaunchedEffect(layout, mode, first) {
@@ -145,6 +146,7 @@ private fun PassageWindow(passage: ChapterPassage, seek: (Int) -> Unit) {
             animate(0f, 1f, animationSpec = tween(240)) { fraction, _ ->
                 if (mode == request) offset = start + (liveTarget - start) * fraction
             }
+            if (seekPending) snapshotFlow { seekPending }.first { !it }
             if (mode == request) mode = FollowMode.Following
         }
         Column {

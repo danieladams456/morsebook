@@ -22,7 +22,8 @@ data class PlaybackState(
     val startupError: StartupError? = null,
     val readChapters: Set<ChapterKey> = emptySet(),
     val historyStatus: HistoryStatus = HistoryStatus.Loaded,
-    val settings: SynthesisOptions = SynthesisOptions(DEFAULT_WPM, DEFAULT_TONE_HZ)
+    val settings: SynthesisOptions = SynthesisOptions(DEFAULT_WPM, DEFAULT_TONE_HZ),
+    val completedSeekId: Long = 0
 ) {
     val audibleWord: Int? get() = passage?.word?.start
 }
@@ -190,10 +191,10 @@ class PlaybackController(
         return generation
     }
 
-    fun seek(chapter: ChapterKey, sourceOffset: Int): Long {
-        if (state.selected != chapter) return generation
+    fun seek(chapter: ChapterKey, sourceOffset: Int, requestId: Long = state.completedSeekId + 1): Long {
         val track = output
         try {
+            if (state.selected != chapter) return generation
             val stream = streamFor(chapter)
             val word = stream.pcm.seekToWord(sourceOffset)?.wordRange() ?: return generation
             if (track != null) {
@@ -227,6 +228,8 @@ class PlaybackController(
         } catch (_: RuntimeException) {
             if (track == null) state = state.copy(startupError = StartupError.PlaybackFailed)
             else release(StartupError.PlaybackFailed)
+        } finally {
+            state = state.copy(completedSeekId = requestId)
         }
         return generation
     }
