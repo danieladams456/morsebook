@@ -10,6 +10,8 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 @RunWith(AndroidJUnit4::class)
 class AudioFixtureTest {
@@ -142,6 +144,10 @@ class AudioFixtureTest {
                     .read(latest, expected)
                 assertEquals(expected.take(read.framesWritten), accepted.take(read.framesWritten))
                 assertTrue(accepted.drop(read.framesWritten).all { it == 0.toShort() })
+                val pcm = ByteBuffer.allocate(accepted.size * Short.SIZE_BYTES)
+                    .order(ByteOrder.LITTLE_ENDIAN)
+                accepted.forEach { pcm.putShort(it) }
+                File(context.cacheDir, "ae-t-seek.pcm").writeBytes(pcm.array())
             } finally { player.pause() }
         }
     }
