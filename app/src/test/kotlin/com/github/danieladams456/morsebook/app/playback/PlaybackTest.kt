@@ -636,8 +636,8 @@ class PlaybackTest {
         player.select(destination)
         val selected = player.state
         val saved = writes.toList()
-        player.seek(key, 1)
-        assertEquals(selected, player.state)
+        player.seek(key, 1, requestId = 17)
+        assertEquals(selected.copy(completedSeekId = 17), player.state)
         assertEquals(saved, writes)
     }
 

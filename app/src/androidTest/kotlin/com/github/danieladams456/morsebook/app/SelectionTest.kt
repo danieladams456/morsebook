@@ -21,7 +21,12 @@ class SelectionTest {
         val second = ChapterKey("the-call-of-the-wild", "02")
         fun tap(title: String) = ui.onNodeWithText(title).performClick()
         fun marked(title: String) = ui.onNode(hasText(title) and hasContentDescription("Last played"))
-        ui.waitUntil(10000) { ui.onAllNodesWithText(book).fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil(10000) { runtime.state.value.historyStatus == HistoryStatus.Loaded }
+        while (ui.onAllNodesWithText("Back").fetchSemanticsNodes().isNotEmpty()) {
+            tap("Back")
+        }
+        val fifth = ChapterKey(second.book, "05")
+        val initialFifthBookmark = runtime.state.value.bookmarks[fifth]
         tap(book)
         tap(two)
         tap("Play")
@@ -39,8 +44,8 @@ class SelectionTest {
         ui.waitUntil(10000) { runtime.state.value.phase == Phase.Paused }
         val paused = runtime.state.value
         assertEquals(second, paused.lastPlayed)
-        assertEquals("05", paused.selected?.chapter)
-        assertFalse(paused.bookmarks.containsKey(paused.selected))
+        assertEquals(fifth, paused.selected)
+        assertEquals(initialFifthBookmark, paused.bookmarks[fifth])
         ui.activityRule.scenario.recreate()
         ui.onNodeWithText(five).assertIsDisplayed()
         ui.onNodeWithText("Play").assertIsDisplayed()

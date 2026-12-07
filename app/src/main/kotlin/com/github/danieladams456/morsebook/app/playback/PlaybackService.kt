@@ -43,7 +43,7 @@ interface PlaybackControls {
     fun requestPlay(chapter: ChapterKey)
     fun pause()
     fun next(source: ChapterKey)
-    fun seek(chapter: ChapterKey, sourceOffset: Int)
+    fun seek(chapter: ChapterKey, sourceOffset: Int): Long
     fun restart()
     fun adjustSettings(wpmDelta: Int = 0, toneDelta: Int = 0)
 }
@@ -81,6 +81,7 @@ class PlaybackRuntime internal constructor(
     private var activeOwner: PlaybackService? = null
     private var stopActiveService: (() -> Unit)? = null
     private val request = AtomicLong()
+    private var nextSeekId = 0L
 
     init {
         // The runtime belongs to the application, so service teardown cannot cancel a save.
@@ -177,8 +178,11 @@ class PlaybackRuntime internal constructor(
         worker.execute { tickSession = controller.restart() }
     }
 
-    override fun seek(chapter: ChapterKey, sourceOffset: Int) {
-        worker.execute { tickSession = controller.seek(chapter, sourceOffset) }
+    @Synchronized
+    override fun seek(chapter: ChapterKey, sourceOffset: Int): Long {
+        val id = ++nextSeekId
+        worker.execute { tickSession = controller.seek(chapter, sourceOffset, id) }
+        return id
     }
 
     fun start(ticket: Long, chapter: ChapterKey?, owner: PlaybackService, stopped: () -> Unit) {

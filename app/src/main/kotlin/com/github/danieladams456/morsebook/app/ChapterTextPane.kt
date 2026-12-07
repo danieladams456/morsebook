@@ -1,22 +1,30 @@
 package com.github.danieladams456.morsebook.app
 
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
@@ -24,9 +32,17 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import com.github.danieladams456.morsebook.app.playback.*
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import java.io.IOException
 
-private const val VisibleLines = 6
+private const val VisibleLines = 15
+private const val FollowLine = 7
+private sealed interface FollowMode {
+    data object Following : FollowMode
+    data object Manual : FollowMode
+    class Syncing(val tappedOffset: Int?, val seekId: Long?) : FollowMode
+}
 
 @Composable
 internal fun ChapterTextPane(chapter: ChapterKey, state: PlaybackState, playback: PlaybackControls) {
@@ -47,15 +63,16 @@ internal fun ChapterTextPane(chapter: ChapterKey, state: PlaybackState, playback
     }
     val passage = live ?: preview
     if (passage != null) {
-        key(chapter) { PassageWindow(passage) { playback.seek(chapter, it) } }
+        key(chapter) { PassageWindow(passage, state.completedSeekId) { playback.seek(chapter, it) } }
     } else if (failed) {
         Text("Couldn’t load chapter text.")
     }
 }
 
 @Composable
-private fun PassageWindow(passage: ChapterPassage, seek: (Int) -> Unit) {
+private fun PassageWindow(passage: ChapterPassage, completedSeekId: Long, seek: (Int) -> Long) {
     val onSeek by rememberUpdatedState(seek)
+    var mode by remember { mutableStateOf<FollowMode>(FollowMode.Following) }
     val measurer = rememberTextMeasurer(cacheSize = 0)
     val typography = MaterialTheme.typography.bodyLarge
     val foreground = MaterialTheme.colorScheme.onSurface
@@ -70,35 +87,114 @@ private fun PassageWindow(passage: ChapterPassage, seek: (Int) -> Unit) {
             word?.let { layout.getPathForRange(it.start, it.endExclusive) }
         }
         val activeLine = word?.let { layout.getLineForOffset(it.start) } ?: 0
-        val first = (activeLine - 2).coerceIn(0, maxOf(0, layout.lineCount - VisibleLines))
-        val last = minOf(first + VisibleLines, layout.lineCount) - 1
-        val top = layout.getLineTop(first)
-        val height = with(LocalDensity.current) { (layout.getLineBottom(last) - top).toDp() }
-        val visibleText = remember(layout, first) {
-            AnnotatedString(passage.text.substring(layout.getLineStart(first), layout.getLineEnd(last)))
+        val lastFirst = maxOf(0, layout.lineCount - VisibleLines)
+        val first = (activeLine - FollowLine).coerceIn(0, lastFirst)
+        val viewportHeight = layout.getLineBottom(minOf(VisibleLines, layout.lineCount) - 1)
+        val maxOffset = layout.getLineBottom(layout.lineCount - 1) - viewportHeight
+        fun topForFirstLine(line: Int) = if (line == lastFirst) maxOffset else layout.getLineTop(line)
+        val target = topForFirstLine(first)
+        val syncing = mode as? FollowMode.Syncing
+        // A seek runs on the playback worker. Aim at the tap until it publishes the resolved word.
+        val seekPending by rememberUpdatedState(syncing?.seekId?.let { it > completedSeekId } == true)
+        val tappedOffset = syncing?.tappedOffset
+        val syncTarget = if (tappedOffset != null && seekPending) {
+            val wordStart = word?.takeIf { tappedOffset in it.start until it.endExclusive }?.start ?: tappedOffset
+            val tappedFirst = (layout.getLineForOffset(wordStart) - FollowLine).coerceIn(0, lastFirst)
+            topForFirstLine(tappedFirst)
+        } else target
+        val liveTarget by rememberUpdatedState(syncTarget)
+        val height = with(LocalDensity.current) { viewportHeight.toDp() }
+        var manualAnchor by remember(passage.text) { mutableIntStateOf(0) }
+        var offset by remember(layout) {
+            val initial = if (mode == FollowMode.Manual) {
+                layout.getLineTop(layout.getLineForOffset(manualAnchor)).coerceIn(0f, maxOffset)
+            } else target
+            mutableFloatStateOf(initial)
         }
-        // Recreate the viewport at its target when the window regains focus or text reflows.
-        key(layout, LocalWindowInfo.current.isWindowFocused) {
-            val scroll = remember { Animatable(top) }
-            var previous by remember { mutableIntStateOf(first) }
-            LaunchedEffect(first) {
-                val adjacent = first == previous + 1
-                previous = first
-                if (adjacent) scroll.animateTo(top, tween(120)) else scroll.snapTo(top)
+        var previous by remember(layout) { mutableIntStateOf(first) }
+        val scope = rememberCoroutineScope()
+        val scroll = rememberScrollableState { delta ->
+            val next = (offset - delta).coerceIn(0f, maxOffset)
+            val consumed = offset - next
+            if (consumed != 0f) {
+                manualAnchor = layout.getLineStart(layout.getLineForVerticalPosition(next))
+                mode = FollowMode.Manual
+                offset = next
             }
-            Canvas(Modifier.fillMaxWidth().height(height).semantics { text = visibleText }
-                .pointerInput(layout) {
-                    detectTapGestures { tap ->
-                        onSeek(layout.getOffsetForPosition(Offset(tap.x, tap.y + scroll.value)))
+            consumed
+        }
+        val syncToAudio by rememberUpdatedState<(Int?) -> Unit> { tappedOffset ->
+            scope.launch {
+                scroll.stopScroll()
+                mode = FollowMode.Syncing(tappedOffset, tappedOffset?.let(onSeek))
+            }
+        }
+        LaunchedEffect(layout, mode, first) {
+            if (mode != FollowMode.Following) return@LaunchedEffect
+            val adjacent = first == previous + 1
+            previous = first
+            if (offset != target) {
+                animate(offset, target, animationSpec = tween(if (adjacent) 120 else 240)) { value, _ ->
+                    if (mode == FollowMode.Following) offset = value
+                }
+            }
+        }
+        LaunchedEffect(layout, mode) {
+            val request = syncing ?: return@LaunchedEffect
+            val start = offset
+            // Keep the animation running as playback moves its destination.
+            animate(0f, 1f, animationSpec = tween(240)) { fraction, _ ->
+                if (mode == request) offset = start + (liveTarget - start) * fraction
+            }
+            if (seekPending) snapshotFlow { seekPending }.first { !it }
+            if (mode == request) mode = FollowMode.Following
+        }
+        Column {
+            Canvas(
+                Modifier.fillMaxWidth().height(height)
+                    .semantics {
+                        val startLine = layout.getLineForVerticalPosition(offset)
+                        val bottom = offset + viewportHeight
+                        val endLine = layout.getLineForVerticalPosition(Math.nextDown(bottom))
+                        text = AnnotatedString(
+                            passage.text.substring(layout.getLineStart(startLine), layout.getLineEnd(endLine))
+                        )
                     }
-                }) {
+                    .pointerInput(layout) {
+                        detectPassageTaps { tap ->
+                            syncToAudio(layout.getOffsetForPosition(tap + Offset(0f, offset)))
+                        }
+                    }
+                    .scrollable(scroll, Orientation.Vertical)
+            ) {
                 clipRect {
-                    translate(top = -scroll.value) {
+                    translate(top = -offset) {
                         if (path != null) drawPath(path, highlight)
                         drawText(layout, color = foreground)
                     }
                 }
             }
+            if (mode == FollowMode.Manual) {
+                TextButton(onClick = { syncToAudio(null) }) { Text("sync to audio") }
+            }
+        }
+    }
+}
+
+private suspend fun PointerInputScope.detectPassageTaps(onTap: (Offset) -> Unit) {
+    awaitEachGesture {
+        val down = awaitFirstDown()
+        down.consume()
+        while (true) {
+            val touch = awaitPointerEvent().changes.singleOrNull() ?: break
+            val distance = (touch.position - down.position).getDistance()
+            if (touch.isConsumed || distance > viewConfiguration.touchSlop) break
+            if (!touch.pressed) {
+                touch.consume()
+                onTap(touch.position)
+                break
+            }
+            if (awaitPointerEvent(PointerEventPass.Final).changes.any { it.isConsumed }) break
         }
     }
 }
