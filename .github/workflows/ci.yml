@@ -60,6 +60,21 @@ jobs:
           adb shell settings put global transition_animation_scale 0
           adb shell settings put global animator_duration_scale 0
 
+          # Notification sounds can take audio focus during the background playback test.
+          # On API 34, audio transaction 10 is adjustStreamVolume(stream, direction, flags, package).
+          if [[ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" != 34 ]]; then
+            echo "Verify the notification mute transaction for this emulator API level."
+            exit 1
+          fi
+          # STREAM_NOTIFICATION=5, ADJUST_MUTE=-100, FLAG_ALLOW_RINGER_MODES=2.
+          adb shell service call audio 10 i32 5 i32 -100 i32 2 s16 com.android.shell
+          notification_volume=$(adb shell cmd media_session volume --stream 5 --get)
+          if ! grep -Fq 'volume is 0 in range' <<< "$notification_volume"; then
+            echo "Failed to mute the emulator notification stream."
+            echo "$notification_volume"
+            exit 1
+          fi
+
       - name: Run Android instrumentation tests
         if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
         run: ./gradlew :app:connectedDebugAndroidTest
