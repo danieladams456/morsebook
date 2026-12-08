@@ -1,0 +1,74 @@
+appId: com.github.danieladams456.morsebook
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: Library
+    timeout: 20000
+- tapOn: Riders of the Purple Sage
+- scrollUntilVisible:
+    element: Chapter XXIII. The Fall of Balancing Rock
+    direction: DOWN
+    timeout: 15000
+- tapOn: Chapter XXIII. The Fall of Balancing Rock
+- assertVisible: Play
+- assertVisible: CW speed 20 WPM
+- extendedWaitUntil:
+    visible: "(?s).*Through tear blurred sight Jane Withersteen.*"
+    timeout: 10000
+- evalScript: ${output.scrollStarted = Date.now(); output.swipes = 0}
+- repeat:
+    times: 85
+    while:
+      notVisible: "(?s).*The outlet to Deception Pass closed forever[.].*"
+      true: ${Date.now() - output.scrollStarted < 170000}
+    commands:
+      - swipe:
+          start: 540, 1918
+          end: 540, 1093
+          duration: 90
+          waitToSettleTimeoutMs: 1200
+      - evalScript: ${output.swipes += 1}
+- assertVisible: "(?s).*The outlet to Deception Pass closed forever[.].*"
+- evalScript: ${console.log('Closing sentence after ' + output.swipes + ' swipes, ' + (Date.now() - output.scrollStarted) + ' ms')}
+# Reach the hard bottom so the final line has a fixed screen coordinate.
+- swipe:
+    start: 540, 1918
+    end: 540, 1093
+    duration: 220
+- assertVisible: sync to audio
+- tapOn:
+    point: 115, 1820
+- extendedWaitUntil:
+    notVisible: sync to audio
+    timeout: 5000
+- assertVisible: "(?s).*The outlet to Deception Pass closed forever[.].*"
+- assertVisible: Play
+- evalScript: ${output.playStarted = Date.now()}
+- tapOn: Play
+- assertVisible: Pause
+- extendedWaitUntil:
+    visible: Play
+    timeout: 18000
+- evalScript: ${console.log('Tail playback elapsed ' + (Date.now() - output.playStarted) + ' ms')}
+- assertVisible: Chapter XXIII. The Fall of Balancing Rock
+- tapOn: Back
+- extendedWaitUntil:
+    visible:
+      text: Read
+      below: Chapter XXIII. The Fall of Balancing Rock
+    timeout: 10000
+- tapOn: Chapter XXIII. The Fall of Balancing Rock
+- extendedWaitUntil:
+    visible: "(?s).*Through tear blurred sight Jane Withersteen.*"
+    timeout: 10000
+- tapOn: Play
+- tapOn: Back
+- extendedWaitUntil:
+    visible:
+      text: Partially read
+      below: Chapter XXIII. The Fall of Balancing Rock
+    timeout: 10000
+- assertNotVisible:
+    text: Read
+    below: Chapter XXIII. The Fall of Balancing Rock

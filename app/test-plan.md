@@ -1,5 +1,7 @@
 # Morsebook Android MVP test plan
 
+The installed MVP verification results include the calibrated fixtures, signed release outcomes, and outstanding checks. [Issue #10 verification results](https://github.com/danieladams456/morsebook/issues/10#issuecomment-7503573591)
+
 The most expensive playback bug is silently saving the wrong place. Drive the controller from tests that can advance the speaker’s playback head independently of the render queue. Use the device to establish that Android really advances that head, keeps the service alive behind the lock screen, and restores durable state after process loss. Use Maestro for the handful of promises a listener can verify through the shipped UI.
 
 This plan covers the three MVP screens, playback, and on-device persistence. The persistent player bar, text highlighting, and Gutenberg downloads belong to later releases. The layers and cadence below adapt Android’s testing pyramid to a media app. [Functional requirements](functional-requirements.md) · [Architecture](architecture.md) · [Android testing strategies](https://developer.android.com/training/testing/fundamentals/strategies)
@@ -83,9 +85,10 @@ Keep a small suite of plain YAML flows in `.maestro/`. Each starts from a known 
 
 | Flow | Assertions visible on the installed app |
 | --- | --- |
-| First listen and restore | Fresh install opens Library. Play a chapter, observe Pause, pause, then select a different chapter without playing it. Relaunch with data retained. The previously played title opens with Play available and the Library and Book icons identify it. |
-| Manual reading status and chapter selection | Mark an intervening chapter read. Play the preceding chapter, open the chapter list, select a later chapter, and verify it opens paused. Return to Book, mark the intervening chapter unread, and verify its indicator and menu change. |
-| Finish a book | Arrange the remaining later chapters as read. Play the final eligible short chapter, wait for Play to return, verify the chapter stays selected and its Book row is read. Replay and verify the row becomes partial. |
+| First listen, paused seek, and restore | Play Chapter II of *The Call of the Wild* until its Book row shows Last played. Pause, scroll inside the passage, seek to the calibrated word, and select Chapter V without playing it. Relaunch with data retained and verify Chapter II opens paused on the sought passage, with Last played in Book and Library. |
+| CW settings | Verify 20 WPM and 500 Hz. Establish actual playback in Chapter II, change speed and tone while playing, then edit speed while paused. Verify the final pair after opening Chapter V and after relaunch restores Chapter II. |
+| Manual reading status and chapter selection | Mark Chapter III read. Play Chapter II, wait for its Last played indicator, and select Chapter IV. Verify it opens paused and Chapter II keeps Last played. Mark Chapter III unread and verify its indicator and menu change. |
+| Finish and replay | Scroll to the bottom of Chapter XXIII of *Riders of the Purple Sage*. Seek to “closed” while paused and play the final two words. Verify Chapter XXIII stays selected and its Book row becomes Read. Reopen the chapter at the start, replay, and verify the row becomes Partially read. |
 
 For each flow or regression, use this authoring cycle:
 

@@ -1,6 +1,7 @@
 package com.github.danieladams456.morsebook.app
 
 import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.danieladams456.morsebook.app.playback.*
@@ -46,9 +47,26 @@ class SelectionTest {
         assertEquals(second, paused.lastPlayed)
         assertEquals(fifth, paused.selected)
         assertEquals(initialFifthBookmark, paused.bookmarks[fifth])
+        val passage = ui.onNode(SemanticsMatcher("chapter passage") { node ->
+            node.config.getOrElse(SemanticsProperties.Text) { emptyList() }.any { '\n' in it.text }
+        })
+        ui.waitUntil(10000) { passage.isDisplayed() }
+        val opening = visiblePassage(passage)
+        passage.performTouchInput {
+            swipeWithVelocity(start = bottomCenter, end = topCenter, endVelocity = 0f)
+        }
+        val scrolled = visiblePassage(passage)
+        val phrases = Regex("""\S+(?: \S+){5}""").findAll(scrolled)
+            .map { it.value }.filter { it !in opening }.toList()
+        val phrase = phrases[phrases.size / 2]
+        ui.onNodeWithText("sync to audio").assertExists()
         ui.activityRule.scenario.recreate()
         ui.onNodeWithText(five).assertIsDisplayed()
         ui.onNodeWithText("Play").assertIsDisplayed()
+        ui.waitUntil(10000) { passage.isDisplayed() }
+        val restored = visiblePassage(passage)
+        assertTrue("Expected '$phrase' after recreation. Before: $scrolled\nAfter: $restored", phrase in restored)
+        ui.onNodeWithText("sync to audio").assertExists()
         assertSame(paused, runtime.state.value)
         tap("Back")
         marked(two).assertExists()
@@ -56,4 +74,7 @@ class SelectionTest {
         tap("Back")
         marked(book).assertExists()
     }
+
+    private fun visiblePassage(pane: SemanticsNodeInteraction): String =
+        pane.fetchSemanticsNode().config[SemanticsProperties.Text].single().text
 }

@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -31,6 +32,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
+import androidx.lifecycle.ViewModel
 import com.github.danieladams456.morsebook.app.playback.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -44,10 +46,34 @@ private sealed interface FollowMode {
     class Syncing(val tappedOffset: Int?, val seekId: Long?) : FollowMode
 }
 
+// The preview loads asynchronously on a new Activity. Keep its anchor for the lifetime of the route.
+internal class ChapterViewport : ViewModel() {
+    private var chapter: ChapterKey? = null
+    private var anchor = mutableStateOf<Int?>(null)
+
+    fun anchorFor(selected: ChapterKey): MutableState<Int?> {
+        if (chapter != selected) {
+            anchor = mutableStateOf(null)
+            chapter = selected
+        }
+        return anchor
+    }
+
+    fun clear() {
+        chapter = null
+    }
+}
+
 @Composable
-internal fun ChapterTextPane(chapter: ChapterKey, state: PlaybackState, playback: PlaybackControls) {
+internal fun ChapterTextPane(
+    chapter: ChapterKey,
+    state: PlaybackState,
+    playback: PlaybackControls,
+    retainedAnchor: MutableState<Int?>? = null
+) {
     val offset = state.bookmarks[chapter] ?: 0
     val live = state.passage?.takeIf { it.chapter == chapter }
+    val manualAnchor = retainedAnchor ?: rememberSaveable(chapter) { mutableStateOf<Int?>(null) }
     var preview by remember(chapter, offset) { mutableStateOf<ChapterPassage?>(null) }
     var failed by remember(chapter, offset) { mutableStateOf(false) }
     val needsPreview = live == null && state.phase == Phase.Paused
@@ -63,16 +89,24 @@ internal fun ChapterTextPane(chapter: ChapterKey, state: PlaybackState, playback
     }
     val passage = live ?: preview
     if (passage != null) {
-        key(chapter) { PassageWindow(passage, state.completedSeekId) { playback.seek(chapter, it) } }
+        key(chapter) { PassageWindow(passage, state.completedSeekId, manualAnchor) { playback.seek(chapter, it) } }
     } else if (failed) {
         Text("Couldn’t load chapter text.")
     }
 }
 
 @Composable
-private fun PassageWindow(passage: ChapterPassage, completedSeekId: Long, seek: (Int) -> Long) {
+internal fun PassageWindow(
+    passage: ChapterPassage,
+    completedSeekId: Long,
+    viewportAnchor: MutableState<Int?>,
+    seek: (Int) -> Long
+) {
     val onSeek by rememberUpdatedState(seek)
-    var mode by remember { mutableStateOf<FollowMode>(FollowMode.Following) }
+    var manualAnchor by viewportAnchor
+    var mode by remember {
+        mutableStateOf<FollowMode>(if (manualAnchor != null) FollowMode.Manual else FollowMode.Following)
+    }
     val measurer = rememberTextMeasurer(cacheSize = 0)
     val typography = MaterialTheme.typography.bodyLarge
     val foreground = MaterialTheme.colorScheme.onSurface
@@ -104,11 +138,11 @@ private fun PassageWindow(passage: ChapterPassage, completedSeekId: Long, seek: 
         } else target
         val liveTarget by rememberUpdatedState(syncTarget)
         val height = with(LocalDensity.current) { viewportHeight.toDp() }
-        var manualAnchor by remember(passage.text) { mutableIntStateOf(0) }
         var offset by remember(layout) {
-            val initial = if (mode == FollowMode.Manual) {
-                layout.getLineTop(layout.getLineForOffset(manualAnchor)).coerceIn(0f, maxOffset)
-            } else target
+            val initial = manualAnchor?.let {
+                layout.getLineTop(layout.getLineForOffset(it.coerceIn(0, passage.text.length)))
+                    .coerceIn(0f, maxOffset)
+            } ?: target
             mutableFloatStateOf(initial)
         }
         var previous by remember(layout) { mutableIntStateOf(first) }
@@ -126,6 +160,7 @@ private fun PassageWindow(passage: ChapterPassage, completedSeekId: Long, seek: 
         val syncToAudio by rememberUpdatedState<(Int?) -> Unit> { tappedOffset ->
             scope.launch {
                 scroll.stopScroll()
+                manualAnchor = null
                 mode = FollowMode.Syncing(tappedOffset, tappedOffset?.let(onSeek))
             }
         }

@@ -24,6 +24,42 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ReadingDatabaseTest {
+    @Test fun pausedSeekRestoresTheExactWordFromRoom() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "seek-${java.util.UUID.randomUUID()}.db"
+        val chapter = ChapterKey("the-call-of-the-wild", "02")
+        val catalog = BundledCatalog(context.assets::open)
+        val text = catalog.loadChapterText(chapter.book, chapter.chapter)
+        val offset = 1302
+        assertEquals("huskies", text.substring(offset, offset + 7))
+        val silent = object : AudioDevice {
+            override fun acquireFocus() = error("paused seek requested focus")
+            override fun abandonFocus() = Unit
+            override fun open(): PcmOutput = error("paused seek opened audio")
+        }
+        fun open() = Room.databaseBuilder(context, ReadingDatabase::class.java, name).build()
+        try {
+            val writer = open()
+            try {
+                val reading = writer.reading()
+                reading.started(chapter, 0)
+                val controller = PlaybackController({ text }, silent, reading)
+                controller.select(chapter)
+                controller.seek(chapter, offset + 2)
+            } finally { writer.close() }
+            val reader = open()
+            try {
+                val reading = reader.reading()
+                val restored = loadReading(catalog.loadBooks(), reading) { catalog.loadChapterText(it.book, it.chapter) }
+                assertEquals(chapter, restored.lastPlayed)
+                assertEquals(chapter, restored.selected)
+                assertEquals(offset, restored.bookmarks[chapter])
+                val preview = PlaybackController({ text }, silent).preview(chapter, restored.bookmarks.getValue(chapter))
+                assertEquals(offset, preview.word?.start)
+            } finally { reader.close() }
+        } finally { context.deleteDatabase(name) }
+    }
+
     @Test fun restartWhilePausedRestoresTheRewoundPartialBookmarkFromDisk() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "restart-${java.util.UUID.randomUUID()}.db"

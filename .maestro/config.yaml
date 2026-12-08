@@ -1,0 +1,8 @@
+# Keep the emulator on the finish screen if CI needs to dump its failure hierarchy.
+executionOrder:
+  continueOnFailure: true
+  flowsOrder:
+    - first-listen-and-restore
+    - cw-settings
+    - manual-status-and-selection
+    - finish-and-replay

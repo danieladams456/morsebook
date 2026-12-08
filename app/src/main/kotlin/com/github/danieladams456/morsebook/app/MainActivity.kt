@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.viewModels
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -24,6 +25,8 @@ import com.github.danieladams456.morsebook.app.playback.*
 private const val TONE_STEP_HZ = 10
 
 class MainActivity : ComponentActivity() {
+    private val passageViewport by viewModels<ChapterViewport>()
+
     private companion object {
         // Activity recreation keeps the route. A new process must initialize it from Room.
         val processId = java.util.UUID.randomUUID().toString()
@@ -38,12 +41,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState?.takeIf { it.getString(PROCESS_KEY) == processId })
         val books = BundledCatalog(assets::open).loadBooks()
-        setContent { MaterialTheme { LibraryBrowser(books, (application as MorseApplication).playback) } }
+        setContent { MaterialTheme { LibraryBrowser(books, (application as MorseApplication).playback, passageViewport) } }
     }
 }
 
 @Composable
-internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls) {
+internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewport: ChapterViewport? = null) {
     val playbackState by playback.state.collectAsState()
     if (playbackState.historyStatus == HistoryStatus.Loading) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -60,7 +63,12 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls) {
     val chapter = book?.chapters?.find { it.id == displayedId }
     val libraryScroll = rememberScrollState()
     val bookScroll = key(bookId) { rememberScrollState() }
-    val back = { if (chapterId != null) chapterId = null else bookId = null }
+    val back: () -> Unit = {
+        if (chapterId != null) {
+            chapterId = null
+            viewport?.clear()
+        } else bookId = null
+    }
     BackHandler(book != null, onBack = back)
 
     Scaffold { insets ->
@@ -90,11 +98,16 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls) {
                     )
                     val selected = playbackState.selected == key
                     val active = selected && playbackState.phase != Phase.Paused
+                    var passageReset by remember(key) { mutableIntStateOf(0) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Button(onClick = {
                             if (active) playback.pause() else playback.requestPlay(key)
                         }) { Text(if (active) "Pause" else "Play") }
-                        TextButton(enabled = selected, onClick = playback::restart) { Text("Restart") }
+                        TextButton(enabled = selected, onClick = {
+                            viewport?.anchorFor(key)?.value = null
+                            passageReset++
+                            playback.restart()
+                        }) { Text("Restart") }
                         TextButton(enabled = selected && playbackState.successor(book) != null,
                             onClick = { playback.next(key) }) { Text("Next") }
                     }
@@ -112,7 +125,9 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls) {
                         { playback.adjustSettings(toneDelta = -TONE_STEP_HZ) }, { playback.adjustSettings(toneDelta = TONE_STEP_HZ) })
                     if (selected) {
                         Spacer(Modifier.height(8.dp))
-                        ChapterTextPane(key, playbackState, playback)
+                        key(passageReset) {
+                            ChapterTextPane(key, playbackState, playback, viewport?.anchorFor(key))
+                        }
                     }
                 }
                 book != null -> Column(Modifier.verticalScroll(bookScroll)) {
@@ -161,7 +176,11 @@ private fun BrowseRow(title: String, lastPlayed: Boolean, progress: Float? = nul
         supportingContent = when {
             read -> ({ Text("✓", Modifier.semantics { contentDescription = "Read" }) })
             progress != null -> ({
-                LinearProgressIndicator(progress = { progress }, drawStopIndicator = {})
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.semantics { contentDescription = "Partially read" },
+                    drawStopIndicator = {}
+                )
             })
             else -> null
         },
