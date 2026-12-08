@@ -486,6 +486,32 @@ class SelectionRestoreTest {
         ui.runOnIdle { assertEquals(1, restarts) }
     }
 
+    @Test fun restartClearsTheRetainedManualViewportAndShowsTheFirstWord() {
+        val chapter = ChapterKey("a", "1")
+        val source = (10..40).joinToString("\n") { "Line $it" }
+        val bookmark = source.indexOf("Line 20")
+        val history = PlaybackState(selected = chapter, bookmarks = mapOf(chapter to bookmark))
+        val state = MutableStateFlow(history)
+        val controls = object : PlaybackControls by restoredControls(history, probe = { key, offset ->
+            ChapterPassage(key, source, WordRange(offset, offset + 4))
+        }) {
+            override val state = state
+            override fun restart() { state.value = history.copy(bookmarks = emptyMap()) }
+        }
+        val viewport = ChapterViewport()
+        viewport.anchorFor(chapter).value = source.indexOf("Line 25")
+        val book = Book("a", "Book", listOf(Chapter("1", "One", source.length)))
+        ui.setContent { LibraryBrowser(listOf(book), controls, viewport) }
+
+        ui.onNodeWithText("Line 10", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("sync to audio").assertExists()
+        ui.onNodeWithText("Restart").performClick()
+
+        ui.onNodeWithText("Line 10", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("sync to audio").assertDoesNotExist()
+        ui.runOnIdle { assertEquals(null, viewport.anchorFor(chapter).value) }
+    }
+
     @Test fun nowPlayingFollowsSelectionAndDisablesNextAtTheEnd() {
         val first = ChapterKey("a", "1")
         val last = ChapterKey("a", "2")

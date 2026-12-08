@@ -140,11 +140,9 @@ try:
         assert earlier[4] < later[4], events
         print(f"commit offset={later[4]} head={later[3]}, played={frames / 48000:.3f}s, "
               f"elapsed={later[0] - earlier[0]:.3f}s", flush=True)
-    last_commit = commits(original)[-1]
-    saved = last_commit[4]
-    print(f"Last committed offset before kill: {saved}", flush=True)
     kill(original)
-    assert commits(original)[-1] == last_commit, "a commit raced the pre-kill observation"
+    saved = commits(original)[-1][4]
+    print(f"Last committed offset before kill: {saved}", flush=True)
     wake()
     new = resume_task(original)
     assert not commits(new), "audio started before Play"

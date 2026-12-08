@@ -98,11 +98,16 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
                     )
                     val selected = playbackState.selected == key
                     val active = selected && playbackState.phase != Phase.Paused
+                    var passageReset by remember(key) { mutableIntStateOf(0) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Button(onClick = {
                             if (active) playback.pause() else playback.requestPlay(key)
                         }) { Text(if (active) "Pause" else "Play") }
-                        TextButton(enabled = selected, onClick = playback::restart) { Text("Restart") }
+                        TextButton(enabled = selected, onClick = {
+                            viewport?.anchorFor(key)?.value = null
+                            passageReset++
+                            playback.restart()
+                        }) { Text("Restart") }
                         TextButton(enabled = selected && playbackState.successor(book) != null,
                             onClick = { playback.next(key) }) { Text("Next") }
                     }
@@ -120,7 +125,9 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
                         { playback.adjustSettings(toneDelta = -TONE_STEP_HZ) }, { playback.adjustSettings(toneDelta = TONE_STEP_HZ) })
                     if (selected) {
                         Spacer(Modifier.height(8.dp))
-                        ChapterTextPane(key, playbackState, playback, viewport?.anchorFor(key))
+                        key(passageReset) {
+                            ChapterTextPane(key, playbackState, playback, viewport?.anchorFor(key))
+                        }
                     }
                 }
                 book != null -> Column(Modifier.verticalScroll(bookScroll)) {
