@@ -1,5 +1,6 @@
 package com.github.danieladams456.morsebook.app.playback
 
+import android.content.Context
 import android.os.SystemClock
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -15,6 +16,41 @@ import java.nio.ByteOrder
 
 @RunWith(AndroidJUnit4::class)
 class AudioFixtureTest {
+    @Test fun settingsEditKeepsAnAcceptedWordAndItsGapInTheAndroidCapture() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val accepted = mutableListOf<Short>()
+            val audio = AndroidAudio(context, {}) { samples, offset, count ->
+                accepted.addAll(samples.slice(offset until offset + count))
+            }
+            val device = object : AudioDevice by audio {
+                override fun open(): PcmOutput {
+                    val track = audio.open()
+                    return object : PcmOutput by track {
+                        override fun write(samples: ShortArray, offset: Int, length: Int): Int =
+                            track.write(samples, offset, if (accepted.isEmpty()) minOf(length, 256) else length)
+                    }
+                }
+            }
+            val player = PlaybackController({ "AE T" }, device)
+            player.restore(PlaybackState(selected = ChapterKey("fixture", "mixed"), settings = SynthesisOptions(20, 600)))
+            val session = player.play()
+            try {
+                player.tick(session)
+                assertEquals(256, accepted.size)
+                player.changeSettings(SynthesisOptions(25, 700))
+                val deadline = SystemClock.elapsedRealtime() + 10000
+                while (player.state.phase != Phase.Paused && SystemClock.elapsedRealtime() < deadline) {
+                    player.tick(session)
+                    SystemClock.sleep(10)
+                }
+                assertEquals(Phase.Paused, player.state.phase)
+                assertEquals(setOf(ChapterKey("fixture", "mixed")), player.state.readChapters)
+                writeCapture(captureFile(context, "ae-t-mixed.pcm"), accepted)
+            } finally { player.pause() }
+        }
+    }
+
     @Test fun finalWordResumesOnAFreshAndroidTrack() {
         ActivityScenario.launch(MainActivity::class.java).use {
             val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -62,7 +98,7 @@ class AudioFixtureTest {
             val heads = mutableListOf<Long>()
             val contentFrames = 54720L
             var bufferFrames = 0
-            val capture = File(context.cacheDir, "ae-t.pcm")
+            val capture = captureFile(context, "ae-t.pcm")
             capture.outputStream().buffered().use { pcm ->
                 val audio = AndroidAudio(context, {}) { samples, offset, count ->
                     for (i in offset until offset + count) {
@@ -144,11 +180,19 @@ class AudioFixtureTest {
                     .read(latest, expected)
                 assertEquals(expected.take(read.framesWritten), accepted.take(read.framesWritten))
                 assertTrue(accepted.drop(read.framesWritten).all { it == 0.toShort() })
-                val pcm = ByteBuffer.allocate(accepted.size * Short.SIZE_BYTES)
-                    .order(ByteOrder.LITTLE_ENDIAN)
-                accepted.forEach { pcm.putShort(it) }
-                File(context.cacheDir, "ae-t-seek.pcm").writeBytes(pcm.array())
+                writeCapture(captureFile(context, "ae-t-seek.pcm"), accepted)
             } finally { player.pause() }
         }
+    }
+
+    private fun captureFile(context: Context, name: String): File {
+        val directory = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")
+        return File(directory ?: context.cacheDir.path, name)
+    }
+
+    private fun writeCapture(file: File, samples: List<Short>) {
+        val pcm = ByteBuffer.allocate(samples.size * Short.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+        samples.forEach { pcm.putShort(it) }
+        file.writeBytes(pcm.array())
     }
 }

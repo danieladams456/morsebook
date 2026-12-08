@@ -330,9 +330,11 @@ class PlaybackTest {
         assertNull(player.state.bookmarks[key])
         assertEquals(destination, player.state.selected)
         assertEquals(key, player.state.lastPlayed)
+        assertEquals(Phase.Starting, player.state.phase)
         player.tick(original)
         assertTrue(track.accepted.isEmpty())
         player.tick(next)
+        assertTrue(track.accepted.isNotEmpty())
         track.head = 1
         player.tick(next)
         assertEquals(destination, player.state.lastPlayed)
@@ -599,6 +601,29 @@ class PlaybackTest {
         rejectCheckpoint = false
         player.pause()
         assertEquals(Triple("pause", key, 5), writes.last())
+    }
+
+    @Test fun failedPausedSeekRemainsSilentAndNextPlayStartsAtTheTappedWord() {
+        player.select(key)
+        rejectCheckpoint = true
+        player.seek(key, 5, requestId = 1)
+        assertEquals(StartupError.SeekSaveFailed, player.state.startupError)
+        assertEquals(ChapterPassage(key, text, WordRange(5, 6)), player.state.passage)
+        assertEquals(Phase.Paused, player.state.phase)
+        assertEquals(0, opens)
+        assertTrue(writes.isEmpty())
+
+        val session = player.play()
+        player.tick(session)
+        val expected = ShortArray(track.accepted.size)
+        val resumed = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ, 5))
+            .read(player.state.settings, expected)
+        assertEquals(5, resumed.wordPositions.first().sourceStart)
+        assertTrue(expected.isNotEmpty())
+        assertEquals(expected.toList(), track.accepted)
+        track.head = 1
+        player.tick(session)
+        assertEquals(Triple("start", key, 5), writes.single())
     }
 
     @Test fun playingSeekDiscardsQueuedAudioResetsTheIntervalAndRejectsStaleChapterTaps() {

@@ -1,0 +1,39 @@
+appId: com.github.danieladams456.morsebook
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: Library
+    timeout: 20000
+- tapOn: The Call of the Wild
+- longPressOn: Chapter III. The Dominant Primordial Beast
+- tapOn: Mark as read
+- extendedWaitUntil:
+    visible:
+      text: Read
+      below: Chapter III. The Dominant Primordial Beast
+      above: Chapter IV. Who Has Won to Mastership
+    timeout: 10000
+- tapOn: Chapter II. The Law of Club and Fang
+- tapOn: Play
+- tapOn: Back
+- extendedWaitUntil:
+    visible:
+      text: Last played
+      rightOf: Chapter II. The Law of Club and Fang
+    timeout: 10000
+- tapOn: Chapter IV. Who Has Won to Mastership
+- assertVisible: Chapter IV. Who Has Won to Mastership
+- assertVisible: Play
+- tapOn: Back
+- assertVisible:
+    text: Last played
+    rightOf: Chapter II. The Law of Club and Fang
+- longPressOn: Chapter III. The Dominant Primordial Beast
+- tapOn: Mark as unread
+- assertNotVisible:
+    text: Read
+    below: Chapter III. The Dominant Primordial Beast
+    above: Chapter IV. Who Has Won to Mastership
+- longPressOn: Chapter III. The Dominant Primordial Beast
+- assertVisible: Mark as read

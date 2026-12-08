@@ -14,11 +14,12 @@ class AudioChecks(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "fixture.wav"
 
-    def write(self, hz=600, word_gap=420):
+    def write(self, hz=600, word_gap=420, last_mark_ms=180, last_mark_hz=None):
         blocks = []
-        for i, ms in enumerate([60, 60, 180, 180, 60, word_gap, 180]):
+        for i, ms in enumerate([60, 60, 180, 180, 60, word_gap, last_mark_ms]):
             t = np.arange(ms * 48) / 48000
-            blocks.append(18000 * np.sin(2 * np.pi * hz * t) if i % 2 == 0 else np.zeros_like(t))
+            pitch = last_mark_hz if i == 6 and last_mark_hz is not None else hz
+            blocks.append(18000 * np.sin(2 * np.pi * pitch * t) if i % 2 == 0 else np.zeros_like(t))
         with wave.open(str(self.path), "wb") as wav:
             wav.setparams((1, 2, 48000, 0, "NONE", ""))
             wav.writeframes(np.concatenate(blocks).astype("<i2").tobytes())
@@ -43,3 +44,15 @@ class AudioChecks(unittest.TestCase):
         self.write(word_gap=180)
         with self.assertRaisesRegex(ValueError, "segment 6 expected 420 ms, measured 180"):
             validate(self.path)
+
+    def test_settings_change_keeps_the_old_word_gap_and_changes_the_next_mark(self):
+        timings = (60, 60, 180, 180, 60, 420, 144)
+        pitches = (600, 600, 600, 700)
+        self.write(last_mark_ms=144, last_mark_hz=700)
+        validate(self.path, expected_ms=timings, mark_hz=pitches)
+        self.write(word_gap=336, last_mark_ms=144, last_mark_hz=700)
+        with self.assertRaisesRegex(ValueError, "segment 6 expected 420 ms, measured 336"):
+            validate(self.path, expected_ms=timings, mark_hz=pitches)
+        self.write(last_mark_ms=144)
+        with self.assertRaisesRegex(ValueError, "segment 7 expected 700 Hz, measured 600"):
+            validate(self.path, expected_ms=timings, mark_hz=pitches)

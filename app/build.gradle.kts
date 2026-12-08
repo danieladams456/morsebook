@@ -23,6 +23,10 @@ android {
         }
         buildTypes.getByName("release").signingConfig = uploadSigning
     }
+    buildTypes.getByName("release") {
+        isMinifyEnabled = true
+        isShrinkResources = true
+    }
 
     defaultConfig {
         applicationId = "com.github.danieladams456.morsebook"
@@ -42,7 +46,17 @@ android {
     }
     sourceSets["main"].assets.srcDir("bundled-content")
     sourceSets["test"].resources.srcDir("bundled-content")
-    testOptions.unitTests.isIncludeAndroidResources = true
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        screenshotTests.create("screenshotTest") {
+            engineVersion = "0.0.1-alpha16"
+            targetVariants.add("debug")
+            dependencies {
+                implementation("androidx.compose.ui:ui-tooling")
+                implementation("com.android.tools.screenshot:screenshot-validation-api:0.0.1-alpha16")
+            }
+        }
+    }
 }
 
 dependencies {

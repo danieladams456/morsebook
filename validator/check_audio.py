@@ -8,7 +8,7 @@ import numpy as np
 PRIMARY_MS = (60, 60, 180, 180, 60, 420, 180)
 
 
-def validate(path, expected_ms=PRIMARY_MS, rate=48000, hz=600):
+def validate(path, expected_ms=PRIMARY_MS, rate=48000, hz=600, mark_hz=None):
     with wave.open(str(path), "rb") as wav:
         fmt = (wav.getnchannels(), wav.getsampwidth(), wav.getframerate(), wav.getcomptype())
         expected_fmt = (1, 2, rate, "NONE")
@@ -39,16 +39,17 @@ def validate(path, expected_ms=PRIMARY_MS, rate=48000, hz=600):
         if i % 2:
             duration = spans[j + 1][0] - spans[j][1]
         else:
+            expected_hz = hz if mark_hz is None else mark_hz[j]
             start, stop = spans[j]
             duration = stop - start
             tone = signal[start:stop]
             crossings = np.flatnonzero((tone[:-1] <= 0) & (tone[1:] > 0))
             if len(crossings) < 2:
-                raise ValueError(f"segment {i+1} expected {hz} Hz, measured insufficient cycles")
+                raise ValueError(f"segment {i+1} expected {expected_hz} Hz, measured insufficient cycles")
             times = crossings - tone[crossings] / (tone[crossings + 1] - tone[crossings])
             pitch = rate * (len(times) - 1) / (times[-1] - times[0])
-            if abs(pitch - hz) > 2:
-                raise ValueError(f"segment {i+1} expected {hz} Hz, measured {pitch:.2f} Hz")
+            if abs(pitch - expected_hz) > 2:
+                raise ValueError(f"segment {i+1} expected {expected_hz} Hz, measured {pitch:.2f} Hz")
             pitches.append(pitch)
         ms = duration * 1000 / rate
         if abs(ms - expected) > 6:

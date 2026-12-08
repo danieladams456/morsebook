@@ -6,12 +6,15 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.github.danieladams456.morsebook.MorsePcmStream
 import com.github.danieladams456.morsebook.StreamOptions
@@ -38,13 +41,14 @@ class SelectionRestoreTest {
         probe: suspend (ChapterKey, Int) -> ChapterPassage = { chapter, _ -> ChapterPassage(chapter, "A", WordRange(0, 1)) },
         onSeek: (ChapterKey, Int) -> Unit = { _, _ -> error("unexpected seek") },
         onRestart: () -> Unit = { error("unexpected restart") },
+        onAdjust: (Int, Int) -> Unit = { _, _ -> error("unexpected edit") },
         onNext: (PlaybackState, ChapterKey) -> PlaybackState = { _, _ -> error("unexpected next") },
         edit: (PlaybackState, ChapterKey, Boolean) -> PlaybackState = { _, _, _ -> error("unexpected reading edit") }
     ) = object : PlaybackControls {
         override suspend fun preview(chapter: ChapterKey, offset: Int) = probe(chapter, offset)
         override val state = MutableStateFlow(history)
         override fun select(chapter: ChapterKey) = error("unexpected selection")
-        override fun adjustSettings(wpmDelta: Int, toneDelta: Int) = error("unexpected edit")
+        override fun adjustSettings(wpmDelta: Int, toneDelta: Int) = onAdjust(wpmDelta, toneDelta)
         override fun pause() = error("unexpected pause")
         override fun next(source: ChapterKey) { state.value = onNext(state.value, source) }
         override fun restart() = onRestart()
@@ -258,6 +262,113 @@ class SelectionRestoreTest {
         ui.onNodeWithText("sync to audio").assertIsDisplayed()
         ui.runOnIdle { width.value = 240.dp }
         assertTrue(visible().startsWith(anchor))
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun recreationPreservesTheManuallyScrolledPassageWithoutPlaybackCommands() {
+        val chapter = ChapterKey("a", "1")
+        val book = Book("a", "Book", listOf(Chapter("1", "One", 400)))
+        val source = (100..150).joinToString("\n") { "Line $it" }
+        val controls = restoredControls(PlaybackState(selected = chapter,
+            passage = ChapterPassage(chapter, source, WordRange(0, 4))))
+        val restoration = StateRestorationTester(ui)
+        restoration.setContent { LibraryBrowser(listOf(book), controls) }
+        val pane = ui.onNodeWithText("Line ", substring = true)
+        pane.performTouchInput { swipeUp() }
+        val phrase = pane.fetchSemanticsNode().config[SemanticsProperties.Text].single().text
+            .lineSequence().first()
+        assertNotEquals("Line 100", phrase)
+        ui.onNodeWithText("sync to audio").assertExists()
+
+        restoration.emulateSavedInstanceStateRestore()
+
+        ui.onNodeWithText(phrase, substring = true).assertIsDisplayed()
+        ui.onNodeWithText("sync to audio").assertExists()
+        ui.onNodeWithText("Play").assertIsDisplayed()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun failedPausedSeekRendersWarningAndHighlightsTheTappedLine() {
+        val chapter = ChapterKey("a", "1")
+        val source = "FIRST\nTARGET"
+        val controller = PlaybackController({ source }, object : AudioDevice {
+            override fun acquireFocus() = error("seek must stay paused")
+            override fun abandonFocus() = Unit
+            override fun open(): PcmOutput = error("seek must stay paused")
+        }, object : ReadingWriter {
+            override fun started(chapter: ChapterKey, offset: Int) = error("unexpected start")
+            override fun checkpoint(chapter: ChapterKey, offset: Int) = error("disk full")
+            override fun setRead(chapter: ChapterKey, read: Boolean) = error("unexpected reading edit")
+        })
+        controller.restore(PlaybackState(selected = chapter, passage = ChapterPassage(chapter, source, WordRange(0, 5))))
+        val book = Book("a", "Book", listOf(Chapter("1", "One", source.length)))
+        val state = MutableStateFlow(controller.state)
+        val controls = object : PlaybackControls by restoredControls(controller.state) {
+            override val state = state
+            override fun seek(chapter: ChapterKey, sourceOffset: Int): Long {
+                controller.seek(chapter, sourceOffset, requestId = 1)
+                state.value = controller.state
+                return 1
+            }
+        }
+        ui.setContent { MaterialTheme { LibraryBrowser(listOf(book), controls) } }
+        val pane = ui.onNodeWithText(source)
+        fun linePixels(line: Int) = pane.captureToImage().toPixelMap().let { image ->
+            val y = image.height * (line * 2 + 1) / 4
+            (0 until image.width).map { x -> image[x, y] }
+        }
+        val first = linePixels(0)
+        val target = linePixels(1)
+        pane.performTouchInput { click(Offset(8f, height * 0.75f)) }
+        ui.onNodeWithText("Couldn’t save the selected word.").assertIsDisplayed()
+        ui.onNodeWithText("Play").assertIsDisplayed()
+        ui.onNodeWithText("Pause").assertDoesNotExist()
+        assertNotEquals(first, linePixels(0))
+        assertNotEquals(target, linePixels(1))
+        assertEquals(WordRange(6, 12), state.value.passage?.word)
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun playbackControlsAreOperableAtLargeFontScale() {
+        val chapter = ChapterKey("a", "1")
+        val book = Book("a", "Book", listOf(
+            Chapter("1", "Chapter I. A long title that wraps", 20),
+            Chapter("2", "Chapter II", 20)
+        ))
+        val commands = mutableListOf<String>()
+        val state = MutableStateFlow(PlaybackState(selected = chapter))
+        val controls = object : PlaybackControls by restoredControls(state.value,
+            onRestart = { commands += "restart" },
+            onAdjust = { speed, tone -> commands += "adjust $speed $tone" },
+            onNext = { _, source ->
+                commands += "next ${source.chapter}"
+                state.value
+            }) {
+            override val state = state
+            override fun requestPlay(chapter: ChapterKey) {
+                commands += "play ${chapter.chapter}"
+                state.value = state.value.copy(phase = Phase.Playing)
+            }
+            override fun pause() {
+                commands += "pause"
+                state.value = state.value.copy(phase = Phase.Paused)
+            }
+        }
+        ui.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(400.dp, 500.dp))
+                then DeviceConfigurationOverride.FontScale(1.5f)) {
+                LibraryBrowser(listOf(book), controls)
+            }
+        }
+        ui.onNodeWithText("Play").performScrollTo().assertIsDisplayed().performClick()
+        ui.onNodeWithText("Pause").performScrollTo().assertIsDisplayed().performClick()
+        ui.onNodeWithText("Restart").performScrollTo().assertIsDisplayed().performClick()
+        ui.onNodeWithText("Next").performScrollTo().assertIsDisplayed().performClick()
+        ui.onNodeWithContentDescription("Increase CW speed").performScrollTo().assertIsDisplayed().performClick()
+        ui.onNodeWithContentDescription("Increase Tone").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(listOf("play 1", "pause", "restart", "next 1", "adjust 1 0", "adjust 0 10"), commands)
     }
 
     @Test

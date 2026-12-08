@@ -2,20 +2,52 @@ appId: com.github.danieladams456.morsebook
 ---
 - launchApp:
     clearState: true
-- assertVisible: Library
+- extendedWaitUntil:
+    visible: Library
+    timeout: 20000
 - tapOn: The Call of the Wild
 - tapOn: Chapter II. The Law of Club and Fang
 - tapOn: Play
-- assertVisible: Pause
+- tapOn: Back
+- extendedWaitUntil:
+    visible:
+      text: Last played
+      rightOf: Chapter II. The Law of Club and Fang
+    timeout: 10000
+- tapOn: Chapter II. The Law of Club and Fang
 - tapOn: Pause
+- assertVisible: Play
+- assertNotVisible: "(?s).*Thirty or forty huskies.*"
+- repeat:
+    times: 6
+    while:
+      notVisible: "(?s).*Thirty or forty huskies.*"
+    commands:
+      - swipe:
+          start: 540, 1844
+          end: 540, 1019
+          duration: 450
+- extendedWaitUntil:
+    visible: "(?s).*Thirty or forty huskies.*"
+    timeout: 5000
+# Tap inside "huskies" on the pinned Pixel 6 viewport.
+- tapOn:
+    point: 410, 1555
+- extendedWaitUntil:
+    notVisible: sync to audio
+    timeout: 5000
+- assertVisible: "(?s).*Thirty or forty huskies.*"
 - assertVisible: Play
 - tapOn: Back
 - tapOn: Chapter V. The Toil of Trace and Trail
 - assertVisible: Play
 - stopApp
 - launchApp
-- assertVisible: Chapter II. The Law of Club and Fang
+- extendedWaitUntil:
+    visible: Chapter II. The Law of Club and Fang
+    timeout: 20000
 - assertVisible: Play
+- assertVisible: "(?s).*Thirty or forty huskies.*"
 - tapOn: Back
 - assertVisible:
     text: Last played

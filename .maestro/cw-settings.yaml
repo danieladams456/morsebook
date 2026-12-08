@@ -1,8 +1,7 @@
 appId: com.github.danieladams456.morsebook
 ---
-- stopApp
-- clearState
-- launchApp
+- launchApp:
+    clearState: true
 - extendedWaitUntil:
     visible: Library
     timeout: 20000
@@ -11,6 +10,13 @@ appId: com.github.danieladams456.morsebook
 - assertVisible: CW speed 20 WPM
 - assertVisible: Tone 500 Hz
 - tapOn: Play
+- tapOn: Back
+- extendedWaitUntil:
+    visible:
+      text: Last played
+      rightOf: Chapter II. The Law of Club and Fang
+    timeout: 10000
+- tapOn: Chapter II. The Law of Club and Fang
 - assertVisible: Pause
 - tapOn: Increase CW speed
 - tapOn: Increase Tone
@@ -27,7 +33,9 @@ appId: com.github.danieladams456.morsebook
 - assertVisible: Play
 - stopApp
 - launchApp
-- assertVisible: Chapter II. The Law of Club and Fang
+- extendedWaitUntil:
+    visible: Chapter II. The Law of Club and Fang
+    timeout: 20000
 - assertVisible: CW speed 22 WPM
 - assertVisible: Tone 510 Hz
 - assertVisible: Play

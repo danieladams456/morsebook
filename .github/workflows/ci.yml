@@ -32,6 +32,10 @@ jobs:
       - name: Run host checks
         run: ./gradlew check --continue
 
+      - name: Verify Compose screenshots
+        if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
+        run: ./gradlew :app:testDebugScreenshotTestDefaultTestSuite
+
       - name: Boot Android emulator
         id: emulator
         if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
@@ -44,7 +48,8 @@ jobs:
           sdkmanager "emulator" "$IMAGE"
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd --name ci --package "$IMAGE" --device pixel_6
-          "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-boot-anim -no-snapshot \
+            -gpu software -feature -Vulkan > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emulator_pid=$!
           boot_deadline=$((SECONDS + 360))
           until [[ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; do
@@ -59,6 +64,11 @@ jobs:
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
           adb shell settings put global animator_duration_scale 0
+          adb shell settings put system accelerometer_rotation 0
+          adb shell settings put system user_rotation 0
+          adb shell settings put system font_scale 1.0
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
 
           # Notification sounds can take audio focus during the background playback test.
           # On API 34, audio transaction 10 is adjustStreamVolume(stream, direction, flags, package).
@@ -79,6 +89,25 @@ jobs:
         if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
         run: ./gradlew :app:connectedDebugAndroidTest
 
+      - name: Measure captured Android audio
+        if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          mkdir -p build/device-evidence
+          python app/tools/verify_audio_fixture.py build/device-evidence/ae-t.wav \
+            | tee build/device-evidence/audio.txt
+
+      - name: Verify lock and process-loss recovery
+        if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          mkdir -p build/device-evidence
+          trap 'adb logcat -d -v monotonic -s MorseCheckpoint:D > build/device-evidence/process-loss-logcat.txt || true' EXIT
+          adb uninstall com.github.danieladams456.morsebook || true
+          ./gradlew :app:installDebug
+          python app/src/deviceTest/process_loss.py adb "$(adb get-serialno)" \
+            | tee build/device-evidence/process-loss.txt
+
       - name: Run Maestro journeys
         if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
         run: |
@@ -87,7 +116,31 @@ jobs:
           echo "ccc536679ed35e3a84b7e9e5c364f2371204c291fb331fec8c00e3e496dda5ff  $RUNNER_TEMP/maestro.zip" | sha256sum --check
           unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP/maestro-cli"
           ./gradlew :app:installDebug
-          "$RUNNER_TEMP/maestro-cli/maestro/bin/maestro" test --format junit --output build/maestro.xml --debug-output build/maestro-debug .maestro/
+          mkdir -p build/device-evidence
+          {
+            git rev-parse HEAD
+            sha256sum app/build/outputs/apk/debug/app-debug.apk
+            adb shell wm size
+            adb shell wm density
+            adb shell settings get system font_scale
+            adb shell settings get system user_rotation
+            "$RUNNER_TEMP/maestro-cli/maestro/bin/maestro" --version
+          } > build/device-evidence/debug-build.txt
+          "$RUNNER_TEMP/maestro-cli/maestro/bin/maestro" --device "$(adb get-serialno)" test \
+            --format junit --output build/maestro.xml --debug-output build/maestro-debug \
+            --test-output-dir build/maestro-results .maestro/ || {
+              adb exec-out screencap -p > build/device-evidence/maestro-failure.png
+              adb shell uiautomator dump /sdcard/morsebook-maestro.xml &&
+                adb pull /sdcard/morsebook-maestro.xml build/device-evidence/ || true
+              exit 1
+            }
+
+      - name: Collect Android logs
+        if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
+        run: |
+          mkdir -p build/device-evidence
+          adb logcat -d > build/device-evidence/logcat.txt
+          adb shell getprop > build/device-evidence/device.txt
 
       - name: Upload test results
         if: ${{ !cancelled() }}
@@ -96,8 +149,12 @@ jobs:
           name: test-results
           path: |
             */build/test-results/
+            app/build/reports/tests/
+            app/build/reports/androidTests/
             app/build/outputs/androidTest-results/
             build/validator/
+            build/device-evidence/
             build/maestro.xml
             build/maestro-debug/
+            build/maestro-results/
             ${{ runner.temp }}/emulator.log

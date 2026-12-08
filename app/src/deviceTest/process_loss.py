@@ -82,11 +82,21 @@ def kill(process):
 
 def resume_task(old_pid):
     shell("input", "keyevent", "KEYCODE_APP_SWITCH")
-    cards = wait_for(lambda: [n for n in tree().iter("node")
-                              if n.get("resource-id", "").endswith(":id/snapshot")
-                              and n.get("content-desc") == "MorseBook"],
-                     "missing MorseBook task in Recents")
-    tap_element(cards[0])
+
+    def morsebook_snapshot():
+        cards = [n for n in tree().iter("node") if n.get("resource-id", "").endswith(":id/snapshot")]
+        for card in cards:
+            if card.get("content-desc") == "MorseBook":
+                return [card]
+        # The API 34 launcher omits the label on the single visible task snapshot.
+        if len(cards) == 1 and not cards[0].get("content-desc"):
+            recent = shell("dumpsys", "activity", "recents")
+            tasks = re.findall(r"^\s*\* Recent #\d+: Task\{[^\n]*\btype=standard\b[^\n]*", recent, re.M)
+            if tasks and re.search(r":" + re.escape(PACKAGE) + r"(?=[\s}])", tasks[0]):
+                return cards
+        return []
+
+    tap_element(wait_for(morsebook_snapshot, "missing MorseBook task in Recents")[0])
     node(TWO)
     node("Play")
     new_pid = pid()
@@ -107,6 +117,8 @@ def marked(label, partial=False):
 
 
 try:
+    print(f"Device {args.serial}: {shell('getprop', 'ro.product.model')}, "
+          f"API {shell('getprop', 'ro.build.version.sdk')}", flush=True)
     shell("am", "start", "-W", "-n", PACKAGE + "/com.github.danieladams456.morsebook.app.MainActivity")
     node("Library")
     tap(BOOK)
@@ -128,8 +140,11 @@ try:
         assert earlier[4] < later[4], events
         print(f"commit offset={later[4]} head={later[3]}, played={frames / 48000:.3f}s, "
               f"elapsed={later[0] - earlier[0]:.3f}s", flush=True)
+    last_commit = commits(original)[-1]
+    saved = last_commit[4]
+    print(f"Last committed offset before kill: {saved}", flush=True)
     kill(original)
-    saved = commits(original)[-1][4]
+    assert commits(original)[-1] == last_commit, "a commit raced the pre-kill observation"
     wake()
     new = resume_task(original)
     assert not commits(new), "audio started before Play"

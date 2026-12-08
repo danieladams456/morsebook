@@ -1,0 +1,103 @@
+package com.github.danieladams456.morsebook.app
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import com.android.tools.screenshot.PreviewTest
+import com.github.danieladams456.morsebook.app.data.Book
+import com.github.danieladams456.morsebook.app.data.Chapter
+import com.github.danieladams456.morsebook.app.playback.*
+import kotlinx.coroutines.flow.MutableStateFlow
+
+@Preview(widthDp = 400, heightDp = 400, locale = "en-US")
+@Preview(widthDp = 400, heightDp = 500, locale = "en-US")
+@Preview(widthDp = 400, heightDp = 1000, locale = "en-US")
+@Preview(widthDp = 610, heightDp = 400, locale = "en-US")
+@Preview(widthDp = 610, heightDp = 500, locale = "en-US")
+@Preview(widthDp = 610, heightDp = 1000, locale = "en-US")
+@Preview(widthDp = 900, heightDp = 400, locale = "en-US")
+@Preview(widthDp = 900, heightDp = 500, locale = "en-US")
+@Preview(widthDp = 900, heightDp = 1000, locale = "en-US")
+@Preview(widthDp = 400, heightDp = 500, fontScale = 1.5f, locale = "en-US")
+private annotation class ScreenSizes
+
+private const val WrappedWord = "pneumonoultramicroscopicsilicovolcanoconiosis"
+private val excerpt = "$WrappedWord\nA long word can occupy more than one line.\n\n" +
+    (1..30).joinToString("\n") { "Line $it. The snow brightened in the morning." }
+private val first = ChapterKey("call", "01")
+private val second = ChapterKey("call", "02")
+private val third = ChapterKey("call", "03")
+private val books = listOf(
+    Book("call", "The Call of the Wild", listOf(
+        Chapter(first.chapter, "Chapter I. Into the Primitive", 1200),
+        Chapter(second.chapter, "Chapter II. The Law of Club and Fang", excerpt.length),
+        Chapter(third.chapter, "Chapter III. The Dominant Primordial Beast", 1800)
+    )),
+    Book("riders", "Riders of the Purple Sage", emptyList())
+)
+private val passage = ChapterPassage(second, excerpt, WordRange(0, WrappedWord.length))
+private val history = PlaybackState(lastPlayed = second, readChapters = setOf(first),
+    bookmarks = mapOf(second to 25), passage = passage)
+
+@PreviewTest
+@ScreenSizes
+@Composable
+fun Library() {
+    Screen(history)
+}
+
+@PreviewTest
+@ScreenSizes
+@Composable
+fun Book() {
+    // A selected book whose previous chapter no longer exists opens its chapter list.
+    Screen(history.copy(selected = ChapterKey("call", "removed")))
+}
+
+@PreviewTest
+@ScreenSizes
+@Composable
+fun NowPlaying() {
+    Screen(history.copy(selected = second, phase = Phase.Playing))
+}
+
+@PreviewTest
+@Preview(widthDp = 400, heightDp = 500, locale = "en-US")
+@Composable
+fun ManuallyScrolledPassage() {
+    MaterialTheme {
+        Surface(Modifier.fillMaxSize()) {
+            Box(Modifier.padding(horizontal = 20.dp)) {
+                val anchor = remember { mutableStateOf<Int?>(excerpt.indexOf("Line 7.")) }
+                PassageWindow(passage, completedSeekId = 0, viewportAnchor = anchor) { 0 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Screen(playback: PlaybackState) {
+    val controls = remember(playback) {
+        object : PlaybackControls {
+            override val state = MutableStateFlow(playback)
+            override suspend fun preview(chapter: ChapterKey, offset: Int) = passage
+            override fun select(chapter: ChapterKey) = Unit
+            override fun requestPlay(chapter: ChapterKey) = Unit
+            override fun pause() = Unit
+            override fun next(source: ChapterKey) = Unit
+            override fun seek(chapter: ChapterKey, sourceOffset: Int) = 0L
+            override fun restart() = Unit
+            override fun adjustSettings(wpmDelta: Int, toneDelta: Int) = Unit
+            override fun setRead(chapter: ChapterKey, read: Boolean) = Unit
+        }
+    }
+    MaterialTheme { LibraryBrowser(books, controls) }
+}
