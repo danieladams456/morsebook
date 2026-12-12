@@ -53,7 +53,7 @@ android {
             targetVariants.add("debug")
             dependencies {
                 implementation("androidx.compose.ui:ui-tooling")
-                implementation("com.android.tools.screenshot:screenshot-validation-api:0.0.1-alpha16")
+                implementation("com.android.tools.screenshot:screenshot-validation-api:0.0.1-alpha17")
             }
         }
     }
