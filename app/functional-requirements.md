@@ -28,3 +28,30 @@ All MVP state stays on the device.
 ## Long Term Vision
 1. A Now Playing bar at the bottom is persistent across all other screens except for the full-screen Now Playing view.  Tapping it navigates to the Now Playing screen.
 2. A content search screen allows searching for and downloading new books from Project Gutenberg
+
+## Library
+The long term vision is to have a full-featured ebook experience with a content catalog.  Project Gutenberg has copyright-free books.
+
+### Library: User-Facing
+- The main library screen is the read-only view (Local Library, but maybe we keep calling it Library?).  There is a new screen Add Content/Content Search/Store (but it's free so I'm not sure that is the word.)  Come up with a good name and record all canonical screen names in GLOSSARY.md.
+- Users should be able to click a "plus" icon on the library screen and add new content.
+- Users should get instant results (short debounce if needed) without needing to hit enter or search.  Terms should be ANDed together.  If the data is available, sort results by popularity.
+- Once the user sees the book they want in the results view, they should be able to click it to view more information.  This navigates to a Book View screen.
+- There is an "Add to Library" button on the Book View screen, which starts the ingest process.  Once the book is added (show a spinner?), navigate to either the library screen or the "book within library" screen, whatever is better for UX.  I like giving the user immediate access to start listening, the only challenge is if they think of the screens as a "stack" they are navigating through, they might not realize they have gone "back" a couple of levels from remote content browsing back to local library.
+
+### Library: Code Architecture
+- I think there is a Gutenberg compressed content index file instead of a live search API.  Download that index and .gitignore it.  Don't worry about refreshing it from the app yet, we wil deal with that later.
+- Use an interface between the app and core, similar to the synthesizer.  The interface should be constructed with a file object and expose a content search method.
+- Figure the best way to do the search, balancing performance with simplicity.
+  - Linear scan
+  - Trie (multiple terms would have to "and" results from multiple passes?)
+  - Open source library like Lucene or something similar but lighter weight
+- You will need a GutenbergBookNormalizer class that processes the incoming plain text to chapters.  The best way is going to be pulling 10 or so book texts and finding consistent patterns.
+  - splitting chapters
+  - substituting characters for ones that are playable or just for standardization (like slanty quotes to straight quotes)
+  - Removing extra newlines from line wrapping.  Maybe write some type of heuristic based on max line length and percentage of lines that hit that exactly.
+
+
+### Library: Execution
+- Only write/run unit tests for now for token efficiency during this exploration phase.  The real test will be me using the app on a real device for feedback.
+- Make all decisions yourself considering the UX that a user would expect from an audiobook library+listening app.  Write them down in library-decisions.md for me to review and iterate on.
