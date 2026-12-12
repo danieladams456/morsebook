@@ -33,7 +33,8 @@ All MVP state stays on the device.
 The long term vision is to have a full-featured ebook experience with a content catalog.  Project Gutenberg has copyright-free books.
 
 ### Library: User-Facing
-- The main library screen is the read-only view (Local Library, but maybe we keep calling it Library?).  There is a new screen Add Content/Content Search/Store (but it's free so I'm not sure that is the word.)  Come up with a good name and record all canonical screen names in GLOSSARY.md.
+- The main library screen is the view of installed books (Local Library, but maybe we keep calling it Library?).  There is a new screen Add Content/Content Search/Store (but it's free so I'm not sure that is the word.)  Come up with a good name and record all canonical screen names in GLOSSARY.md.
+- From the Book screen, listeners can delete an installed book after confirming. Deletion clears its reading progress and stops playback if that book is selected. Deleted books stay removed across restarts and can be added again from Find Books.
 - Users should be able to click a "plus" icon on the library screen and add new content.
 - Users should get instant results (short debounce if needed) without needing to hit enter or search.  Terms should be ANDed together.  If the data is available, sort results by popularity.
 - Once the user sees the book they want in the results view, they should be able to click it to view more information.  This navigates to a Book View screen.

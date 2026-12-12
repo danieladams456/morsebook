@@ -1,1 +1,29 @@
-# Library Decision Log
+# Library decision log
+
+## Finding and adding a book
+
+**Find Books** opens from the plus button in **Library**. Typing searches title and author together. Every term must match, in any order, ignoring case and accents. A 150 ms pause between edits avoids scanning on every keystroke. Results show the first 100 matches in title order, with a prompt to refine broader searches. The CSV snapshot has no popularity field.
+
+**Book Details** shows the catalog title, author, subjects, and Gutenberg edition number. Back returns to the same search. **Add to Library** shows progress while the book downloads and opens the local **Book** screen once the chapters are ready. Back from there returns to **Library**. The listener chooses when to play. Revisiting an installed edition offers **Open in Library**.
+
+## Catalog and storage
+
+The first app build uses Python 3 to download Gutenberg’s compressed CSV. Gradle keeps the downloaded snapshot and generated search asset under the ignored app build directory. A build with the snapshot cached can regenerate the asset offline. A clean build needs network access or a copy of the snapshot at `app/build/gutenberg/pg_catalog.csv.gz`. The app searches its packaged snapshot offline. [Project Gutenberg offline catalogs](https://www.gutenberg.org/ebooks/offline_catalogs.html)
+
+The snapshot used during implementation contained 62,161 English-language text records. Filtering to English text fits the current Morse alphabet and excludes media such as audiobooks. The compact search asset was 3.2 MiB. Core opens it from a file, folds the searchable fields once, and scans the entries in title order on a background thread. A trie or full-text dependency would add complexity for this catalog size. Device feedback will determine whether cold search latency or memory use warrants a different index.
+
+Only adding a new edition needs a network connection. The app requests Gutenberg’s UTF-8 plain text, with an 8 MiB input limit for in-memory normalization. Imported chapters and their manifest become visible together through one directory rename. The Gutenberg number identifies an edition across retries and restarts. The two bundled editions retain their existing book IDs and reading history. Playback, chapter browsing, and system media controls share the same local library.
+
+## Deleting a book
+
+**Delete book** on the Book screen asks for confirmation and returns the listener to Library. It clears that edition’s bookmarks, read status, and Last Played entry. Playback of another book continues. Adding the deleted edition again from Find Books downloads a fresh copy.
+
+The APK supplies starter content once per library. The app installs those chapters in the same format as downloads, preserving existing chapter IDs for upgrades. Deletion frees the installed copy. The original assets still occupy space in the APK until a future release drops them. A downloads-only release can omit the starter installation step.
+
+## Turning text into chapters
+
+The sample set covered Alice’s Adventures in Wonderland (11), Frankenstein (84), A Tale of Two Cities (98), Pride and Prejudice (1342), The Adventures of Sherlock Holmes (1661), Moby-Dick (2701), Dracula (345), Tom Sawyer (74), Huckleberry Finn (76), and Treasure Island (120).
+
+The normalizer strips Gutenberg’s outer markers and boilerplate, recognizes numbered chapters and letters, and falls back to standalone Roman-numeral headings. Repeated sequences near the start usually indicate a contents listing. For example, Frankenstein yielded four letters and 24 chapters, while Treasure Island yielded 34 numbered chapters. Substantial introductory material can appear as **Opening pages**. Editions with no recognized headings use the book title for a single chapter.
+
+Normalization folds accented letters, standardizes quotes and dashes, and keeps paragraph boundaries. A nonfinal line of at least 55 characters indicates likely hard-wrapped prose. Short-lined paragraphs retain their line breaks. Heading detection and the distinction between verse and wrapped prose are heuristics, particularly for illustrated editions and anthologies. Chapter lengths and bookmarks use offsets in the saved, normalized text.

@@ -22,6 +22,8 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
 import com.github.danieladams456.morsebook.app.data.BundledCatalog
+import com.github.danieladams456.morsebook.app.catalog.LocalLibrary
+import com.github.danieladams456.morsebook.app.catalog.GutenbergCatalog
 import com.github.danieladams456.morsebook.SynthesisOptions
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +34,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 class MorseApplication : Application() {
+    internal val library by lazy { LocalLibrary(BundledCatalog(assets::open), filesDir.resolve("books")) }
+    internal val gutenberg by lazy { GutenbergCatalog(this) }
     val playback by lazy { PlaybackRuntime(this) }
 }
 
@@ -62,8 +66,8 @@ class PlaybackRuntime internal constructor(
     private val mutableState = MutableStateFlow(PlaybackState(historyStatus = HistoryStatus.Loading))
     override val state: StateFlow<PlaybackState> = mutableState
     internal val media by lazy { PlaybackMedia(context, this) }
-    private val catalog = BundledCatalog(context.assets::open)
-    private val books by lazy { catalog.loadBooks() }
+    private val catalog = (context.applicationContext as MorseApplication).library
+    private val books get() = catalog.books.value
     private var tickSession = 0L
     private val audio = AndroidAudio(context, ::focusLost)
     private val playbackDispatcher = worker.asCoroutineDispatcher()
@@ -100,6 +104,11 @@ class PlaybackRuntime internal constructor(
             }
         }
         worker.execute {
+            try {
+                catalog.finishPendingDeletes(reading::deleteBook)
+            } catch (e: Exception) {
+                Log.w("PlaybackRuntime", "Couldn’t finish pending book deletion", e)
+            }
             controller.restore(loadReading(books, reading) {
                 catalog.loadChapterText(it.book, it.chapter)
             }.copy(settings = runBlocking { settings.load() }))
@@ -115,12 +124,13 @@ class PlaybackRuntime internal constructor(
 
     override fun select(chapter: ChapterKey) {
         request.incrementAndGet()
-        worker.execute { controller.select(chapter) }
+        worker.execute { if (books.any { it.id == chapter.book }) controller.select(chapter) }
     }
 
     override fun setRead(chapter: ChapterKey, read: Boolean) {
         val ticket = request.get()
         worker.execute {
+            if (books.none { it.id == chapter.book }) return@execute
             if (controller.state.selected == chapter) {
                 // Cancel a pending Play for this selection while preserving a later explicit Play.
                 request.compareAndSet(ticket, ticket + 1)
@@ -136,11 +146,17 @@ class PlaybackRuntime internal constructor(
         }
     }
 
+    suspend fun deleteBook(id: String) = withContext(playbackDispatcher) {
+        if (controller.state.selected?.book == id) controller.pause()
+        catalog.delete(id) { reading.deleteBook(id) }
+        controller.forgetBook(id)
+    }
+
     fun nextRequest() = request.incrementAndGet()
 
     override fun requestPlay(chapter: ChapterKey) {
         val ticket = nextRequest()
-        worker.execute { controller.select(chapter) }
+        worker.execute { if (books.any { it.id == chapter.book }) controller.select(chapter) }
         context.startForegroundService(Intent(context, PlaybackService::class.java)
             .putExtra("request", ticket)
             .putExtra("book", chapter.book).putExtra("chapter", chapter.chapter))

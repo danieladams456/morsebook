@@ -8,7 +8,7 @@ Gradle builds `:core`, `:cli` and the JVM catalog in `:app`. When adding the And
 
 | State | Owner | Lifetime |
 | --- | --- | --- |
-| Book IDs, titles, chapter order and chapter text | Catalog repository over bundled assets | App installation. Give each book and chapter a stable ID across updates. |
+| Book IDs, titles, chapter order and chapter text | Application-scoped local library of installed chapter files | App installation. Give each book and chapter a stable ID across updates. |
 | Chapter status and bookmark | Reading repository backed by Room | Across launches. A missing row means unread. The only persisted position is the integer source offset of the audible word’s start. |
 | Last book and chapter actually played | Reading repository, in the same Room database | Across launches. Update when audio starts, including automatic continuation. Both Now Playing icons use this record. |
 | CW speed and tone frequency | Settings repository backed by Preferences DataStore | Across launches. Save each change and expose the pair as a flow. Use core defaults on first launch. |
@@ -23,17 +23,18 @@ Validate bundled chapters before shipping. Each must contain at least one playab
 
 ### Bundled content format
 
-`app/bundled-content/catalog.json` contains a `books` array. Each book has an `id`, `title` and `chapters` array. Each chapter has an `id`, `title` and `textLength`, and its text lives at `<book ID>/<chapter ID>.txt`. Both arrays are in display order. IDs use lowercase letters, digits and hyphens. Keep existing IDs stable because reading state identifies a chapter by its book ID and chapter ID.
+`app/bundled-content/catalog.json` contains a `books` array. Each book has an `id`, `title` and `chapters` array. Each chapter has an `id`, `title` and `textLength`, and its text lives at `<book ID>/<chapter ID>.txt`. The chapter array is in reading order. IDs use lowercase letters, digits and hyphens. Keep existing IDs stable because reading state identifies a chapter by its book ID and chapter ID.
 
 Save the chapters as UTF-8 with LF line endings and no BOM. Each text file starts with its original chapter heading, which is part of playback. Set `textLength` to the decoded text's Kotlin `String.length` in UTF-16 code units, including the heading and all whitespace. `BundledCatalogChecks` verifies this value for every bundled chapter. Edits before a saved bookmark can shift its position even if the chapter stays the same length.
 
-`BundledCatalog.loadBooks()` reads the catalog in one asset open. Its `loadChapterText(bookId, chapterId)` method reads one chapter as needed. The JVM build packages `bundled-content` as resources for catalog validation. Use the same directory as an Android asset source directory and pass `assets::open` to the loader when wiring up the app.
+`BundledCatalog.loadBooks()` reads the catalog in one asset open. During one-time library initialization, `loadChapterText(bookId, chapterId)` supplies each starter chapter for installation. Playback reads the installed chapter files. The JVM build packages `bundled-content` as resources for catalog validation. Use the same directory as an Android asset source directory and pass `assets::open` to the loader when wiring up the app.
 
 ## Screens and data flow
 
 Each destination has a ViewModel that combines repository flows and live playback state into an immutable `StateFlow` of screen state. The route collects with `collectAsStateWithLifecycle()` and passes values and callbacks to the screen composable. A tap invokes a ViewModel action. Playback actions reach the controller, and the resulting state flows back to every observing screen. A screen may stop collecting at any time. The service keeps playback and checkpointing active independently. [Guide to app architecture](https://developer.android.com/topic/architecture) · [UI layer](https://developer.android.com/topic/architecture/ui-layer)
 
-- **Library** lists the bundled books and marks the book last played. Opening a book changes only the route.
+- **Library** lists installed books and marks the book last played. Opening a book changes only the route. Its plus button opens **Find Books**.
+- **Find Books** searches the packaged Gutenberg catalog. Selecting a result opens **Book Details**. Adding an edition publishes its chapters to the local library and opens **Book**.
 - **Book** takes a book ID and joins the ordered catalog with reading progress. Unread rows have no progress indicator, partially read rows show the audible or saved word’s position within the chapter text, and read rows show a checkmark. The last-played icon is independent of status. Tapping a chapter selects it and opens Now Playing. Long-press actions send explicit mark-read or mark-unread commands.
 - **Now Playing** follows the controller's selected chapter, including automatic transitions. It renders Play/Pause, Restart and the two app-wide settings. For example, playing chapter 2 and then opening chapter 5 shows chapter 5 paused. Chapter 2 keeps its icon until another chapter actually plays.
 
@@ -79,7 +80,7 @@ In the inspected Now in Android checkout, `ForYouViewModel` uses `stateIn` to ex
 
 Test chapter selection and status transitions on the JVM with a fake catalog, reading repository and audio output whose played-frame count advances independently of queued frames. Cover pause mid-word, skipped read chapters, stale completion after a switch, and finishing the last eligible chapter. With later words staged locally, test settings changes immediately before and after the device accepts the first frame of a word. Verify continuous PCM, device-head highlighting, and that only eligible words use the new settings. Exercise focus denial, output initialization failure and cancellation before the first frame. Check that a stale start callback cannot move the last-played icon. Use Android integration tests for Room transactions and routing. Play chapter 2, select chapter 5 without playing it, and recreate the activity. Expect chapter 5 paused. Repeat with process death and task restoration. Expect chapter 2 paused. On a device, verify that locking the screen preserves audio and checkpoints, then kill the process and check that reopening restores the saved word paused.
 
-The planned Now Playing bar can observe the same controller. A future Gutenberg importer can add a catalog data source behind the existing repository. All MVP books ship with the app.
+The planned Now Playing bar can observe the same controller. Catalog search and normalization live in the core catalog package. The app catalog package owns browsing, downloading, and publishing local chapters.
 
 [nia-vm]: https://github.com/android/nowinandroid/blob/2982e63cb691ad49cd009aab43dc206fee6699c2/feature/foryou/impl/src/main/kotlin/com/google/samples/apps/nowinandroid/feature/foryou/impl/ForYouViewModel.kt
 [nia-screen]: https://github.com/android/nowinandroid/blob/2982e63cb691ad49cd009aab43dc206fee6699c2/feature/foryou/impl/src/main/kotlin/com/google/samples/apps/nowinandroid/feature/foryou/impl/ForYouScreen.kt

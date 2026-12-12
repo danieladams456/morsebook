@@ -20,6 +20,17 @@ abstract class ReadingDao : ReadingWriter {
     @Query("DELETE FROM ChapterReading WHERE book = :book AND chapter = :chapter")
     abstract fun deleteChapter(book: String, chapter: String)
 
+    @Query("DELETE FROM ChapterReading WHERE book = :book")
+    abstract fun deleteBookChapters(book: String)
+    @Query("DELETE FROM LastPlayed WHERE book = :book")
+    abstract fun deleteLastPlayed(book: String)
+
+    @Transaction
+    open fun deleteBook(book: String) {
+        deleteBookChapters(book)
+        deleteLastPlayed(book)
+    }
+
     override fun setRead(chapter: ChapterKey, read: Boolean) {
         if (read) save(ChapterReading(chapter.book, chapter.chapter, null))
         else deleteChapter(chapter.book, chapter.chapter)
