@@ -22,7 +22,7 @@ class GutenbergTest {
         assertEquals(emptyList(), catalog.search(" "))
     }
 
-    @Test fun normalizesBodyAndSkipsRepeatedContents() {
+    @Test fun normalizesBodyAndKeepsContents() {
         val raw = """
             Header
             *** START OF THE PROJECT GUTENBERG EBOOK TEST ***
@@ -43,9 +43,34 @@ class GutenbergTest {
             License
         """.trimIndent().replace("\n", "\r\n")
         val chapters = GutenbergBookNormalizer().normalize(raw, "Test")
-        assertEquals(listOf("Chapter I", "Chapter II"), chapters.map { it.title })
-        assertEquals("\"Amelie's first line is long enough to reach the margin of this edition before it wraps.\"\n\nA second paragraph.", chapters.first().text)
+        assertEquals(listOf("Opening pages", "Chapter I", "Chapter II"), chapters.map { it.title })
+        assertEquals("Chapter I\nChapter II", chapters.first().text)
+        assertEquals("\"Amelie's first line is long enough to reach the margin of this edition before it wraps.\"\n\nA second paragraph.", chapters[1].text)
         assertEquals("Last words.", chapters.last().text)
+    }
+
+    @Test fun repeatedTitlesKeepEveryStoryAndCountOnlyMatchingTitles() {
+        val raw = "BOOK ONE\n\nChapter I\n\nFirst story.\n\nBOOK TWO\n\nChapter I\n\nSecond story." +
+            "\n\nChapter I. Another title\n\nThird story.\n\nChapter I\n\nFourth story."
+        val chapters = GutenbergBookNormalizer().normalize(raw, "Stories")
+        assertEquals(listOf("Opening pages", "Chapter I", "Chapter I (2)", "Chapter I. Another title",
+            "Chapter I (3)"), chapters.map { it.title })
+        assertEquals(listOf("BOOK ONE", "First story.\n\nBOOK TWO", "Second story.", "Third story.",
+            "Fourth story."), chapters.map { it.text })
+    }
+
+    @Test fun repeatedLettersAndRomanHeadingsKeepTheirBodies() {
+        for (title in listOf("Letter I", "IV")) {
+            val chapters = GutenbergBookNormalizer().normalize("$title\n\nFirst.\n\n$title\n\nSecond.", "Book")
+            assertEquals(listOf(title, "$title (2)"), chapters.map { it.title })
+            assertEquals(listOf("First.", "Second."), chapters.map { it.text })
+        }
+    }
+
+    @Test fun markerSearchHandlesLongBlankRunsAndMissingEnd() {
+        val raw = "\n".repeat(32000) + "  *** START OF THE PROJECT GUTENBERG EBOOK TEST ***\n" +
+            "\n".repeat(32000) + "Story."
+        assertEquals(listOf(NormalizedChapter("Book", "Story.")), GutenbergBookNormalizer().normalize(raw, "Book"))
     }
 
     @Test fun unheadedTextKeepsVerseAndRejectsAnEmptyBody() {

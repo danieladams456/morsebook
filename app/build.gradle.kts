@@ -12,6 +12,8 @@ val prepareGutenbergCatalog = tasks.register<Exec>("prepareGutenbergCatalog") {
     val snapshot = layout.buildDirectory.file("gutenberg/pg_catalog.csv.gz").get().asFile
     val asset = catalogAssets.get().file("gutenberg.index").asFile
     inputs.file(script)
+    // A missing snapshot is downloaded by the script on a clean build.
+    inputs.files(snapshot)
     outputs.file(asset)
     commandLine("python3", script, snapshot, asset)
 }

@@ -148,7 +148,15 @@ class PlaybackRuntime internal constructor(
 
     suspend fun deleteBook(id: String) = withContext(playbackDispatcher) {
         if (controller.state.selected?.book == id) controller.pause()
-        catalog.delete(id) { reading.deleteBook(id) }
+        try {
+            catalog.delete(id) { reading.deleteBook(id) }
+        } catch (error: Exception) {
+            if (books.any { it.id == id }) throw error
+            Log.w("PlaybackRuntime", "Book deletion pending recovery", error)
+            Handler(Looper.getMainLooper()).post {
+                Toast.makeText(context, "Deletion incomplete. Will retry at startup.", Toast.LENGTH_LONG).show()
+            }
+        }
         controller.forgetBook(id)
     }
 
