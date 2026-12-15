@@ -16,6 +16,7 @@ class GutenbergBookNormalizer {
         val from = start.find(source)?.range?.last?.plus(1) ?: 0
         val body = source.substring(from, end.find(source, from)?.range?.first ?: source.length)
         val lines = Normalizer.normalize(body, Normalizer.Form.NFKD)
+            .replace("æ", "ae").replace("Æ", "AE")
             .replace(Regex("\\p{M}+"), "").replace('‘', '\'').replace('’', '\'')
             .replace('“', '"').replace('”', '"').replace('—', '-').replace('–', '-')
             .lines().map { it.trimEnd() }

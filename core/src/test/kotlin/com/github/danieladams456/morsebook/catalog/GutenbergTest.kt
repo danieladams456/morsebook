@@ -22,6 +22,11 @@ class GutenbergTest {
         assertEquals(emptyList(), catalog.search(" "))
     }
 
+    @Test fun expandsAeLigaturesInHeadingsAndText() {
+        val chapters = GutenbergBookNormalizer().normalize("Chapter I. Æsop\n\nEncyclopædia", "Book")
+        assertEquals(listOf(NormalizedChapter("Chapter I. AEsop", "Encyclopaedia")), chapters)
+    }
+
     @Test fun normalizesBodyAndKeepsContents() {
         val raw = """
             Header
