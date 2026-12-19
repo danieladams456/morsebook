@@ -97,6 +97,19 @@ class PlaybackController(
         state = state.copy(selected = chapter, passage = null, startupError = null)
     }
 
+    fun forgetBook(id: String) {
+        if (state.selected?.book == id) {
+            check(output == null)
+            activeStream = null
+            state = state.copy(selected = null, passage = null, startupError = null)
+        }
+        state = state.copy(
+            lastPlayed = state.lastPlayed?.takeUnless { it.book == id },
+            bookmarks = state.bookmarks.filterKeys { it.book != id },
+            readChapters = state.readChapters.filterTo(mutableSetOf()) { it.book != id }
+        )
+    }
+
     private fun successor() = state.successor(state.selected?.book?.let(lookupBook))
 
     fun next(source: ChapterKey): Long {

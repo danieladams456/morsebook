@@ -10,7 +10,6 @@ import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState as SystemState
 import com.github.danieladams456.morsebook.app.MainActivity
-import com.github.danieladams456.morsebook.app.data.BundledCatalog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -20,7 +19,7 @@ import kotlinx.coroutines.launch
 /** The system card follows the same process-scoped selection as Now Playing. */
 internal class PlaybackMedia(private val context: Context, private val controls: PlaybackControls) {
     private val manager = context.getSystemService(NotificationManager::class.java)
-    private val books = BundledCatalog(context.assets::open).loadBooks()
+    private val books get() = (context.applicationContext as MorseApplication).library.books.value
     private val activity = PendingIntent.getActivity(context, 0,
         Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
         PendingIntent.FLAG_IMMUTABLE)
@@ -37,7 +36,11 @@ internal class PlaybackMedia(private val context: Context, private val controls:
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Playback", NotificationManager.IMPORTANCE_LOW))
         CoroutineScope(Dispatchers.Main).launch {
             controls.state.map { it.selected to it.phase }.distinctUntilChanged().collect { (key, phase) ->
-                if (key != null) post(key, phase)
+                if (key != null) post(key, phase) else {
+                    manager.cancel(ID)
+                    session.setMetadata(null)
+                    session.setPlaybackState(null)
+                }
             }
         }
     }

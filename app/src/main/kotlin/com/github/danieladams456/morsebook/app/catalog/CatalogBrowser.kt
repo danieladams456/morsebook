@@ -1,0 +1,160 @@
+package com.github.danieladams456.morsebook.app.catalog
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.github.danieladams456.morsebook.catalog.ContentSearch
+import com.github.danieladams456.morsebook.catalog.CatalogBook
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal class CatalogBrowserModel(
+    private val library: LocalLibrary,
+    private val catalog: ContentSearch,
+    private val download: (Int) -> String
+) : ViewModel() {
+    val books = library.books
+    var query by mutableStateOf("")
+        private set
+    var results by mutableStateOf(emptyList<CatalogBook>())
+        private set
+    var selected by mutableStateOf<CatalogBook?>(null)
+        private set
+    var searching by mutableStateOf(false)
+        private set
+    var adding by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    var openedBook by mutableStateOf<String?>(null)
+        private set
+    private var searchJob: Job? = null
+
+    fun search(value: String) {
+        searchJob?.cancel()
+        query = value
+        results = emptyList()
+        error = null
+        searching = value.isNotBlank()
+        if (!searching) return
+        searchJob = viewModelScope.launch {
+            delay(150)
+            try {
+                results = withContext(Dispatchers.IO) { catalog.search(value, 101) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = "Couldn’t open the catalog."
+            }
+            searching = false
+        }
+    }
+
+    fun select(book: CatalogBook?) {
+        selected = book
+        error = null
+    }
+
+    fun openOrAdd(entry: CatalogBook) {
+        if (adding) return
+        adding = true
+        error = null
+        viewModelScope.launch {
+            try {
+                openedBook = withContext(Dispatchers.IO) { library.add(entry, download).id }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = "Couldn’t add this edition. Check your connection and try again."
+            } finally {
+                adding = false
+            }
+        }
+    }
+
+    fun reset() {
+        search("")
+        select(null)
+        openedBook = null
+    }
+}
+
+@Composable
+internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open: (String) -> Unit) {
+    val books by model.books.collectAsState()
+    val entry = model.selected
+    val scroll = key(model.query) { rememberLazyListState() }
+    val back = {
+        if (!model.adding) {
+            if (entry != null) model.select(null) else {
+                model.reset()
+                close()
+            }
+        }
+    }
+    BackHandler(onBack = back)
+    LaunchedEffect(model.openedBook) {
+        model.openedBook?.let { id ->
+            open(id)
+            model.reset()
+        }
+    }
+    Scaffold { padding ->
+        Column(Modifier.padding(padding).fillMaxSize().padding(horizontal = 20.dp)) {
+            TextButton(onClick = back, enabled = !model.adding) { Text("Back") }
+            Text(if (entry == null) "Find Books" else "Book Details",
+                style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(vertical = 12.dp))
+            if (entry == null) {
+                OutlinedTextField(model.query, model::search, Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text("Search by title or author") })
+                when {
+                    model.query.isBlank() -> Text("Search Project Gutenberg’s English-language books.")
+                    model.searching -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                    model.error != null -> {
+                        Text(model.error.orEmpty())
+                        TextButton(onClick = { model.search(model.query) }) { Text("Retry") }
+                    }
+                    model.results.isEmpty() -> Text("No books found.")
+                    else -> LazyColumn(state = scroll) {
+                        items(model.results.take(100), key = { it.number }) { book ->
+                            ListItem(headlineContent = { Text(book.title) },
+                                supportingContent = { Text(book.authors.ifBlank { "Unknown author" }) },
+                                modifier = Modifier.clickable { model.select(book) })
+                            HorizontalDivider()
+                        }
+                        if (model.results.size > 100) item { Text("Refine your search to see more books.") }
+                    }
+                }
+            } else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(entry.title, style = MaterialTheme.typography.titleLarge)
+                Text(entry.authors.ifBlank { "Unknown author" })
+                Text("Project Gutenberg · eBook #${entry.number}")
+                if (entry.subjects.isNotBlank()) Text(entry.subjects)
+                Button(enabled = !model.adding, onClick = { model.openOrAdd(entry) }) {
+                    Text(when {
+                        model.adding -> "Adding…"
+                        books.any { it.id == entry.libraryId() } -> "Open in Library"
+                        else -> "Add to Library"
+                    })
+                }
+                if (model.adding) LinearProgressIndicator(Modifier.fillMaxWidth())
+                model.error?.let { Text(it) }
+            }
+        }
+    }
+}

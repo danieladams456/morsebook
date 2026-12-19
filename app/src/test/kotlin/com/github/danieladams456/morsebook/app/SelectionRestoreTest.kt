@@ -78,6 +78,8 @@ class SelectionRestoreTest {
                 }
                 override fun save(row: ChapterReading) = error("unexpected write")
                 override fun save(row: LastPlayed) = error("unexpected write")
+                override fun deleteBookChapters(book: String) = error("unexpected delete")
+                override fun deleteLastPlayed(book: String) = error("unexpected delete")
                 override fun deleteChapter(book: String, chapter: String) = error("unexpected delete")
             }
             val state = loadReading(listOf(book), dao) { error("unexpected text read") }

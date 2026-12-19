@@ -5,6 +5,19 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// Both the upstream snapshot and derived APK asset live in the ignored build directory.
+val catalogAssets = layout.buildDirectory.dir("generated/catalogAssets")
+val prepareGutenbergCatalog = tasks.register<Exec>("prepareGutenbergCatalog") {
+    val script = file("tools/prepare_catalog.py")
+    val snapshot = layout.buildDirectory.file("gutenberg/pg_catalog.csv.gz").get().asFile
+    val asset = catalogAssets.get().file("gutenberg.index").asFile
+    inputs.file(script)
+    // A missing snapshot is downloaded by the script on a clean build.
+    inputs.files(snapshot)
+    outputs.file(asset)
+    commandLine("python3", script, snapshot, asset)
+}
+
 android {
     namespace = "com.github.danieladams456.morsebook.app"
     compileSdk {
@@ -44,6 +57,7 @@ android {
         compose = true
         buildConfig = true
     }
+    sourceSets["main"].assets.srcDir(catalogAssets.get().asFile)
     sourceSets["main"].assets.srcDir("bundled-content")
     sourceSets["test"].resources.srcDir("bundled-content")
     testOptions {
@@ -58,6 +72,8 @@ android {
         }
     }
 }
+
+tasks.named("preBuild") { dependsOn(prepareGutenbergCatalog) }
 
 dependencies {
     implementation(libs.androidx.datastore.preferences)

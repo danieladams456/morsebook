@@ -4,6 +4,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.activity.viewModels
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -18,13 +20,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.github.danieladams456.morsebook.app.data.Book
-import com.github.danieladams456.morsebook.app.data.BundledCatalog
-
+import com.github.danieladams456.morsebook.app.catalog.CatalogBrowser
+import com.github.danieladams456.morsebook.app.catalog.CatalogBrowserModel
+import com.github.danieladams456.morsebook.app.catalog.LocalLibrary
 import com.github.danieladams456.morsebook.app.playback.*
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val TONE_STEP_HZ = 10
 
 class MainActivity : ComponentActivity() {
+    private val catalogBrowser by viewModels<CatalogBrowserModel> {
+        val app = application as MorseApplication
+        viewModelFactory { initializer { CatalogBrowserModel(app.library, app.gutenberg, app.gutenberg::download) } }
+    }
     private val passageViewport by viewModels<ChapterViewport>()
 
     private companion object {
@@ -40,13 +52,24 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState?.takeIf { it.getString(PROCESS_KEY) == processId })
-        val books = BundledCatalog(assets::open).loadBooks()
-        setContent { MaterialTheme { LibraryBrowser(books, (application as MorseApplication).playback, passageViewport) } }
+        val app = application as MorseApplication
+        setContent {
+            val library by produceState<LocalLibrary?>(null) {
+                value = withContext(Dispatchers.IO) { app.library }
+            }
+            val installed = library ?: run {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                return@setContent
+            }
+            val books by installed.books.collectAsState()
+            MaterialTheme { LibraryBrowser(books, app.playback, passageViewport, catalogBrowser, app.playback::deleteBook) }
+        }
     }
 }
 
 @Composable
-internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewport: ChapterViewport? = null) {
+internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewport: ChapterViewport? = null,
+                            catalogBrowser: CatalogBrowserModel? = null, deleteBook: (suspend (String) -> Unit)? = null) {
     val playbackState by playback.state.collectAsState()
     if (playbackState.historyStatus == HistoryStatus.Loading) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -56,11 +79,28 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
     }
     var bookId by rememberSaveable { mutableStateOf(playbackState.selected?.book) }
     var chapterId by rememberSaveable { mutableStateOf(playbackState.selected?.chapter) }
+    var findingBooks by rememberSaveable { mutableStateOf(false) }
+    if (findingBooks && catalogBrowser != null) {
+        CatalogBrowser(catalogBrowser, close = { findingBooks = false }) { id ->
+            bookId = id
+            chapterId = null
+            findingBooks = false
+        }
+        return
+    }
     val book = books.find { it.id == bookId }
     val displayedId = if (chapterId != null) {
         playbackState.selected?.takeIf { it.book == bookId }?.chapter ?: chapterId
     } else null
     val chapter = book?.chapters?.find { it.id == displayedId }
+    // A removal may finish during activity recreation.
+    LaunchedEffect(bookId, book) {
+        if (bookId != null && book == null) {
+            chapterId = null
+            bookId = null
+            viewport?.clear()
+        }
+    }
     val libraryScroll = rememberScrollState()
     val bookScroll = key(bookId) { rememberScrollState() }
     val back: () -> Unit = {
@@ -73,12 +113,24 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
 
     Scaffold { insets ->
         Column(Modifier.padding(insets).fillMaxSize().padding(horizontal = 20.dp)) {
-            if (book != null) TextButton(onClick = back) { Text("Back") }
-            Text(
-                if (chapter != null) "Now Playing" else book?.title ?: "Library",
-                modifier = Modifier.padding(vertical = 16.dp),
-                style = MaterialTheme.typography.headlineMedium
-            )
+            if (book != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(onClick = back) { Text("Back") }
+                if (chapter == null && deleteBook != null) key(book.id) {
+                    DeleteBookAction(book, deleteBook)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (chapter != null) "Now Playing" else book?.title ?: "Library",
+                    modifier = Modifier.weight(1f).padding(vertical = 16.dp),
+                    style = MaterialTheme.typography.headlineMedium
+                )
+                if (book == null && catalogBrowser != null) {
+                    IconButton(onClick = { findingBooks = true }, modifier = Modifier.semantics { contentDescription = "Find Books" }) {
+                        Text("+", style = MaterialTheme.typography.headlineMedium)
+                    }
+                }
+            }
             if (playbackState.historyStatus == HistoryStatus.Unavailable) {
                 Text("Reading history unavailable", style = MaterialTheme.typography.bodySmall)
             }
@@ -158,6 +210,7 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
                     }
                 }
                 else -> Column(Modifier.verticalScroll(libraryScroll)) {
+                    if (books.isEmpty()) Text("Your library is empty. Use Find Books to add a book.")
                     books.forEach { item ->
                         BrowseRow(item.title, playbackState.lastPlayed?.book == item.id) { bookId = item.id }
                         HorizontalDivider()
@@ -166,6 +219,39 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
             }
         }
     }
+}
+
+@Composable
+private fun DeleteBookAction(book: Book, deleteBook: suspend (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var confirm by rememberSaveable { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    TextButton(onClick = { confirm = true }) { Text("Delete book") }
+    if (confirm) AlertDialog(
+        onDismissRequest = { if (!busy) confirm = false },
+        title = { Text("Delete ${book.title}?") },
+        text = { Text(if (failed) "Couldn’t delete this book. Try again."
+            else "This removes the book and its reading progress from this device.") },
+        confirmButton = {
+            TextButton(enabled = !busy, onClick = {
+                busy = true
+                scope.launch {
+                    try {
+                        deleteBook(book.id)
+                        confirm = false
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        failed = true
+                    } finally {
+                        busy = false
+                    }
+                }
+            }) { Text("Delete") }
+        },
+        dismissButton = { TextButton(enabled = !busy, onClick = { confirm = false }) { Text("Cancel") } }
+    )
 }
 
 @Composable
