@@ -12,21 +12,19 @@ import java.util.Timer
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.schedule
 
-internal class GutenbergCatalog(private val context: Context) : ContentSearch {
-    override fun search(query: String, limit: Int) = index.search(query, limit)
-
-    private val index by lazy {
-        val file = File.createTempFile("catalog-", ".gz", context.cacheDir)
-        try {
-            context.assets.open("gutenberg.index").use { source ->
-                file.outputStream().use { source.copyTo(it) }
-            }
-            ContentSearch.open(file)
-        } finally {
-            file.delete()
+internal fun openGutenbergIndex(context: Context): ContentSearch {
+    val file = File.createTempFile("catalog-", ".gz", context.cacheDir)
+    return try {
+        context.assets.open("gutenberg.index").use { source ->
+            file.outputStream().use { source.copyTo(it) }
         }
+        ContentSearch.open(file)
+    } finally {
+        file.delete()
     }
+}
 
+internal object GutenbergDownloads {
     fun download(number: Int): String {
         val connection = URL("https://www.gutenberg.org/cache/epub/$number/pg$number.txt")
             .openConnection() as HttpURLConnection

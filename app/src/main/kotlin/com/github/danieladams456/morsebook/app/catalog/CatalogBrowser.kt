@@ -19,13 +19,14 @@ import com.github.danieladams456.morsebook.catalog.CatalogBook
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal class CatalogBrowserModel(
     private val library: LocalLibrary,
-    private val catalog: ContentSearch,
+    private val loadIndex: () -> ContentSearch,
     private val download: (Int) -> String
 ) : ViewModel() {
     val books = library.books
@@ -43,6 +44,9 @@ internal class CatalogBrowserModel(
         private set
     var openedBook by mutableStateOf<String?>(null)
         private set
+
+    private fun startLoad() = viewModelScope.async(Dispatchers.IO) { loadIndex() }
+    private var index = startLoad()
     private var searchJob: Job? = null
 
     fun search(value: String) {
@@ -55,6 +59,8 @@ internal class CatalogBrowserModel(
         searchJob = viewModelScope.launch {
             delay(150)
             try {
+                if (index.isCancelled) index = startLoad()
+                val catalog = index.await()
                 results = withContext(Dispatchers.IO) { catalog.search(value, 101) }
             } catch (e: CancellationException) {
                 throw e
@@ -86,12 +92,6 @@ internal class CatalogBrowserModel(
             }
         }
     }
-
-    fun reset() {
-        search("")
-        select(null)
-        openedBook = null
-    }
 }
 
 @Composable
@@ -101,18 +101,12 @@ internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open:
     val scroll = key(model.query) { rememberLazyListState() }
     val back = {
         if (!model.adding) {
-            if (entry != null) model.select(null) else {
-                model.reset()
-                close()
-            }
+            if (entry != null) model.select(null) else close()
         }
     }
     BackHandler(onBack = back)
     LaunchedEffect(model.openedBook) {
-        model.openedBook?.let { id ->
-            open(id)
-            model.reset()
-        }
+        model.openedBook?.let(open)
     }
     Scaffold { padding ->
         Column(Modifier.padding(padding).fillMaxSize().padding(horizontal = 20.dp)) {
