@@ -4,8 +4,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.activity.viewModels
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -19,9 +17,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.rememberViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.danieladams456.morsebook.app.data.Book
 import com.github.danieladams456.morsebook.app.catalog.CatalogBrowser
 import com.github.danieladams456.morsebook.app.catalog.CatalogBrowserModel
+import com.github.danieladams456.morsebook.app.catalog.GutenbergDownloads
+import com.github.danieladams456.morsebook.app.catalog.openGutenbergIndex
 import com.github.danieladams456.morsebook.app.catalog.LocalLibrary
 import com.github.danieladams456.morsebook.app.playback.*
 
@@ -33,10 +35,6 @@ import kotlinx.coroutines.withContext
 private const val TONE_STEP_HZ = 10
 
 class MainActivity : ComponentActivity() {
-    private val catalogBrowser by viewModels<CatalogBrowserModel> {
-        val app = application as MorseApplication
-        viewModelFactory { initializer { CatalogBrowserModel(app.library, app.gutenberg, app.gutenberg::download) } }
-    }
     private val passageViewport by viewModels<ChapterViewport>()
 
     private companion object {
@@ -62,14 +60,18 @@ class MainActivity : ComponentActivity() {
                 return@setContent
             }
             val books by installed.books.collectAsState()
-            MaterialTheme { LibraryBrowser(books, app.playback, passageViewport, catalogBrowser, app.playback::deleteBook) }
+            MaterialTheme {
+                LibraryBrowser(books, app.playback, passageViewport, catalogFactory = {
+                    CatalogBrowserModel(installed, { openGutenbergIndex(app) }, GutenbergDownloads::download)
+                }, deleteBook = app.playback::deleteBook)
+            }
         }
     }
 }
 
 @Composable
 internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewport: ChapterViewport? = null,
-                            catalogBrowser: CatalogBrowserModel? = null, deleteBook: (suspend (String) -> Unit)? = null) {
+                            catalogFactory: (() -> CatalogBrowserModel)? = null, deleteBook: (suspend (String) -> Unit)? = null) {
     val playbackState by playback.state.collectAsState()
     if (playbackState.historyStatus == HistoryStatus.Loading) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -80,8 +82,9 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
     var bookId by rememberSaveable { mutableStateOf(playbackState.selected?.book) }
     var chapterId by rememberSaveable { mutableStateOf(playbackState.selected?.chapter) }
     var findingBooks by rememberSaveable { mutableStateOf(false) }
-    if (findingBooks && catalogBrowser != null) {
-        CatalogBrowser(catalogBrowser, close = { findingBooks = false }) { id ->
+    if (findingBooks && catalogFactory != null) {
+        val model = viewModel<CatalogBrowserModel>(rememberViewModelStoreOwner()) { catalogFactory() }
+        CatalogBrowser(model, close = { findingBooks = false }) { id ->
             bookId = id
             chapterId = null
             findingBooks = false
@@ -125,7 +128,7 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
                     modifier = Modifier.weight(1f).padding(vertical = 16.dp),
                     style = MaterialTheme.typography.headlineMedium
                 )
-                if (book == null && catalogBrowser != null) {
+                if (book == null && catalogFactory != null) {
                     IconButton(onClick = { findingBooks = true }, modifier = Modifier.semantics { contentDescription = "Find Books" }) {
                         Text("+", style = MaterialTheme.typography.headlineMedium)
                     }

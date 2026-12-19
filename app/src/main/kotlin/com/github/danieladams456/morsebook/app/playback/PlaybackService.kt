@@ -23,7 +23,6 @@ import android.os.Looper
 import android.widget.Toast
 import com.github.danieladams456.morsebook.app.data.BundledCatalog
 import com.github.danieladams456.morsebook.app.catalog.LocalLibrary
-import com.github.danieladams456.morsebook.app.catalog.GutenbergCatalog
 import com.github.danieladams456.morsebook.SynthesisOptions
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,7 +34,6 @@ import java.util.concurrent.atomic.AtomicLong
 
 class MorseApplication : Application() {
     internal val library by lazy { LocalLibrary(BundledCatalog(assets::open), filesDir.resolve("books")) }
-    internal val gutenberg by lazy { GutenbergCatalog(this) }
     val playback by lazy { PlaybackRuntime(this) }
 }
 
