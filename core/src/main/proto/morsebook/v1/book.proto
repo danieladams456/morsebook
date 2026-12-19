@@ -1,0 +1,29 @@
+edition = "2026";
+
+package morsebook.v1;
+
+message Book {
+  string id = 1;
+  string title = 2;
+  repeated Source sources = 3;
+  repeated string authors = 4;
+  repeated string subjects = 5;
+  repeated Chapter chapters = 6;
+}
+
+message Source {
+  SourceType type = 1;
+  string external_id = 2;
+}
+
+enum SourceType {
+  SOURCE_TYPE_UNSPECIFIED = 0;
+  PROJECT_GUTENBERG = 1;
+  STANDARD_EBOOKS = 2;
+}
+
+message Chapter {
+  string id = 1;
+  string title = 2;
+  int32 text_length_utf16 = 3;
+}
