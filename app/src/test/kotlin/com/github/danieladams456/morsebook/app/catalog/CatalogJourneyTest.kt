@@ -71,7 +71,7 @@ class CatalogJourneyTest {
         fun render() {
             scenario.onActivity { activity ->
                 activity.setContent {
-                    MaterialTheme { LibraryBrowser(app.library.books.value, app.playback, catalogFactory = factory) }
+                    MaterialTheme { LibraryBrowser(app.library.books.collectAsState().value, app.playback, catalogFactory = factory) }
                 }
             }
             ui.waitForIdle()
@@ -128,7 +128,7 @@ class CatalogJourneyTest {
         }
         lateinit var browser: CatalogBrowserModel
         ui.setContent {
-            LibraryBrowser(app.library.books.value, app.playback, catalogFactory = {
+            LibraryBrowser(app.library.books.collectAsState().value, app.playback, catalogFactory = {
                 CatalogBrowserModel(app.library, { index }) { error("Unexpected download") }
                     .also { browser = it }
             })
