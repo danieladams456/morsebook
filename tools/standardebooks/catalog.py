@@ -1,0 +1,175 @@
+"""Build and inspect a local Standard Ebooks catalog."""
+
+import argparse
+from contextlib import contextmanager
+import gzip
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.request import urlopen
+import xml.etree.ElementTree as ET
+
+from google.protobuf.json_format import MessageToDict
+from google.protobuf.proto import parse_length_prefixed, serialize_length_prefixed
+from google.protobuf.message import DecodeError
+
+import github
+from morsebook.v1.book_pb2 import Book, STANDARD_EBOOKS
+
+SITEMAP = "https://standardebooks.org/sitemap"
+BASE = "https://standardebooks.org/ebooks/"
+DATA = Path(__file__).resolve().parent / "data"
+SNAPSHOT = "standardebooks.pb.gz"
+
+
+def listing(xml):
+    locations = [node.text for node in ET.fromstring(xml).findall("{*}url/{*}loc")]
+    urls = set(locations)
+    text_pages = {u.removesuffix("/text") for u in urls if u and u.startswith(BASE) and u.endswith("/text")}
+    slugs = []
+    for url in locations:
+        if url and url.startswith(BASE) and url.endswith("/text/single-page"):
+            page = url.removesuffix("/text/single-page")
+            slug = page[len(BASE):]
+            if page not in urls or not re.fullmatch(r"[a-z0-9_-]+(?:/[a-z0-9_-]+)+", slug):
+                raise ValueError(f"Invalid sitemap entry: {url}")
+            slugs.append(slug)
+    if text_pages != {BASE + s for s in slugs}:
+        raise ValueError("Incomplete sitemap: text and single-page listings disagree")
+    if not slugs or len(slugs) != len(set(slugs)):
+        raise ValueError("Empty or duplicate sitemap listing")
+    if len({github.repository(s) for s in slugs}) != len(slugs):
+        raise ValueError("Ambiguous repository name in sitemap")
+    return sorted(slugs)
+
+
+def parse_book(slug, xml):
+    metadata = ET.fromstring(xml).find("{http://www.idpf.org/2007/opf}metadata")
+    if metadata is None:
+        raise ValueError(f"Missing metadata for {slug}")
+
+    def values(tag):
+        nodes = metadata.findall("{http://purl.org/dc/elements/1.1/}" + tag)
+        return [" ".join(n.text.split()) for n in nodes if n.text and n.text.strip()]
+
+    url = BASE + slug
+    titles = values("title")
+    if values("identifier") != [url] or not titles:
+        raise ValueError(f"Invalid identifier or title for {slug}: {values('identifier')}")
+    book = Book(id="se-" + hashlib.sha256(url.encode()).hexdigest()[:32],
+                title=titles[0], authors=values("creator"), subjects=values("subject"))
+    book.sources.add(type=STANDARD_EBOOKS, external_id=url)
+    return book
+
+
+@contextmanager
+def atomic_write(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        try:
+            yield tmp
+            tmp.close()
+            os.replace(tmp.name, path)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+
+
+def read_books(path):
+    with gzip.open(path) as stream:
+        while (book := parse_length_prefixed(Book, stream)) is not None:
+            yield book
+
+
+def refresh(data, offline=False, force=False, allow_removals=False, batch_size=25, delay=5):
+    sitemap = data / "sitemap.xml"
+    output = data / SNAPSHOT
+    if offline:
+        xml = sitemap.read_bytes()
+    else:
+        with urlopen(SITEMAP, timeout=60) as response:
+            xml = response.read()
+    slugs = listing(xml)
+    previous = set()
+    if output.exists():
+        previous = {b.sources[0].external_id for b in read_books(output)}
+    removed = previous - {BASE + s for s in slugs}
+    if removed:
+        print("Removed:", *sorted(removed), sep="\n")
+        if not allow_removals:
+            raise ValueError("Review removals before using --allow-removals")
+
+    def cache(slug):
+        return data / "opf" / (slug.replace("/", "_") + ".opf")
+
+    missing = [s for s in slugs if force or not cache(s).exists()]
+    print(f"Listed {len(slugs)}, cached {len(slugs)-len(missing)}, to fetch {len(missing)}", flush=True)
+    if offline and missing:
+        raise ValueError(f"Missing cached OPF for {missing[0]}")
+    for start in range(0, len(missing), batch_size):
+        if start:
+            time.sleep(delay)
+        batch = missing[start:start + batch_size]
+        for slug, raw in github.fetch(batch):
+            parse_book(slug, raw)
+            with atomic_write(cache(slug)) as stream:
+                stream.write(raw)
+        print(f"Fetched {start + len(batch)}/{len(missing)}", flush=True)
+
+    books = []
+    for slug in slugs:
+        try:
+            books.append(parse_book(slug, cache(slug).read_bytes()))
+        except (ValueError, ET.ParseError) as exc:
+            raise ValueError(f"Invalid cache file {cache(slug)}: {exc}") from exc
+    if len({b.id for b in books}) != len(slugs):
+        raise ValueError("Duplicate book IDs")
+    print(f"Books {len(books)}, missing authors {sum(not b.authors for b in books)}, "
+          f"missing subjects {sum(not b.subjects for b in books)}")
+
+    with atomic_write(output) as stream:
+        with gzip.GzipFile(filename="", fileobj=stream, mode="wb", mtime=0) as gz:
+            for book in books:
+                serialize_length_prefixed(book, gz)
+        if not offline:
+            with atomic_write(sitemap) as manifest:
+                manifest.write(xml)
+
+    print(f"{output}: {output.stat().st_size} bytes")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data", type=Path, default=DATA, help="cache and snapshot directory")
+    commands = parser.add_subparsers(dest="command", required=True)
+    build = commands.add_parser("refresh", help="build the local compressed catalog")
+    mode = build.add_mutually_exclusive_group()
+    mode.add_argument("--offline", action="store_true", help="replay cached inputs only")
+    mode.add_argument("--force", action="store_true", help="download all OPFs again")
+    build.add_argument("--allow-removals", action="store_true", help="accept missing editions")
+    build.add_argument("--batch-size", type=int, default=25, help="books per query (1–50, default 25)")
+    build.add_argument("--delay", type=float, default=5, help="seconds between queries (min 1, default 5)")
+    commands.add_parser("cat", help="print one JSON object per book")
+    args = parser.parse_args()
+    if args.command == "cat":
+        for book in read_books(args.data / SNAPSHOT):
+            print(json.dumps(MessageToDict(book, preserving_proto_field_name=True), ensure_ascii=False))
+    else:
+        if not 1 <= args.batch_size <= 50 or not math.isfinite(args.delay) or args.delay < 1:
+            parser.error("Use --batch-size 1..50 and --delay of at least 1 second")
+        refresh(args.data, args.offline, args.force, args.allow_removals, args.batch_size, args.delay)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except BrokenPipeError:
+        pass
+    except (ValueError, OSError, RuntimeError, ET.ParseError, DecodeError, EOFError, subprocess.TimeoutExpired) as exc:
+        sys.exit(str(exc))

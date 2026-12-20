@@ -1,0 +1,182 @@
+import io
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import catalog
+import github
+
+A = "a-writer/a-book"
+B = "b-writer/second-book/a-translator"
+
+
+def sitemap(*slugs):
+    pages = [catalog.BASE + "an-author", catalog.BASE + "an-author/draft"]
+    for slug in slugs:
+        pages.extend([catalog.BASE + slug, catalog.BASE + slug + "/text", catalog.BASE + slug + "/text/single-page"])
+    entries = "".join(f"<url><loc>{page}</loc></url>" for page in pages)
+    return f'<urlset xmlns="https://www.sitemaps.org/schemas/sitemap/0.9">{entries}</urlset>'.encode()
+
+
+def opf(slug, extra=""):
+    return f"""<package xmlns="http://www.idpf.org/2007/opf"
+                   xmlns:dc="http://purl.org/dc/elements/1.1/">
+        <metadata>
+            <dc:identifier>{catalog.BASE}{slug}</dc:identifier>
+            <dc:title>The   Book</dc:title>{extra}
+        </metadata></package>""".encode()
+
+
+class CatalogTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.data = Path(tmp.name)
+        self.output = self.data / catalog.SNAPSHOT
+        self.open = self.enterContext(patch("catalog.urlopen"))
+        self.fetch = self.enterContext(patch("github.fetch"))
+        self.fetch.side_effect = lambda batch: [(s, opf(s)) for s in batch]
+        self.enterContext(patch("builtins.print"))
+
+    def refresh(self, *slugs, **kwargs):
+        self.open.return_value = io.BytesIO(sitemap(*slugs))
+        catalog.refresh(self.data, **kwargs)
+
+    def test_inconsistent_sitemap(self):
+        incomplete = sitemap(A, B).replace(b"second-book/a-translator/text/single-page", b"missing")
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            catalog.listing(incomplete)
+
+    def test_metadata(self):
+        raw = opf(A, """<dc:title>Subtitle</dc:title>
+            <dc:creator>A. Writer</dc:creator><dc:creator>B. Writer</dc:creator>
+            <dc:subject>Fiction</dc:subject>
+            <dc:source>https://www.gutenberg.org/ebooks/1</dc:source>
+            <dc:source>https://www.gutenberg.org/ebooks/2</dc:source>""")
+        book = catalog.parse_book(A, raw)
+        self.assertEqual(book.title, "The Book")
+        self.assertEqual(list(book.authors), ["A. Writer", "B. Writer"])
+        self.assertEqual(list(book.subjects), ["Fiction"])
+        self.assertRegex(book.id, r"^se-[0-9a-f]{32}$")
+        self.assertEqual(len(book.sources), 1)
+        self.assertEqual(book.sources[0].type, catalog.STANDARD_EBOOKS)
+        self.assertEqual(book.sources[0].external_id, catalog.BASE + A)
+
+    def test_incremental_and_offline(self):
+        self.refresh(B)
+        self.refresh(B, A)
+        self.fetch.assert_called_with([A])
+        before = self.output.read_bytes()
+        books = list(catalog.read_books(self.output))
+        self.assertEqual([b.sources[0].external_id for b in books],
+                         [catalog.BASE + s for s in (A, B)])
+        self.assertFalse(books[0].authors)
+        self.fetch.reset_mock()
+        self.refresh(A, B)
+        self.open.reset_mock()
+        self.output.unlink()
+        catalog.refresh(self.data, offline=True)
+        self.assertEqual(self.output.read_bytes(), before)
+        self.open.assert_not_called()
+        self.fetch.assert_not_called()
+        self.refresh(A, B, force=True)
+        self.fetch.assert_called_once_with([A, B])
+
+    def test_removal_guard_and_reuse(self):
+        self.refresh(A, B)
+        before = self.output.read_bytes()
+        with self.assertRaisesRegex(ValueError, "allow-removals"):
+            self.refresh(B)
+        self.assertEqual(self.output.read_bytes(), before)
+        self.refresh(B, allow_removals=True)
+        self.assertEqual(len(list(catalog.read_books(self.output))), 1)
+        self.fetch.reset_mock()
+        self.refresh(A, B)
+        self.fetch.assert_not_called()
+
+    def test_reject_incomplete_refresh(self):
+        self.refresh(A)
+        before = self.output.read_bytes()
+        for invalid in [(), (A, A)]:
+            with self.assertRaises(ValueError):
+                self.refresh(*invalid)
+        for bad in (opf(A), opf(B).replace(b"The   Book", b" ")):
+            self.fetch.side_effect = lambda batch: [(B, bad)]
+            with self.assertRaises(ValueError):
+                self.refresh(A, B)
+        catalog.refresh(self.data, offline=True)
+        self.assertEqual(self.output.read_bytes(), before)
+
+    def test_missing_offline_input(self):
+        self.refresh(A)
+        before = self.output.read_bytes()
+        next((self.data / "opf").glob("*.opf")).unlink()
+        self.open.reset_mock()
+        self.fetch.reset_mock()
+        with self.assertRaisesRegex(ValueError, "Missing cached OPF"):
+            catalog.refresh(self.data, offline=True)
+        self.open.assert_not_called()
+        self.fetch.assert_not_called()
+        self.assertEqual(self.output.read_bytes(), before)
+
+    def test_failed_write_keeps_snapshot(self):
+        self.refresh(A)
+        before = self.output.read_bytes()
+        with patch("catalog.serialize_length_prefixed", side_effect=OSError("disk full")):
+            with self.assertRaisesRegex(OSError, "disk full"):
+                self.refresh(A, B)
+        self.assertEqual(self.output.read_bytes(), before)
+        self.assertEqual((self.data / "sitemap.xml").read_bytes(), sitemap(A))
+
+    def test_resume_after_failure(self):
+        self.fetch.side_effect = [[(A, opf(A))], RuntimeError("offline")]
+        with patch("catalog.time.sleep") as sleep, self.assertRaises(RuntimeError):
+            self.refresh(A, B, batch_size=1)
+        sleep.assert_called_once_with(5)
+        self.assertFalse(self.output.exists())
+        self.fetch.side_effect = None
+        self.fetch.return_value = [(B, opf(B))]
+        self.refresh(A, B)
+        self.fetch.assert_called_with([B])
+
+
+class GithubTest(unittest.TestCase):
+    @patch("github.request")
+    def test_quota_exhaustion(self, request):
+        request.return_value = (200, {}, {"data": {
+            "b0": {"object": {"text": "xml", "isTruncated": False}},
+            "rateLimit": {"remaining": 0, "resetAt": "later"}}})
+        stream = github.fetch([A])
+        self.assertEqual(next(stream), (A, b"xml"))
+        with self.assertRaisesRegex(RuntimeError, "Resume after later"):
+            next(stream)
+
+    @patch("github.time.sleep")
+    @patch("github.request")
+    def test_backoff(self, request, sleep):
+        success = {"data": {"b0": {"object": {"text": "xml", "isTruncated": False}},
+                            "rateLimit": {"remaining": 1}}}
+        request.side_effect = [(429, {"retry-after": "75"}, {}),
+                               (200, {}, {"errors": [{"type": "RATE_LIMITED", "message": "limited"}]}),
+                               (200, {}, success)]
+        self.assertEqual(list(github.fetch([A])), [(A, b"xml")])
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [75, 120])
+
+    @patch("github.time.time", return_value=100)
+    @patch("github.time.sleep")
+    @patch("github.request")
+    def test_primary_reset(self, request, sleep, now):
+        request.side_effect = [
+            (403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "500"}, {}),
+            (401, {}, {"message": "unauthorized"}),
+        ]
+        with self.assertRaisesRegex(RuntimeError, "unauthorized"):
+            list(github.fetch([A]))
+        sleep.assert_called_once_with(401)
+
+    @patch("github.request")
+    def test_partial_response(self, request):
+        request.return_value = (200, {}, {"data": {"b0": None}, "errors": [{"message": "missing"}]})
+        with self.assertRaisesRegex(RuntimeError, "missing"):
+            list(github.fetch([A]))

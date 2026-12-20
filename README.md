@@ -14,3 +14,7 @@ Provide the user experience of top-tier audiobook apps with the advantage of a r
 
 ## Validator
 Python scripts used by the agentic loop to validate the produced audio files.
+## Standard Ebooks catalog
+
+The [maintainer CLI](tools/standardebooks/README.md) builds and inspects a
+local Standard Ebooks snapshot independently of Gradle and Android.
