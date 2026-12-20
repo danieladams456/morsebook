@@ -31,6 +31,7 @@ internal class CatalogBrowserModel(
 ) : ViewModel() {
     val books = library.books
     val unavailableTitles = library.unavailableTitles
+    val pendingDeletionTitles = library.pendingDeletionTitles
     var query by mutableStateOf("")
         private set
     var results by mutableStateOf(emptyList<CatalogBook>())
@@ -142,7 +143,10 @@ internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open:
                 if (entry.subjects.isNotBlank()) Text(entry.subjects)
                 val installed = books.any { it.id == entry.id }
                 val unavailable by model.unavailableTitles.collectAsState()
-                if (entry.id in unavailable) {
+                val pending by model.pendingDeletionTitles.collectAsState()
+                if (entry.id in pending) {
+                    Text("Deletion pending. Will retry at startup.")
+                } else if (entry.id in unavailable) {
                     Text("Remove the unavailable copy from your Library before adding this book again.")
                 } else Button(enabled = !model.adding && (installed || entry.number != null), onClick = { model.openOrAdd(entry) }) {
                     Text(when {

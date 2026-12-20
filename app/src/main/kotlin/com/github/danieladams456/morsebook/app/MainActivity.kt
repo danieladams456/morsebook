@@ -61,11 +61,12 @@ class MainActivity : ComponentActivity() {
                 return@setContent
             }
             val books by installed.books.collectAsState()
+            val pending by installed.pendingDeletionTitles.collectAsState()
             val unavailable by installed.unavailableTitles.collectAsState()
             MaterialTheme {
                 LibraryBrowser(books, app.playback, passageViewport, catalogFactory = {
                     CatalogBrowserModel(installed, { openGutenbergIndex(app) }, GutenbergDownloads::download)
-                }, deleteBook = app.playback::deleteBook, unavailable = unavailable)
+                }, deleteBook = app.playback::deleteBook, unavailable = unavailable, pending = pending)
             }
         }
     }
@@ -74,7 +75,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewport: ChapterViewport? = null,
                             catalogFactory: (() -> CatalogBrowserModel)? = null, deleteBook: (suspend (String) -> Unit)? = null,
-                            unavailable: Map<String, String> = emptyMap()) {
+                            unavailable: Map<String, String> = emptyMap(), pending: Map<String, String> = emptyMap()) {
     val playbackState by playback.state.collectAsState()
     if (playbackState.historyStatus == HistoryStatus.Loading) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -216,7 +217,12 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
                     }
                 }
                 else -> Column(Modifier.verticalScroll(libraryScroll)) {
-                    if (books.isEmpty() && unavailable.isEmpty()) Text("Your library is empty. Use Find Books to add a book.")
+                    if (books.isEmpty() && unavailable.isEmpty() && pending.isEmpty()) Text("Your library is empty. Use Find Books to add a book.")
+                    pending.values.forEach { title ->
+                        ListItem(headlineContent = { Text(title) },
+                            supportingContent = { Text("Deletion pending. Will retry at startup.") })
+                        HorizontalDivider()
+                    }
                     unavailable.forEach { (id, title) ->
                         key(id) {
                             if (deleteBook != null) DeleteBookAction(id, title, deleteBook, unavailable = true)

@@ -47,12 +47,23 @@ internal class LocalLibrary(
     private val unavailable = MutableStateFlow<Map<String, String>>(emptyMap())
     val unavailableTitles = unavailable.asStateFlow()
 
+    private val pending = MutableStateFlow<Map<String, String>>(emptyMap())
+    val pendingDeletionTitles = pending.asStateFlow()
+
     init {
         check(directory.isDirectory || directory.mkdirs())
         // Only published directories contain installed books. Interrupted writes can be discarded.
         check(staging.deleteRecursively())
         check(pendingDeletes.isDirectory || pendingDeletes.mkdir())
         check(trash.isDirectory || trash.mkdir())
+        pending.value = checkNotNull(pendingDeletes.listFiles()).associate { folder ->
+            val title = try {
+                readMetadata(folder).takeIf { it.id == folder.name && it.title.isNotBlank() }?.title
+            } catch (_: IOException) {
+                null
+            }
+            folder.name to (title ?: folder.name)
+        }
         val installed = mutableListOf<Book>()
         val failed = mutableMapOf<String, String>()
         for (folder in checkNotNull(directory.listFiles()).sortedBy { it.name }) {
@@ -136,7 +147,7 @@ internal class LocalLibrary(
 
     @Synchronized
     fun delete(id: String, clearHistory: () -> Unit) {
-        if (!contains(id)) return
+        val title = unavailable.value[id] ?: books.value.firstOrNull { it.id == id }?.title ?: return
         val removed = pendingDeletes.resolve(id)
         val source = directory.resolve(id).toPath()
         Files.move(source, removed.toPath(), StandardCopyOption.ATOMIC_MOVE)
@@ -147,12 +158,19 @@ internal class LocalLibrary(
                 Files.move(removed.toPath(), source, StandardCopyOption.ATOMIC_MOVE)
             } catch (rollback: IOException) {
                 failure.addSuppressed(rollback)
+                pending.value = pending.value + (id to title)
                 forget(id)
             }
             throw failure
         }
-        forget(id)
-        discard(removed)
+        try {
+            discard(removed)
+        } catch (failure: Exception) {
+            pending.value = pending.value + (id to title)
+            throw failure
+        } finally {
+            forget(id)
+        }
     }
 
     // Once history is cleared, leftover files must never trigger another history
@@ -176,6 +194,7 @@ internal class LocalLibrary(
             try {
                 clearHistory(removed.name)
                 discard(removed)
+                pending.value = pending.value - removed.name
             } catch (error: Exception) {
                 if (failure == null) failure = error else failure.addSuppressed(error)
             }

@@ -1,12 +1,16 @@
 package com.github.danieladams456.morsebook.app
 
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import com.github.danieladams456.morsebook.app.playback.MorseApplication
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import org.junit.Rule
@@ -44,6 +48,30 @@ class BrowseTest {
         assertFalse(folder.exists())
         ui.onNodeWithText("Riders of the Purple Sage").performClick()
         ui.onNodeWithText("Chapter I. Lassiter").assertIsDisplayed()
+    }
+
+    @Config(application = DamagedLibraryApplication::class)
+    @Test fun failedRemovalShowsPendingDeletionInLibraryAndFindBooks() {
+        val library = (ui.activity.application as MorseApplication).library
+        val folder = ui.activity.filesDir.resolve("books/pg-215")
+        ui.waitUntil(10000) { ui.onAllNodesWithText("Unable to load").fetchSemanticsNodes().isNotEmpty() }
+        assertFailsWith<IllegalStateException> {
+            library.delete("pg-215") {
+                folder.writeText("blocks rollback")
+                error("Room")
+            }
+        }
+        val message = "Deletion pending. Will retry at startup."
+        ui.onNodeWithText(message).assertIsDisplayed()
+        ui.onNodeWithText("The Call of the Wild").assertHasNoClickAction()
+        ui.onNodeWithText("Unable to load").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Find Books").performClick()
+        ui.onNodeWithText("Search by title or author").performTextInput("london wild call")
+        val title = "The Call of the Wild"
+        ui.waitUntil(10000) { ui.onAllNodesWithText(title, ignoreCase = true).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText(title, ignoreCase = true).performClick()
+        ui.onNodeWithText(message).performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Add to Library").assertDoesNotExist()
     }
 
     @Test fun browseEveryChapterAndReturnThroughBookAndLibrary() {

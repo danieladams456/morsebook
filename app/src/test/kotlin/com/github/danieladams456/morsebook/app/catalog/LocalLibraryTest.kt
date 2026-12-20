@@ -133,9 +133,13 @@ class LocalLibraryTest {
         assertTrue(directory.resolve(book.id).renameTo(directory.resolve(".deleting/${book.id}")))
         val reopened = LocalLibrary(directory)
         assertFailsWith<IllegalStateException> { reopened.add(entry) { "Too soon." } }
+        assertEquals(mapOf(book.id to book.title), reopened.pendingDeletionTitles.value)
+        assertFailsWith<IllegalStateException> { reopened.finishPendingDeletes { error("Room") } }
+        assertTrue(book.id in reopened.pendingDeletionTitles.value)
         val cleared = mutableListOf<String>()
         reopened.finishPendingDeletes { cleared += it }
         assertEquals(listOf(book.id), cleared)
+        assertTrue(reopened.pendingDeletionTitles.value.isEmpty())
         val fresh = reopened.add(entry) { "New copy." }
         assertEquals("New copy.", reopened.loadChapterText(book.id, fresh.chapters.single().id))
     }
@@ -178,6 +182,7 @@ class LocalLibraryTest {
         val library = LocalLibrary(directory)
         val book = library.add(entry) { "First copy." }
         assertFailsWith<IllegalStateException> { library.delete(book.id) { error("Room") } }
+        assertTrue(library.pendingDeletionTitles.value.isEmpty())
         assertEquals("First copy.", library.loadChapterText(book.id, "1"))
         assertFailsWith<IllegalStateException> {
             library.delete(book.id) {
@@ -186,6 +191,7 @@ class LocalLibraryTest {
             }
         }
         assertFalse(library.books.value.contains(book))
+        assertEquals(mapOf(book.id to book.title), library.pendingDeletionTitles.value)
         assertFailsWith<IllegalStateException> { library.add(entry) { "Too soon." } }
     }
 
