@@ -26,4 +26,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "morsebook"
-include("core", "cli", "app", "catalog-builder")
+include("core", "cli", "app")

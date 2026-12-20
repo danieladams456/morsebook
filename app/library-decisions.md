@@ -4,15 +4,29 @@
 
 **Find Books** opens from the plus button in **Library**. Typing searches title and author together. Every term must match, in any order, ignoring case and accents. A 150 ms pause between edits avoids scanning on every keystroke. Results show the first 100 matches in title order, with a prompt to refine broader searches. The CSV snapshot has no popularity field.
 
-**Book Details** shows the catalog title, author, subjects, and Gutenberg edition number. Back returns to the same search. **Add to Library** shows progress while the book downloads and opens the local **Book** screen once the chapters are ready. Back from there returns to **Library**. The listener chooses when to play. Revisiting an installed edition offers **Open in Library**.
+**Book Details** shows the catalog title, author, subjects, and provider details. Back returns to the same search. **Add to Library** shows progress while the book downloads and opens the local **Book** screen once the chapters are ready. Back from there returns to **Library**. The listener chooses when to play. Revisiting an installed edition offers **Open in Library**.
 
 ## Catalog and storage
 
-The JVM catalog builder downloads Gutenberg’s compressed CSV. Gradle keeps the downloaded snapshot and generated search asset under the ignored app build directory. Gradle regenerates the asset when the snapshot changes. A build with the snapshot cached can regenerate the asset offline. A clean build needs network access or a copy of the snapshot at `app/build/gutenberg/pg_catalog.csv.gz`. The app searches its packaged snapshot offline. [Project Gutenberg offline catalogs](https://www.gutenberg.org/ebooks/offline_catalogs.html)
+The [standalone Python build](../tools/standardebooks/README.md#publish-the-android-catalog)
+combines the tracked Standard Ebooks snapshot and the cached English texts
+from the [Gutenberg catalog](https://www.gutenberg.org/ebooks/offline_catalogs.html).
+It applies the #55 rules below and publishes only the preferred edition for
+each work, including Standard Ebooks-only works. The cached run for #56
+reduced 63,717 editions to 62,430 books in 4,120,135 compressed bytes.
+Android packages the gzip stream of length-delimited Books as `catalog.index`.
+Core searches the supplied records in title order without regrouping them.
 
-The snapshot used during implementation contained 62,161 English-language text records. Filtering to English text fits the current Morse alphabet and excludes media such as audiobooks. The builder writes length-delimited Protobuf books in a gzip stream named `gutenberg.index`. Android expands assets with a `.gz` suffix during packaging. Core reads the stream directly, folds the searchable fields once, and scans the entries in title order on a background thread. A trie or full-text dependency would add complexity for this catalog size. Device feedback will determine whether cold search latency or memory use warrants a different index.
+The acquisition field identifies the provider and its download identifier.
+Gutenberg citations in sources describe provenance only. Standard Ebooks
+uses `se-` plus the first 32 hex digits of the canonical URL’s SHA-256 hash.
+Duplicate IDs fail generation. Revision is reserved for a known version of
+the edition’s text. Metadata alone cannot establish it. A different edition
+can become canonical on refresh. Installed metadata, bookmarks and Last
+Played stay under the original edition ID even if it leaves Find Books.
+Standard Ebooks results are visible with downloads disabled pending #58.
 
-Only adding a new edition needs a network connection. The app requests Gutenberg’s UTF-8 plain text, with a two-minute download deadline and an 8 MiB input limit for in-memory normalization. Downloads and normalization run outside the library lock so playback can continue. Imported chapters and their manifest become visible together through one directory rename. The catalog assigns `pg-<number>` as the Library ID and directory name. The source external ID supplies the Gutenberg download number. Playback, chapter browsing, and system media controls share the same local library.
+Adding a Gutenberg edition needs a network connection. The app requests Gutenberg’s UTF-8 plain text, with a two-minute download deadline and an 8 MiB input limit for in-memory normalization. Downloads and normalization run outside the library lock so playback can continue. Imported chapters and their manifest become visible together through one directory rename. The catalog assigns `pg-<number>` as the Library ID and directory name. The acquisition external ID supplies the Gutenberg download number. Playback, chapter browsing, and system media controls share the same local library.
 
 ## Unavailable books
 
@@ -36,8 +50,8 @@ Normalization folds accented letters, standardizes quotes and dashes, and keeps 
 
 ## Edition grouping study (#55)
 
-Proposal for Find Books, tested offline only. Show one result per exact
-normalized title and author list, with all editions selectable. Apply the
+The study evaluated grouping by exact normalized title and author list.
+Only the offline study report keeps all alternatives. Apply the
 same rule within and across catalogs. Citations describe source material
 and never join groups. No manual decisions or per-book exceptions are needed.
 
@@ -92,7 +106,7 @@ change in catalog size. Accuracy depends on the underlying metadata.
 | Frankenstein | Gutenberg 84, 41445 and 42324 group under 42324. Standard Ebooks cites 42324 but stays separate. Its shorter title omits “or, The modern Prometheus” and Mary Shelley lacks the middle name Wollstonecraft. |
 | Pride and Prejudice | Standard Ebooks leads 42671 (cited, with an editor) and 1342 (uncited). The play 37431 stays separate. |
 | Punch | 8643 and 10143 share volume 153 but retain July 4 and July 11, 1917. Both also credit Various. |
-| Another Study of Woman | 78270 (Milburn) leads 1714 (Bell and Marriage). The higher ID picks a different translation. Both must remain accessible. |
+| Another Study of Woman | 78270 (Milburn) leads 1714 (Bell and Marriage). The higher ID picks a different translation. The study report retains both translations. |
 | Chekhov | Short Fiction and The Duel both cite 13505, The Duel and Other Stories. All three stay separate. Merging on citations would conflate a story with collections. |
 | Gibbon | Volume 1 groups 890 and 731. Volume 2 groups 891 and 732 separately. |
 

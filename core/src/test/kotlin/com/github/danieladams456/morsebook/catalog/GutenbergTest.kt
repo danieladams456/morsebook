@@ -17,7 +17,7 @@ class GutenbergTest {
         GZIPOutputStream(file.outputStream()).use { output ->
             fun record(number: Int, title: String, author: String) {
                 Book.newBuilder().setId("pg-$number").setTitle(title).addAuthors(author)
-                    .addSources(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG)
+                    .setAcquisition(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG)
                         .setExternalId(number.toString())).build().writeDelimitedTo(output)
             }
             record(1, "Amélie at Sea", "Marin, Alex")

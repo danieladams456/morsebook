@@ -20,7 +20,7 @@ data class CatalogBook(val metadata: Book) {
     val title get() = metadata.title
     val authors get() = metadata.authorsList.joinToString("; ")
     val subjects get() = metadata.subjectsList.joinToString("; ")
-    val number = metadata.sourcesList.firstOrNull { it.type == SourceType.PROJECT_GUTENBERG }
+    val number = metadata.acquisition.takeIf { it.type == SourceType.PROJECT_GUTENBERG }
         ?.externalId?.toIntOrNull()?.takeIf { it > 0 }
 }
 
@@ -28,7 +28,7 @@ interface ContentSearch {
     fun search(query: String, limit: Int = 100): List<CatalogBook>
 
     companion object {
-        fun open(input: InputStream): ContentSearch = input.use { GutenbergSearch(it) }
+        fun open(input: InputStream): ContentSearch = input.use { CatalogSearch(it) }
     }
 }
 
@@ -36,7 +36,7 @@ private val marks = Regex("\\p{M}+")
 private fun fold(text: String) = Normalizer.normalize(text, Normalizer.Form.NFD)
     .replace(marks, "").lowercase(Locale.ROOT)
 
-private class GutenbergSearch(input: InputStream) : ContentSearch {
+private class CatalogSearch(input: InputStream) : ContentSearch {
     private data class Entry(val book: CatalogBook, val terms: String)
 
     private val entries = GZIPInputStream(input.buffered()).buffered().use { stream ->

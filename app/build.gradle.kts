@@ -4,23 +4,6 @@ plugins {
     alias(libs.plugins.compose)
 }
 
-// Both the upstream snapshot and derived APK asset live in the ignored build directory.
-val catalogAssets = layout.buildDirectory.dir("generated/catalogAssets")
-val catalogBuilder = configurations.create("catalogBuilder") {
-    isCanBeConsumed = false
-    attributes { attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME)) }
-}
-val prepareGutenbergCatalog = tasks.register<JavaExec>("prepareGutenbergCatalog") {
-    val snapshot = layout.buildDirectory.file("gutenberg/pg_catalog.csv.gz").get().asFile
-    // Android transparently expands assets ending in .gz. Keep the gzip stream intact.
-    val asset = catalogAssets.get().file("gutenberg.index").asFile
-    inputs.files(snapshot)
-    outputs.file(asset)
-    classpath = catalogBuilder
-    mainClass.set("PrepareCatalogKt")
-    args(snapshot, asset)
-}
-
 android {
     namespace = "com.github.danieladams456.morsebook.app"
     compileSdk {
@@ -61,7 +44,7 @@ android {
         compose = true
         buildConfig = true
     }
-    sourceSets["main"].assets.srcDir(catalogAssets.get().asFile)
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/offlineCatalog").get().asFile)
     sourceSets["androidTest"].assets.srcDir("src/fixtures/assets")
     // Only the offline process-loss and Maestro runs need fixtures in the target APK.
     if (providers.gradleProperty("deviceFixtures").isPresent) {
@@ -87,14 +70,20 @@ android {
     }
 }
 
-tasks.named("preBuild") { dependsOn(prepareGutenbergCatalog) }
+val catalogAsset = layout.buildDirectory.file("generated/offlineCatalog/catalog.index")
+tasks.named("preBuild") {
+    doFirst {
+        check(catalogAsset.get().asFile.isFile) {
+            "Missing catalog.index. Run tools/standardebooks/build.py before building Android (see README)."
+        }
+    }
+}
 
 dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.room.runtime)
     ksp(libs.room.compiler)
     implementation(project(":core"))
-    catalogBuilder(project(":catalog-builder"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

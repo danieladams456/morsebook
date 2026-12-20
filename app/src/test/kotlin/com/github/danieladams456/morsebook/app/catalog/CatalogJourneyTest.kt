@@ -22,14 +22,17 @@ import com.github.danieladams456.morsebook.app.playback.ChapterKey
 import com.github.danieladams456.morsebook.app.playback.MorseApplication
 import com.github.danieladams456.morsebook.catalog.CatalogBook
 import com.github.danieladams456.morsebook.catalog.ContentSearch
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPOutputStream
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlinx.coroutines.job
+import morsebook.v1.SourceType
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -46,15 +49,29 @@ class CatalogJourneyTest {
 
     @Test fun packagedIndexInstallsIntoAnEmptyLibraryAndReopensOffline() {
         val app = RuntimeEnvironment.getApplication() as MorseApplication
-        val matches = openGutenbergIndex(app).search("london wild call")
-        val book = matches.single { it.number == 215 }
+        val catalog = openCatalog(app)
+        val canonical = catalog.search("london wild call").single { it.title == "The Call of the Wild" }
+        assertEquals(SourceType.STANDARD_EBOOKS, canonical.metadata.acquisition.type)
+        assertEquals("215", canonical.metadata.sourcesList.single().externalId)
+        assertEquals(null, canonical.number)
+        val book = catalog.search("frankenstein prometheus").first { it.number != null }
         assertTrue(app.library.books.value.isEmpty())
-        assertEquals("pg-215", book.id)
+        assertEquals("pg-${book.number}", book.id)
         val folder = temp.newFolder()
         LocalLibrary(folder).add(book) { number ->
-            assertEquals(215, number)
+            assertEquals(book.number, number)
             "Chapter I\n\nInto the wild."
         }
+        val installed = LocalLibrary(folder).books.value.single()
+        assertEquals(book.metadata, installed.metadata.toBuilder().clearChapters().build())
+    }
+
+    @Test fun replacedCatalogEntryLeavesLegacyEditionAndPlaybackIntact() {
+        val app = RuntimeEnvironment.getApplication() as MorseApplication
+        val folder = temp.newFolder()
+        File("src/fixtures/assets/books/pg-215").copyRecursively(folder.resolve("pg-215"))
+        val original = LocalLibrary(folder).books.value.single().metadata
+        assertTrue(!original.hasAcquisition())
         fun <T> withDatabase(block: (ReadingDatabase) -> T): T {
             val db = Room.databaseBuilder(app, ReadingDatabase::class.java, "catalog-test.db")
                 .allowMainThreadQueries().build()
@@ -64,20 +81,22 @@ class CatalogJourneyTest {
                 db.close()
             }
         }
-        val key = ChapterKey(book.id, "1")
-        val offset = "Into the ".length
+        val key = ChapterKey("pg-215", "01")
+        val offset = "CHAPTER I. Into the ".length
         withDatabase { it.reading().started(key, offset) }
 
+        val results = openCatalog(app).search("london wild call")
+        assertTrue(results.any { it.id.startsWith("se-") })
+        assertTrue(results.none { it.id == key.book })
         val reopened = LocalLibrary(folder)
-        val installed = reopened.books.value.single()
-        assertEquals(book.metadata, installed.metadata.toBuilder().clearChapters().build())
+        assertEquals(original, reopened.books.value.single().metadata)
         val history = withDatabase { db ->
             loadReading(reopened.books.value, db.reading()) { error("Valid bookmark needs only metadata") }
         }
         assertEquals(key, history.lastPlayed)
         assertEquals(key, history.selected)
         val text = reopened.loadChapterText(key.book, key.chapter)
-        assertEquals("Into the wild.", text)
+        assertTrue(text.startsWith("CHAPTER I. Into the Primitive"))
         val stream = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
         assertEquals(offset, stream.seekToWord(history.bookmarks.getValue(key))?.start)
         assertEquals(1, stream.read(SynthesisOptions(DEFAULT_WPM, DEFAULT_TONE_HZ), ShortArray(1)).framesWritten)
@@ -90,6 +109,26 @@ class CatalogJourneyTest {
     private fun waitFor(condition: () -> Boolean) = ui.waitUntil(10000) {
         ui.waitForIdle()
         condition()
+    }
+
+    @Test fun pendingDeletionBlocksTheSameCatalogEdition() {
+        val folder = temp.newFolder()
+        val library = LocalLibrary(folder)
+        val book = catalogBook(215, "The Call of the Wild", "Jack London", "")
+        library.add(book) { "Text." }
+        assertFailsWith<IllegalStateException> {
+            library.delete(book.id) {
+                folder.resolve(book.id).writeText("blocks rollback")
+                error("Room")
+            }
+        }
+        val index = temp.newFile()
+        GZIPOutputStream(index.outputStream()).use { book.metadata.writeDelimitedTo(it) }
+        val model = CatalogBrowserModel(library, { ContentSearch.open(index.inputStream()) }) { error("Unexpected download") }
+        model.select(book)
+        ui.setContent { MaterialTheme { CatalogBrowser(model, {}, {}) } }
+        ui.onNodeWithText("Deletion pending. Will retry at startup.").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Add to Library").assertDoesNotExist()
     }
 
     @Test fun oneLoadThroughDetailsAndRecreationUntilBackOrOpen() {

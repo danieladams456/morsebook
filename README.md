@@ -14,7 +14,18 @@ Provide the user experience of top-tier audiobook apps with the advantage of a r
 
 ## Validator
 Python scripts used by the agentic loop to validate the produced audio files.
-## Standard Ebooks catalog
 
-The [maintainer CLI](tools/standardebooks/README.md) builds and inspects a
-local Standard Ebooks snapshot independently of Gradle and Android.
+## Build the Android catalog
+
+Follow the [Python setup](tools/standardebooks/README.md#setup) once.
+Before the first Android build and after cleaning `app/build`, run
+
+```sh
+tools/standardebooks/.venv/bin/python tools/standardebooks/build.py --skip-se-refresh
+./gradlew :app:assembleDebug
+```
+
+This downloads Gutenberg’s CSV and combines it with the tracked Standard Ebooks
+snapshot. With the CSV cached, use `--offline`. Maintainers can
+[refresh both inputs](tools/standardebooks/README.md#publish-the-android-catalog)
+by running the same Python command without flags.

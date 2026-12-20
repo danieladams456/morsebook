@@ -59,9 +59,9 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(list(book.authors), ["A. Writer", "B. Writer"])
         self.assertEqual(list(book.subjects), ["Fiction"])
         self.assertRegex(book.id, r"^se-[0-9a-f]{32}$")
-        self.assertEqual(len(book.sources), 1)
-        self.assertEqual(book.sources[0].type, catalog.STANDARD_EBOOKS)
-        self.assertEqual(book.sources[0].external_id, catalog.BASE + A)
+        self.assertEqual([s.external_id for s in book.sources], ["1", "2"])
+        self.assertEqual(book.acquisition.type, catalog.STANDARD_EBOOKS)
+        self.assertEqual(book.acquisition.external_id, catalog.BASE + A)
 
     def test_incremental_and_offline(self):
         self.refresh(B)
@@ -69,7 +69,7 @@ class CatalogTest(unittest.TestCase):
         self.fetch.assert_called_with([A])
         before = self.output.read_bytes()
         books = list(catalog.read_books(self.output))
-        self.assertEqual([b.sources[0].external_id for b in books],
+        self.assertEqual([b.acquisition.external_id for b in books],
                          [catalog.BASE + s for s in (A, B)])
         self.assertFalse(books[0].authors)
         self.fetch.reset_mock()

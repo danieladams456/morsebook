@@ -12,7 +12,7 @@ import org.junit.rules.TemporaryFolder
 
 internal fun catalogBook(number: Int, title: String, authors: String, subjects: String) =
     CatalogBook(Book.newBuilder().setId("pg-$number").setTitle(title)
-        .addSources(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG).setExternalId(number.toString()))
+        .setAcquisition(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG).setExternalId(number.toString()))
         .addAuthors(authors).addSubjects(subjects).build())
 
 class LocalLibraryTest {
