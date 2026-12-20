@@ -46,6 +46,34 @@ class LocalLibraryTest {
         assertEquals(installed, library.add(minimal) { error("Already installed") })
     }
 
+    @Test fun damagedCopiesStaySeparateUntilRemovedOrRecovered() {
+        val directory = temp.newFolder()
+        val library = LocalLibrary(directory)
+        val bad = library.add(entry) { "Hello." }
+        val good = library.add(catalogBook(12, "Other", "", "")) { "Still playable." }
+        val chapter = directory.resolve("${bad.id}/1.txt")
+        assertTrue(chapter.delete())
+        assertTrue(directory.resolve("pg-13").mkdir())
+        assertTrue(directory.resolve("pg-14").mkdir())
+        directory.resolve("pg-14/book.pb").writeBytes(byteArrayOf(10, 5, 65))
+
+        val reopened = LocalLibrary(directory)
+        assertEquals(listOf(good), reopened.books.value)
+        assertEquals("Still playable.", reopened.loadChapterText(good.id, "1"))
+        assertEquals(mapOf(bad.id to bad.title, "pg-13" to "pg-13", "pg-14" to "pg-14"),
+            reopened.unavailableTitles.value)
+        assertFailsWith<IllegalStateException> { reopened.add(entry) { fail("Unexpected download") } }
+        assertFailsWith<IllegalStateException> { reopened.delete(bad.id) { error("Room") } }
+        assertTrue(reopened.contains(bad.id))
+        chapter.writeText("Hello.")
+        assertTrue(bad in LocalLibrary(directory).books.value)
+        var cleared = false
+        reopened.delete("pg-14") { cleared = true }
+        assertTrue(cleared)
+        assertFalse(reopened.contains("pg-14"))
+        assertFalse(directory.resolve("pg-14").exists())
+    }
+
     @Test fun invalidOrInterruptedInstallationIsNeverPublished() {
         val directory = temp.newFolder()
         val library = LocalLibrary(directory)
@@ -59,7 +87,9 @@ class LocalLibraryTest {
         folder.copyRecursively(directory.resolve("pending"))
         val metadata = book.metadata.toBuilder().addChapters(book.chapters.single()).build()
         folder.resolve("book.pb").writeBytes(metadata.toByteArray())
-        assertFailsWith<IllegalArgumentException> { LocalLibrary(directory) }
+        val restarted = LocalLibrary(directory)
+        assertTrue(restarted.books.value.isEmpty())
+        assertEquals(mapOf(book.id to book.title), restarted.unavailableTitles.value)
         assertFalse(directory.resolve("pending").exists())
     }
 

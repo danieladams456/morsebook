@@ -14,6 +14,12 @@ The snapshot used during implementation contained 62,161 English-language text r
 
 Only adding a new edition needs a network connection. The app requests Gutenberg’s UTF-8 plain text, with a two-minute download deadline and an 8 MiB input limit for in-memory normalization. Downloads and normalization run outside the library lock so playback can continue. Imported chapters and their manifest become visible together through one directory rename. The catalog assigns `pg-<number>` as the Library ID and directory name. The source external ID supplies the Gutenberg download number. Playback, chapter browsing, and system media controls share the same local library.
 
+## Unavailable books
+
+On startup, the Library checks each installed copy independently. Books with unreadable or invalid metadata or missing or empty chapter files appear as **Unable to load**. The row shows the title when it can be recovered safely and the folder ID otherwise. Startup continues without a prompt. Playback and reading history restoration skip these books.
+
+Tapping the row explains the problem and offers **Cancel** or **Remove book**. The app keeps the files and reading history until removal and checks the copy again on the next startup. Find Books requires removal before downloading the same edition again.
+
 ## Deleting a book
 
 **Delete book** on the Book screen asks for confirmation and returns the listener to Library. It clears that edition’s bookmarks, read status, and Last Played entry. Playback of another book continues. Adding the deleted edition again from Find Books downloads a fresh copy.

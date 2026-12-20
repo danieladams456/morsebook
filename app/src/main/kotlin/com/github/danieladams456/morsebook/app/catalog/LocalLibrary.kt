@@ -17,15 +17,17 @@ import morsebook.v1.Chapter
 
 private val chapterIdPattern = Regex("[a-z0-9]+(?:-[a-z0-9]+)*")
 
-private fun readBook(folder: File, expectedId: String): Book {
-    val metadata = folder.resolve("book.pb").inputStream().use { Metadata.parseFrom(it) }
+private fun readMetadata(folder: File): Metadata =
+    folder.resolve("book.pb").inputStream().use { Metadata.parseFrom(it) }
+
+private fun validateBook(folder: File, expectedId: String, metadata: Metadata): Book {
     metadata.validateIdentity()
     require(metadata.id == expectedId && metadata.chaptersCount > 0)
     val ids = mutableSetOf<String>()
     for (chapter in metadata.chaptersList) {
         require(chapterIdPattern.matches(chapter.id) && ids.add(chapter.id))
         require(chapter.title.isNotBlank() && chapter.textLengthUtf16 > 0)
-        require(folder.resolve("${chapter.id}.txt").isFile)
+        require(folder.resolve("${chapter.id}.txt").run { isFile && length() > 0 })
     }
     return Book(metadata)
 }
@@ -42,14 +44,33 @@ internal class LocalLibrary(
     private val trash = directory.resolve(".trash")
     private val localBooks: MutableStateFlow<List<Book>>
 
+    private val unavailable = MutableStateFlow<Map<String, String>>(emptyMap())
+    val unavailableTitles = unavailable.asStateFlow()
+
     init {
         check(directory.isDirectory || directory.mkdirs())
         // Only published directories contain installed books. Interrupted writes can be discarded.
         check(staging.deleteRecursively())
         check(pendingDeletes.isDirectory || pendingDeletes.mkdir())
         check(trash.isDirectory || trash.mkdir())
-        val installed = checkNotNull(directory.listFiles()).filter { it.resolve("book.pb").isFile }
-            .sortedBy { it.name }.map { readBook(it, it.name) }
+        val installed = mutableListOf<Book>()
+        val failed = mutableMapOf<String, String>()
+        for (folder in checkNotNull(directory.listFiles()).sortedBy { it.name }) {
+            if (!folder.isDirectory || folder == staging || folder == pendingDeletes || folder == trash) continue
+            // Only the directory name identifies the copy we can safely remove.
+            val id = folder.name
+            var title = id
+            try {
+                val metadata = readMetadata(folder)
+                if (metadata.id == id && metadata.title.isNotBlank()) title = metadata.title
+                installed += validateBook(folder, id, metadata)
+            } catch (_: IOException) {
+                failed[id] = title
+            } catch (_: IllegalArgumentException) {
+                failed[id] = title
+            }
+        }
+        unavailable.value = failed
         localBooks = MutableStateFlow(installed)
     }
 
@@ -78,6 +99,7 @@ internal class LocalLibrary(
     }
 
     private fun installedOrCheckPending(id: String): Book? {
+        check(id !in unavailable.value) { "Remove the unavailable copy of $id first" }
         check(!pendingDeletes.resolve(id).exists()) { "Deletion is still pending for $id" }
         return books.value.firstOrNull { it.id == id }
     }
@@ -97,7 +119,7 @@ internal class LocalLibrary(
                 staging.resolve(cover.format.filename).writeBytes(cover.bytes)
             }
             staging.resolve("book.pb").outputStream().use { metadata.build().writeTo(it) }
-            val book = readBook(staging, entry.id)
+            val book = validateBook(staging, entry.id, readMetadata(staging))
             Files.move(staging.toPath(), directory.resolve(entry.id).toPath(), StandardCopyOption.ATOMIC_MOVE)
             return book
         } finally {
@@ -105,9 +127,16 @@ internal class LocalLibrary(
         }
     }
 
+    fun contains(id: String) = id in unavailable.value || books.value.any { it.id == id }
+
+    private fun forget(id: String) {
+        localBooks.value = books.value.filterNot { it.id == id }
+        unavailable.value = unavailable.value - id
+    }
+
     @Synchronized
     fun delete(id: String, clearHistory: () -> Unit) {
-        if (books.value.none { it.id == id }) return
+        if (!contains(id)) return
         val removed = pendingDeletes.resolve(id)
         val source = directory.resolve(id).toPath()
         Files.move(source, removed.toPath(), StandardCopyOption.ATOMIC_MOVE)
@@ -118,11 +147,11 @@ internal class LocalLibrary(
                 Files.move(removed.toPath(), source, StandardCopyOption.ATOMIC_MOVE)
             } catch (rollback: IOException) {
                 failure.addSuppressed(rollback)
-                localBooks.value = books.value.filterNot { it.id == id }
+                forget(id)
             }
             throw failure
         }
-        localBooks.value = books.value.filterNot { it.id == id }
+        forget(id)
         discard(removed)
     }
 

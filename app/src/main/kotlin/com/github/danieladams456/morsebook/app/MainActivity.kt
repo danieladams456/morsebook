@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -60,10 +61,11 @@ class MainActivity : ComponentActivity() {
                 return@setContent
             }
             val books by installed.books.collectAsState()
+            val unavailable by installed.unavailableTitles.collectAsState()
             MaterialTheme {
                 LibraryBrowser(books, app.playback, passageViewport, catalogFactory = {
                     CatalogBrowserModel(installed, { openGutenbergIndex(app) }, GutenbergDownloads::download)
-                }, deleteBook = app.playback::deleteBook)
+                }, deleteBook = app.playback::deleteBook, unavailable = unavailable)
             }
         }
     }
@@ -71,7 +73,8 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewport: ChapterViewport? = null,
-                            catalogFactory: (() -> CatalogBrowserModel)? = null, deleteBook: (suspend (String) -> Unit)? = null) {
+                            catalogFactory: (() -> CatalogBrowserModel)? = null, deleteBook: (suspend (String) -> Unit)? = null,
+                            unavailable: Map<String, String> = emptyMap()) {
     val playbackState by playback.state.collectAsState()
     if (playbackState.historyStatus == HistoryStatus.Loading) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -119,7 +122,7 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
             if (book != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 TextButton(onClick = back) { Text("Back") }
                 if (chapter == null && deleteBook != null) key(book.id) {
-                    DeleteBookAction(book, deleteBook)
+                    DeleteBookAction(book.id, book.title, deleteBook)
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -213,7 +216,13 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
                     }
                 }
                 else -> Column(Modifier.verticalScroll(libraryScroll)) {
-                    if (books.isEmpty()) Text("Your library is empty. Use Find Books to add a book.")
+                    if (books.isEmpty() && unavailable.isEmpty()) Text("Your library is empty. Use Find Books to add a book.")
+                    unavailable.forEach { (id, title) ->
+                        key(id) {
+                            if (deleteBook != null) DeleteBookAction(id, title, deleteBook, unavailable = true)
+                            HorizontalDivider()
+                        }
+                    }
                     books.forEach { item ->
                         BrowseRow(item.title, playbackState.lastPlayed?.book == item.id) { bookId = item.id }
                         HorizontalDivider()
@@ -225,23 +234,33 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
 }
 
 @Composable
-private fun DeleteBookAction(book: Book, deleteBook: suspend (String) -> Unit) {
+private fun DeleteBookAction(id: String, title: String, deleteBook: suspend (String) -> Unit,
+                             unavailable: Boolean = false) {
     val scope = rememberCoroutineScope()
     var confirm by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    TextButton(onClick = { confirm = true }) { Text("Delete book") }
+    if (unavailable) {
+        ListItem(
+            headlineContent = { Text(title) },
+            supportingContent = { Text("Unable to load", color = MaterialTheme.colorScheme.error) },
+            modifier = Modifier.clickable { confirm = true }
+        )
+    } else {
+        TextButton(onClick = { confirm = true }) { Text("Delete book") }
+    }
     if (confirm) AlertDialog(
         onDismissRequest = { if (!busy) confirm = false },
-        title = { Text("Delete ${book.title}?") },
+        title = { Text(if (unavailable) "Unable to load $title" else "Delete $title?") },
         text = { Text(if (failed) "Couldn’t delete this book. Try again."
+            else if (unavailable) "Some book files may be missing or damaged. Removing this book also deletes its reading progress from this device."
             else "This removes the book and its reading progress from this device.") },
         confirmButton = {
             TextButton(enabled = !busy, onClick = {
                 busy = true
                 scope.launch {
                     try {
-                        deleteBook(book.id)
+                        deleteBook(id)
                         confirm = false
                     } catch (e: CancellationException) {
                         throw e
@@ -251,7 +270,7 @@ private fun DeleteBookAction(book: Book, deleteBook: suspend (String) -> Unit) {
                         busy = false
                     }
                 }
-            }) { Text("Delete") }
+            }) { Text(if (unavailable) "Remove book" else "Delete") }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = { confirm = false }) { Text("Cancel") } }
     )

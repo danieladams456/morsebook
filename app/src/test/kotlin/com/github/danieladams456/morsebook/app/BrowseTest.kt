@@ -7,6 +7,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.github.danieladams456.morsebook.app.playback.MorseApplication
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -17,6 +19,32 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], application = TestApplication::class)
 class BrowseTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+
+    class DamagedLibraryApplication : TestApplication() {
+        override fun onCreate() {
+            super.onCreate()
+            check(filesDir.resolve("books/pg-215/01.txt").delete())
+        }
+    }
+
+    @Config(application = DamagedLibraryApplication::class)
+    @Test fun unavailableBookOnlyPromptsOnTapAndCanBeRemoved() {
+        val folder = ui.activity.filesDir.resolve("books/pg-215")
+        val title = "The Call of the Wild"
+        ui.waitUntil(10000) { ui.onAllNodesWithText("Library").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Unable to load").assertIsDisplayed()
+        ui.onNodeWithText("Remove book").assertDoesNotExist()
+        ui.onNodeWithText(title).performClick()
+        ui.onNodeWithText("Unable to load $title").assertIsDisplayed()
+        ui.onNodeWithText("Cancel").performClick()
+        assertTrue(folder.isDirectory)
+        ui.onNodeWithText(title).performClick()
+        ui.onNodeWithText("Remove book").performClick()
+        ui.waitUntil(10000) { ui.onAllNodesWithText(title).fetchSemanticsNodes().isEmpty() }
+        assertFalse(folder.exists())
+        ui.onNodeWithText("Riders of the Purple Sage").performClick()
+        ui.onNodeWithText("Chapter I. Lassiter").assertIsDisplayed()
+    }
 
     @Test fun browseEveryChapterAndReturnThroughBookAndLibrary() {
         val books = (ui.activity.application as MorseApplication).library.books.value

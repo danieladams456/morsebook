@@ -30,6 +30,7 @@ internal class CatalogBrowserModel(
     private val download: (Int) -> String
 ) : ViewModel() {
     val books = library.books
+    val unavailableTitles = library.unavailableTitles
     var query by mutableStateOf("")
         private set
     var results by mutableStateOf(emptyList<CatalogBook>())
@@ -140,7 +141,10 @@ internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open:
                 entry.number?.let { Text("Project Gutenberg · eBook #$it") }
                 if (entry.subjects.isNotBlank()) Text(entry.subjects)
                 val installed = books.any { it.id == entry.id }
-                Button(enabled = !model.adding && (installed || entry.number != null), onClick = { model.openOrAdd(entry) }) {
+                val unavailable by model.unavailableTitles.collectAsState()
+                if (entry.id in unavailable) {
+                    Text("Remove the unavailable copy from your Library before adding this book again.")
+                } else Button(enabled = !model.adding && (installed || entry.number != null), onClick = { model.openOrAdd(entry) }) {
                     Text(when {
                         model.adding -> "Adding…"
                         installed -> "Open in Library"
