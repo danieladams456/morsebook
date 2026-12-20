@@ -21,7 +21,6 @@ import android.os.IBinder
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
-import com.github.danieladams456.morsebook.app.data.BundledCatalog
 import com.github.danieladams456.morsebook.app.catalog.LocalLibrary
 import com.github.danieladams456.morsebook.SynthesisOptions
 import kotlinx.coroutines.flow.StateFlow
@@ -32,8 +31,8 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
-class MorseApplication : Application() {
-    internal val library by lazy { LocalLibrary(BundledCatalog(assets::open), filesDir.resolve("books")) }
+open class MorseApplication : Application() {
+    internal val library by lazy { LocalLibrary(filesDir.resolve("books")) }
     val playback by lazy { PlaybackRuntime(this) }
 }
 
@@ -149,7 +148,7 @@ class PlaybackRuntime internal constructor(
         try {
             catalog.delete(id) { reading.deleteBook(id) }
         } catch (error: Exception) {
-            if (books.any { it.id == id }) throw error
+            if (catalog.contains(id)) throw error
             Log.w("PlaybackRuntime", "Book deletion pending recovery", error)
             Handler(Looper.getMainLooper()).post {
                 Toast.makeText(context, "Deletion incomplete. Will retry at startup.", Toast.LENGTH_LONG).show()

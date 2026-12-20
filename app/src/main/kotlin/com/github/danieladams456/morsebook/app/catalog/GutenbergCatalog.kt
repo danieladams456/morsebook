@@ -3,7 +3,6 @@ package com.github.danieladams456.morsebook.app.catalog
 import android.content.Context
 import com.github.danieladams456.morsebook.catalog.ContentSearch
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
@@ -12,17 +11,8 @@ import java.util.Timer
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.schedule
 
-internal fun openGutenbergIndex(context: Context): ContentSearch {
-    val file = File.createTempFile("catalog-", ".gz", context.cacheDir)
-    return try {
-        context.assets.open("gutenberg.index").use { source ->
-            file.outputStream().use { source.copyTo(it) }
-        }
-        ContentSearch.open(file)
-    } finally {
-        file.delete()
-    }
-}
+internal fun openGutenbergIndex(context: Context): ContentSearch =
+    ContentSearch.open(context.assets.open("gutenberg.index"))
 
 internal object GutenbergDownloads {
     fun download(number: Int): String {

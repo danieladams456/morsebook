@@ -1,10 +1,6 @@
 appId: com.github.danieladams456.morsebook
 ---
-- launchApp:
-    clearState: true
-- extendedWaitUntil:
-    visible: Library
-    timeout: 20000
+- runFlow: subflows/open-fresh-library.yaml
 - tapOn: The Call of the Wild
 - tapOn: Chapter II. The Law of Club and Fang
 - tapOn: Play

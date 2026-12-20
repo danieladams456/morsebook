@@ -2,6 +2,7 @@ package com.github.danieladams456.morsebook.app.data
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room.Room
+import com.github.danieladams456.morsebook.app.catalog.LocalLibrary
 import com.github.danieladams456.morsebook.DEFAULT_TONE_HZ
 import com.github.danieladams456.morsebook.DEFAULT_WPM
 import com.github.danieladams456.morsebook.SynthesisOptions
@@ -13,6 +14,7 @@ import kotlinx.coroutines.runBlocking
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.github.danieladams456.morsebook.app.playback.AudioDevice
+import com.github.danieladams456.morsebook.app.playback.MorseApplication
 import com.github.danieladams456.morsebook.app.playback.ChapterKey
 import com.github.danieladams456.morsebook.app.playback.PcmOutput
 import com.github.danieladams456.morsebook.app.playback.PlaybackController
@@ -27,8 +29,8 @@ class ReadingDatabaseTest {
     @Test fun pausedSeekRestoresTheExactWordFromRoom() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "seek-${java.util.UUID.randomUUID()}.db"
-        val chapter = ChapterKey("the-call-of-the-wild", "02")
-        val catalog = BundledCatalog(context.assets::open)
+        val chapter = ChapterKey("pg-215", "02")
+        val catalog = (context.applicationContext as MorseApplication).library
         val text = catalog.loadChapterText(chapter.book, chapter.chapter)
         val offset = 1302
         assertEquals("huskies", text.substring(offset, offset + 7))
@@ -50,11 +52,13 @@ class ReadingDatabaseTest {
             val reader = open()
             try {
                 val reading = reader.reading()
-                val restored = loadReading(catalog.loadBooks(), reading) { catalog.loadChapterText(it.book, it.chapter) }
+                val reopened = LocalLibrary(context.filesDir.resolve("books"))
+                val restored = loadReading(reopened.books.value, reading) { reopened.loadChapterText(it.book, it.chapter) }
                 assertEquals(chapter, restored.lastPlayed)
                 assertEquals(chapter, restored.selected)
                 assertEquals(offset, restored.bookmarks[chapter])
-                val preview = PlaybackController({ text }, silent).preview(chapter, restored.bookmarks.getValue(chapter))
+                val preview = PlaybackController({ reopened.loadChapterText(it.book, it.chapter) }, silent)
+                    .preview(chapter, restored.bookmarks.getValue(chapter))
                 assertEquals(offset, preview.word?.start)
             } finally { reader.close() }
         } finally { context.deleteDatabase(name) }

@@ -17,7 +17,7 @@ A maximal sequence of letters A–Z (in either case) and digits 0–9 in a **Cha
 
 **Library**
 
-The books available on this device, including bundled books and books the listener has added.
+The books the listener has installed on this device.
 
 **Find Books**
 

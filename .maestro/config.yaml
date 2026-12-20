@@ -2,6 +2,7 @@
 executionOrder:
   continueOnFailure: true
   flowsOrder:
+    - offline-catalog
     - first-listen-and-restore
     - cw-settings
     - manual-status-and-selection

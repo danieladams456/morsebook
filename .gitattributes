@@ -1,2 +1,3 @@
-# Keep chapter line endings consistent with the UTF-16 lengths in catalog.json.
-app/bundled-content/**/*.txt text eol=lf
+# Keep chapter line endings consistent with the UTF-16 lengths in book.pb.
+app/src/fixtures/assets/books/**/*.txt text eol=lf
+app/src/fixtures/assets/books/**/*.pb binary

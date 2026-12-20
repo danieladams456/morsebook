@@ -1,10 +1,10 @@
 package com.github.danieladams456.morsebook.app.catalog
 
 import com.github.danieladams456.morsebook.app.data.Book
-import com.github.danieladams456.morsebook.app.data.BundledCatalog
-import com.github.danieladams456.morsebook.app.data.Chapter
 import com.github.danieladams456.morsebook.catalog.CatalogBook
 import com.github.danieladams456.morsebook.catalog.GutenbergBookNormalizer
+import com.github.danieladams456.morsebook.catalog.NormalizedChapter
+import com.github.danieladams456.morsebook.catalog.validateIdentity
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -12,16 +12,30 @@ import java.nio.file.StandardCopyOption
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.serialization.json.Json
+import morsebook.v1.Book as Metadata
+import morsebook.v1.Chapter
 
-internal fun CatalogBook.libraryId() = when (number) {
-    215 -> "the-call-of-the-wild"
-    1300 -> "riders-of-the-purple-sage"
-    else -> "pg-$number"
+private val chapterIdPattern = Regex("[a-z0-9]+(?:-[a-z0-9]+)*")
+
+private fun readMetadata(folder: File): Metadata =
+    folder.resolve("book.pb").inputStream().use { Metadata.parseFrom(it) }
+
+private fun validateBook(folder: File, expectedId: String, metadata: Metadata): Book {
+    metadata.validateIdentity()
+    require(metadata.id == expectedId && metadata.chaptersCount > 0)
+    val ids = mutableSetOf<String>()
+    for (chapter in metadata.chaptersList) {
+        require(chapterIdPattern.matches(chapter.id) && ids.add(chapter.id))
+        require(chapter.title.isNotBlank() && chapter.textLengthUtf16 > 0)
+        require(folder.resolve("${chapter.id}.txt").run { isFile && length() > 0 })
+    }
+    return Book(metadata)
 }
 
+internal enum class CoverFormat(val filename: String) { JPEG("cover.jpg"), PNG("cover.png") }
+internal class Cover(val format: CoverFormat, val bytes: ByteArray)
+
 internal class LocalLibrary(
-    bundled: BundledCatalog,
     private val directory: File,
     private val removeFiles: (File) -> Boolean = File::deleteRecursively
 ) {
@@ -30,26 +44,44 @@ internal class LocalLibrary(
     private val trash = directory.resolve(".trash")
     private val localBooks: MutableStateFlow<List<Book>>
 
+    private val unavailable = MutableStateFlow<Map<String, String>>(emptyMap())
+    val unavailableTitles = unavailable.asStateFlow()
+
+    private val pending = MutableStateFlow<Map<String, String>>(emptyMap())
+    val pendingDeletionTitles = pending.asStateFlow()
+
     init {
         check(directory.isDirectory || directory.mkdirs())
         // Only published directories contain installed books. Interrupted writes can be discarded.
         check(staging.deleteRecursively())
         check(pendingDeletes.isDirectory || pendingDeletes.mkdir())
         check(trash.isDirectory || trash.mkdir())
-        val seeded = directory.resolve(".initialized")
-        if (!seeded.exists()) {
-            for (book in bundled.loadBooks()) {
-                if (!directory.resolve(book.id).exists()) install(book.id) {
-                    for (chapter in book.chapters) {
-                        resolve("${chapter.id}.txt").writeText(bundled.loadChapterText(book.id, chapter.id))
-                    }
-                    book
-                }
+        pending.value = checkNotNull(pendingDeletes.listFiles()).associate { folder ->
+            val title = try {
+                readMetadata(folder).takeIf { it.id == folder.name && it.title.isNotBlank() }?.title
+            } catch (_: IOException) {
+                null
             }
-            check(seeded.createNewFile())
+            folder.name to (title ?: folder.name)
         }
-        val installed = checkNotNull(directory.listFiles()).filter { it.resolve("book.json").isFile }
-            .sortedBy { it.name }.map { Json.decodeFromString<Book>(it.resolve("book.json").readText()) }
+        val installed = mutableListOf<Book>()
+        val failed = mutableMapOf<String, String>()
+        for (folder in checkNotNull(directory.listFiles()).sortedBy { it.name }) {
+            if (!folder.isDirectory || folder == staging || folder == pendingDeletes || folder == trash) continue
+            // Only the directory name identifies the copy we can safely remove.
+            val id = folder.name
+            var title = id
+            try {
+                val metadata = readMetadata(folder)
+                if (metadata.id == id && metadata.title.isNotBlank()) title = metadata.title
+                installed += validateBook(folder, id, metadata)
+            } catch (_: IOException) {
+                failed[id] = title
+            } catch (_: IllegalArgumentException) {
+                failed[id] = title
+            }
+        }
+        unavailable.value = failed
         localBooks = MutableStateFlow(installed)
     }
 
@@ -60,48 +92,62 @@ internal class LocalLibrary(
         return directory.resolve("$bookId/$chapterId.txt").readText()
     }
 
-    fun add(entry: CatalogBook, download: (Int) -> String): Book {
-        val id = entry.libraryId()
+    fun add(entry: CatalogBook, cover: Cover? = null, download: (Int) -> String): Book {
+        val id = entry.id
         synchronized(this) {
             installedOrCheckPending(id)?.let { return it }
             retryCleanup(id)
         }
-        val chapters = GutenbergBookNormalizer().normalize(download(entry.number), entry.title)
+        val number = requireNotNull(entry.number) { "No Gutenberg download for $id" }
+        val chapters = GutenbergBookNormalizer().normalize(download(number), entry.title)
         require(chapters.isNotEmpty()) { "This edition has no playable text." }
         return synchronized(this) {
             installedOrCheckPending(id)?.let { return it }
-            val book = install(id) {
-                Book(id, entry.title, chapters.mapIndexed { index, chapter ->
-                    val chapterId = (index + 1).toString()
-                    resolve("$chapterId.txt").writeText(chapter.text)
-                    Chapter(chapterId, chapter.title, chapter.text.length)
-                })
-            }
+            val book = install(entry.metadata, chapters, cover)
             localBooks.value = books.value + book
             book
         }
     }
 
     private fun installedOrCheckPending(id: String): Book? {
+        check(id !in unavailable.value) { "Remove the unavailable copy of $id first" }
         check(!pendingDeletes.resolve(id).exists()) { "Deletion is still pending for $id" }
         return books.value.firstOrNull { it.id == id }
     }
 
-    private fun install(id: String, writeChapters: File.() -> Book): Book {
+    private fun install(entry: Metadata, chapters: List<NormalizedChapter>, cover: Cover?): Book {
         check(staging.mkdir())
         try {
-            val book = staging.writeChapters()
-            staging.resolve("book.json").writeText(Json.encodeToString(book))
-            Files.move(staging.toPath(), directory.resolve(id).toPath(), StandardCopyOption.ATOMIC_MOVE)
+            val metadata = entry.toBuilder().clearChapters()
+            chapters.forEachIndexed { index, chapter ->
+                val id = (index + 1).toString()
+                staging.resolve("$id.txt").writeText(chapter.text)
+                metadata.addChapters(Chapter.newBuilder().setId(id).setTitle(chapter.title)
+                    .setTextLengthUtf16(chapter.text.length))
+            }
+            if (cover != null) {
+                require(cover.bytes.isNotEmpty())
+                staging.resolve(cover.format.filename).writeBytes(cover.bytes)
+            }
+            staging.resolve("book.pb").outputStream().use { metadata.build().writeTo(it) }
+            val book = validateBook(staging, entry.id, readMetadata(staging))
+            Files.move(staging.toPath(), directory.resolve(entry.id).toPath(), StandardCopyOption.ATOMIC_MOVE)
             return book
         } finally {
             staging.deleteRecursively()
         }
     }
 
+    fun contains(id: String) = id in unavailable.value || books.value.any { it.id == id }
+
+    private fun forget(id: String) {
+        localBooks.value = books.value.filterNot { it.id == id }
+        unavailable.value = unavailable.value - id
+    }
+
     @Synchronized
     fun delete(id: String, clearHistory: () -> Unit) {
-        if (books.value.none { it.id == id }) return
+        val title = unavailable.value[id] ?: books.value.firstOrNull { it.id == id }?.title ?: return
         val removed = pendingDeletes.resolve(id)
         val source = directory.resolve(id).toPath()
         Files.move(source, removed.toPath(), StandardCopyOption.ATOMIC_MOVE)
@@ -112,12 +158,19 @@ internal class LocalLibrary(
                 Files.move(removed.toPath(), source, StandardCopyOption.ATOMIC_MOVE)
             } catch (rollback: IOException) {
                 failure.addSuppressed(rollback)
-                localBooks.value = books.value.filterNot { it.id == id }
+                pending.value = pending.value + (id to title)
+                forget(id)
             }
             throw failure
         }
-        localBooks.value = books.value.filterNot { it.id == id }
-        discard(removed)
+        try {
+            discard(removed)
+        } catch (failure: Exception) {
+            pending.value = pending.value + (id to title)
+            throw failure
+        } finally {
+            forget(id)
+        }
     }
 
     // Once history is cleared, leftover files must never trigger another history
@@ -141,6 +194,7 @@ internal class LocalLibrary(
             try {
                 clearHistory(removed.name)
                 discard(removed)
+                pending.value = pending.value - removed.name
             } catch (error: Exception) {
                 if (failure == null) failure = error else failure.addSuppressed(error)
             }

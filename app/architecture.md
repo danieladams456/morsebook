@@ -4,7 +4,7 @@ This draft covers the three-screen, on-device MVP in the [functional requirement
 
 ## Modules and ownership
 
-Gradle builds `:core`, `:cli` and the JVM catalog in `:app`. When adding the Android application, switch `:app` to the Android plugin and depend on `:core` so the app and CLI share the same Kotlin synthesizer. Keep Compose, Android audio APIs and persistence in `:app`, with packages for UI, data and playback. Use constructor injection and share repository instances between the activity and service through an application-scoped container. [Android architecture recommendations](https://developer.android.com/topic/architecture/recommendations)
+Gradle builds the Android app, CLI and catalog builder against the shared Kotlin core and its generated Protobuf classes. Keep Compose, Android audio APIs and persistence in `:app`, with packages for UI, data and playback. Use constructor injection and share repository instances between the activity and service through an application-scoped container. [Android architecture recommendations](https://developer.android.com/topic/architecture/recommendations)
 
 | State | Owner | Lifetime |
 | --- | --- | --- |
@@ -19,15 +19,13 @@ Repositories expose observable reads as `Flow` and one-shot writes as suspending
 
 Keep reading history and settings on the originating device. Configure Android backup rules for the supported OS versions to exclude the Room database and DataStore files from cloud backup and device-to-device transfer. [Android backup rules](https://developer.android.com/identity/data/autobackup)
 
-Validate bundled chapters before shipping. Each must contain at least one playable word. When an updated chapter retains its ID but becomes shorter, resolve an out-of-range bookmark to the last playable word start before displaying progress or resuming.
+### Catalog and installed books
 
-### Bundled content format
+The [v1 schema](../core/src/main/proto/morsebook/v1/book.proto) defines one Book message. The offline search asset is a gzip stream of length-delimited messages. Each record carries a stable ID, title, source references, individual authors and subjects. Find Books reads it on demand. New libraries are empty.
 
-`app/bundled-content/catalog.json` contains a `books` array. Each book has an `id`, `title` and `chapters` array. Each chapter has an `id`, `title` and `textLength`, and its text lives at `<book ID>/<chapter ID>.txt`. The chapter array is in reading order. IDs use lowercase letters, digits and hyphens. Keep existing IDs stable because reading state identifies a chapter by its book ID and chapter ID.
+For Gutenberg #1342 the catalog assigns `pg-1342` as the book ID and stores `1342` as the source external ID. Installation copies the full message, fills in ordered chapters and writes one undelimited `books/pg-1342/book.pb`. The directory name must equal the book ID. Each chapter has a separate UTF-8 `<chapter-id>.txt` file. Its length counts UTF-16 code units in the saved text, matching Kotlin `String.length` and Room offsets. An optional supplied cover lives alongside these files as `cover.jpg` or `cover.png`. The installer publishes the entire staged directory atomically.
 
-Save the chapters as UTF-8 with LF line endings and no BOM. Each text file starts with its original chapter heading, which is part of playback. Set `textLength` to the decoded text's Kotlin `String.length` in UTF-16 code units, including the heading and all whitespace. `BundledCatalogChecks` verifies this value for every bundled chapter. Edits before a saved bookmark can shift its position even if the chapter stays the same length.
-
-`BundledCatalog.loadBooks()` reads the catalog in one asset open. During one-time library initialization, `loadChapterText(bookId, chapterId)` supplies each starter chapter for installation. Playback reads the installed chapter files. The JVM build packages `bundled-content` as resources for catalog validation. Use the same directory as an Android asset source directory and pass `assets::open` to the loader when wiring up the app.
+The Library reopens these files independently of search. Room keys remain the book and chapter IDs. Preserve both across upgrades. Add fields with fresh numbers and defaults that work for older records. Reserve removed field numbers and names. Keep the [initial binary fixtures](src/fixtures/assets/books) unchanged when testing future readers. Pre-Protobuf development installs need a data reset.
 
 ## Screens and data flow
 
@@ -35,10 +33,10 @@ Each destination has a ViewModel that combines repository flows and live playbac
 
 - **Library** lists installed books and marks the book last played. Opening a book changes only the route. Its plus button opens **Find Books**.
 - **Find Books** searches the packaged Gutenberg catalog. Selecting a result opens **Book Details**. Adding an edition publishes its chapters to the local library and opens **Book**.
-- **Book** takes a book ID and joins the ordered catalog with reading progress. Unread rows have no progress indicator, partially read rows show the audible or saved word’s position within the chapter text, and read rows show a checkmark. The last-played icon is independent of status. Tapping a chapter selects it and opens Now Playing. Long-press actions send explicit mark-read or mark-unread commands.
+- **Book** takes a book ID and joins the ordered chapters with reading progress. Unread rows have no progress indicator, partially read rows show the audible or saved word’s position within the chapter text, and read rows show a checkmark. The last-played icon is independent of status. Tapping a chapter selects it and opens Now Playing. Long-press actions send explicit mark-read or mark-unread commands.
 - **Now Playing** follows the controller's selected chapter, including automatic transitions. It renders Play/Pause, Restart and the two app-wide settings. For example, playing chapter 2 and then opening chapter 5 shows chapter 5 paused. Chapter 2 keeps its icon until another chapter actually plays.
 
-On cold start, load the catalog, settings and reading state before choosing the initial route. Open Now Playing paused if the stored chapter exists, otherwise open Library. Restore the back stack and reconnect to the live selection when the activity is recreated in the same process. After process death, the cold-start rule takes precedence even if Android supplies saved navigation state. Recreating the UI must never issue a select, pause or play command as a side effect of drawing a screen.
+On cold start, load installed metadata, settings and reading state before choosing the initial route. Open Now Playing paused if the stored chapter exists, otherwise open Library. Restore the back stack and reconnect to the live selection when the activity is recreated in the same process. After process death, the cold-start rule takes precedence even if Android supplies saved navigation state. Recreating the UI must never issue a select, pause or play command as a side effect of drawing a screen.
 
 ## Playback and recovery
 

@@ -2,20 +2,23 @@ plugins {
     alias(libs.plugins.ksp)
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose)
-    alias(libs.plugins.kotlin.serialization)
 }
 
 // Both the upstream snapshot and derived APK asset live in the ignored build directory.
 val catalogAssets = layout.buildDirectory.dir("generated/catalogAssets")
-val prepareGutenbergCatalog = tasks.register<Exec>("prepareGutenbergCatalog") {
-    val script = file("tools/prepare_catalog.py")
+val catalogBuilder = configurations.create("catalogBuilder") {
+    isCanBeConsumed = false
+    attributes { attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME)) }
+}
+val prepareGutenbergCatalog = tasks.register<JavaExec>("prepareGutenbergCatalog") {
     val snapshot = layout.buildDirectory.file("gutenberg/pg_catalog.csv.gz").get().asFile
+    // Android transparently expands assets ending in .gz. Keep the gzip stream intact.
     val asset = catalogAssets.get().file("gutenberg.index").asFile
-    inputs.file(script)
-    // A missing snapshot is downloaded by the script on a clean build.
     inputs.files(snapshot)
     outputs.file(asset)
-    commandLine("python3", script, snapshot, asset)
+    classpath = catalogBuilder
+    mainClass.set("PrepareCatalogKt")
+    args(snapshot, asset)
 }
 
 android {
@@ -38,6 +41,7 @@ android {
     }
     buildTypes.getByName("release") {
         isMinifyEnabled = true
+        proguardFiles("proguard-rules.pro")
         isShrinkResources = true
     }
 
@@ -47,7 +51,7 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1"
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = "com.github.danieladams456.morsebook.app.FixtureRunner"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -58,8 +62,18 @@ android {
         buildConfig = true
     }
     sourceSets["main"].assets.srcDir(catalogAssets.get().asFile)
-    sourceSets["main"].assets.srcDir("bundled-content")
-    sourceSets["test"].resources.srcDir("bundled-content")
+    sourceSets["androidTest"].assets.srcDir("src/fixtures/assets")
+    // Only the offline process-loss and Maestro runs need fixtures in the target APK.
+    if (providers.gradleProperty("deviceFixtures").isPresent) {
+        sourceSets["debug"].apply {
+            manifest.srcFile("src/fixtures/AndroidManifest.xml")
+            kotlin.srcDir("src/fixtures/kotlin")
+            assets.srcDir("src/fixtures/assets")
+        }
+    } else {
+        sourceSets["androidTest"].kotlin.srcDir("src/fixtures/kotlin")
+    }
+
     testOptions {
         unitTests.isIncludeAndroidResources = true
         screenshotTests.create("screenshotTest") {
@@ -80,7 +94,7 @@ dependencies {
     implementation(libs.room.runtime)
     ksp(libs.room.compiler)
     implementation(project(":core"))
-    implementation(libs.kotlinx.serialization.json)
+    catalogBuilder(project(":catalog-builder"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

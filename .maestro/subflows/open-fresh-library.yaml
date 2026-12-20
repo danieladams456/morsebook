@@ -1,0 +1,12 @@
+appId: com.github.danieladams456.morsebook
+---
+- stopApp
+- clearState
+# Android can kill the new process while finishing removal of the previous task.
+- retry:
+    maxRetries: 1
+    commands:
+      - launchApp
+      - extendedWaitUntil:
+          visible: Library
+          timeout: 20000

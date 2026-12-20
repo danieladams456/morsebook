@@ -4,13 +4,13 @@ The installed MVP verification results include the calibrated fixtures, signed r
 
 The most expensive playback bug is silently saving the wrong place. Drive the controller from tests that can advance the speaker’s playback head independently of the render queue. Use the device to establish that Android really advances that head, keeps the service alive behind the lock screen, and restores durable state after process loss. Use Maestro for the handful of promises a listener can verify through the shipped UI.
 
-This plan covers the three MVP screens, playback, and on-device persistence. The persistent player bar, text highlighting, and Gutenberg downloads belong to later releases. The layers and cadence below adapt Android’s testing pyramid to a media app. [Functional requirements](functional-requirements.md) · [Architecture](architecture.md) · [Android testing strategies](https://developer.android.com/training/testing/fundamentals/strategies)
+This plan covers the three MVP screens, playback, and on-device persistence. It also covers finding and downloading Gutenberg books for offline playback. The layers and cadence below adapt Android’s testing pyramid to a media app. [Functional requirements](functional-requirements.md) · [Architecture](architecture.md) · [Android testing strategies](https://developer.android.com/training/testing/fundamentals/strategies)
 
 ## Starting point
 
-Gradle includes `:core`, `:cli` and the JVM catalog in `:app`. They use JUnit 4, JDK 25 and Java 17 targets. Core already exercises mark/gap timing, buffer slices, option changes and positions across resumes. CLI tests cover rendering. App tests validate the bundled catalog and its chapter files. The Python/NumPy validator independently measures generated WAV files and tests its ability to detect bad pitch, truncation and word gaps. Keep these checks as the synthesis reference. [Root build](../build.gradle.kts) · [Validator instructions](../validator/README.md)
+Gradle includes `:core`, `:cli`, `:catalog-builder` and `:app`. They use JUnit 4, JDK 25 and Java 17 targets. Core already exercises mark/gap timing, buffer slices, option changes and positions across resumes. CLI tests cover rendering. App tests validate the generated catalog and the original installed Protobuf fixtures. The Python/NumPy validator independently measures generated WAV files and tests its ability to detect bad pitch, truncation and word gaps. Keep these checks as the synthesis reference. [Root build](../build.gradle.kts) · [Validator instructions](../validator/README.md)
 
-The app directory holds the specifications, bundled content and its catalog loader. There is no Android Gradle plugin (AGP), Android source set, DI or mocking framework, Robolectric, UI test library, screenshot suite, device runner, coverage setup or Maestro suite in the build. The design calls for Compose and constructor injection with an application-scoped container. Supply test implementations through those constructors and a replaceable debug/test container shared by the service and activity. The installed Android CLI exposes emulator, install, layout, input and screen commands. Maestro must be provisioned separately on developer and CI machines.
+Normal builds start with an empty Library. Android instrumentation copies the two installed books from the test APK. For process-loss and Maestro journeys, `./gradlew -PdeviceFixtures :app:installDebug` packages the same fixtures and a test application in the debug APK so clearing app data works offline.
 
 ## When to write the test
 
@@ -21,7 +21,7 @@ The app directory holds the specifications, bundled content and its catalog load
 | Repository contracts, ViewModels and navigation decisions | **TDD** for observable behavior. Run the reading contract against a fake first, then against Room on Android. | Playing chapter 2 and selecting 5 yields selected chapter 5 and last-played chapter 2. Test that distinction before implementing either icon or startup routing. |
 | Compose interactions | Write the component behavior test alongside the first functional screen, before filling in the action handler. Build the visual layout first where the design is still changing. | Long-press a partial chapter, choose Mark as read, and verify the row exposes its new state. Record visual baselines once the layout has been reviewed. |
 | AudioTrack, focus, foreground service, notification, Room/DataStore and lifecycle wiring | **Code first in a thin vertical slice**, followed immediately by integration tests on an emulator. Android must supply the actual behavior. Keep policy in the already-tested controller. | Deliver Play → advancing head → first durable bookmark on one chapter. Exercise real database reopen and real service lifecycle before expanding to the entire book. |
-| Release flows and visual regressions | **Test second** when labels, navigation and rendered output exist. Write the acceptance expectations before implementation so the authoring agent has an independent oracle. | Run the same checked-in flow against debug and the installed release candidate. Make a deliberate local regression and confirm the relevant assertion fails. |
+| Release flows and visual regressions | **Test second** when labels, navigation and rendered output exist. Write the acceptance expectations before implementation so the authoring agent has an independent oracle. | Run the checked-in Maestro flows on fixture-enabled debug builds and the manual release checks below on the signed candidate. Make a deliberate local regression and confirm the relevant assertion fails. |
 
 For a reported bug, first reproduce it at the lowest layer that can observe it, fix it there, and retain the regression case. A lock-screen-only failure needs a device reproducer even when the eventual fix is a few lines of Kotlin.
 
@@ -45,7 +45,7 @@ Give the controller a fake focus owner, audio output, clock, reading store and s
 
 Use Compose Testing APIs with Robolectric and a ComponentActivity in `app/src/test`. Feed immutable screen states into component tests, then connect real ViewModels to fake repositories for feature tests. Match accessible names, roles, selection, enabled state and progress semantics. Add a stable test tag where repeated chapter titles or icons would otherwise be ambiguous.
 
-- **Library and Book** — assert bundled titles and full chapter order. Cover all three status indicators and the independent Now Playing icon on the same row. Exercise taps, long-press menu options and Back. Count controller commands to detect playback restarted by navigation or recomposition.
+- **Library and Book** — assert fixture titles and full chapter order. Cover all three status indicators and the independent Now Playing icon on the same row. Exercise taps, long-press menu options and Back. Count controller commands to detect playback restarted by navigation or recomposition.
 - **Now Playing** — assert chapter title, Play/Pause, Restart, CW speed and tone callbacks. Verify auto-continuation changes the displayed chapter and settings appear consistently across chapters.
 - **Recreation** — restore the Compose state and recreate the activity with the same controller. Verify the back stack, selection and saved scroll position, with no incidental Play, Pause or Select. Exercise compact and expanded windows and large fonts using DeviceConfigurationOverride.
 
@@ -81,7 +81,7 @@ The local `medium_phone` AVD (API 36, Google Play image) booted headlessly and s
 
 ## Maestro and the AI authoring loop
 
-Keep a small suite of plain YAML flows in `.maestro/`. Each starts from a known installation state and uses bundled content common to debug and release. Choose fixtures by stable visible titles or accessibility identifiers. For automatic continuation, choose a short shipping chapter and a bounded wait derived from its duration at the selected speed. Keep timing and exact bookmark assertions in the lower layers that can observe them.
+Keep a small suite of plain YAML flows in `.maestro/`. Each starts from a known installation state and uses the fixture-enabled debug APK. Choose fixtures by stable visible titles or accessibility identifiers. For automatic continuation, choose a short fixture chapter and a bounded wait derived from its duration at the selected speed. Keep timing and exact bookmark assertions in the lower layers that can observe them.
 
 | Flow | Assertions visible on the installed app |
 | --- | --- |
@@ -106,8 +106,17 @@ Run commands from the repository root. Existing host checks require JDK 25 and t
 | --- | --- |
 | Today, on each change | `./gradlew check` runs core and CLI checks, Python validator tests and generated-audio acceptance. For a fast synthesis-only iteration use `./gradlew :core:test`. |
 | Each app change, once configured | `./gradlew :app:testDebugUnitTest` runs controller, ViewModel and Robolectric tests. Add the selected screenshot verification task. Apply JaCoCo to tested modules and publish line/branch reports for changes to playback and recovery logic. Review uncovered transitions alongside the behavioral cases above. |
-| Before merge | Run the host suite, preview diffs and `./gradlew :app:connectedDebugAndroidTest` on a pinned phone emulator. Run the app-output WAV fixture and its host validator. Include a debug Maestro smoke flow after `./gradlew :app:installDebug`. Use one connected device per job. |
+| Before merge | Run the host suite and review preview diffs. On a dedicated pinned phone emulator, clear any existing installation’s data with `adb shell pm clear com.github.danieladams456.morsebook` before `./gradlew :app:connectedDebugAndroidTest` so the runner can install both fixtures. Run the app-output WAV fixture and its host validator. Include a debug Maestro smoke flow after `./gradlew -PdeviceFixtures :app:installDebug`. Use one connected device per job. |
 | After merge or nightly | Run all debug Maestro flows and the external process-loss/lock driver. Rotate emulator jobs across the minimum supported API and the current target API once those are chosen. Archive API, APK revision, logs and timestamped checkpoint evidence for failures. |
-| Release candidate | Install the actual signed, optimized candidate on a clean emulator and physical phone. Run `maestro test --format junit --output build/maestro.xml --test-output-dir build/maestro-results .maestro/` against that installed binary with app network access disabled. Complete the Pixel 11 listening check above and repeat background/lock playback using public UI and system observations. Debug-only observers belong in the debug integration job. |
+| Release candidate | Install the signed, optimized APK on a clean emulator and physical phone. Run the manual checks below on both devices and complete the Pixel 11 listening check above. |
+
+### Signed release checks
+
+The flows in `.maestro/` clear app data and require debug fixtures. On the signed APK, use the public UI and keep app data between steps.
+
+1. Start offline with clean app data. Verify the Library is empty. In Find Books, search for `london wild call` and open Project Gutenberg edition #215.
+2. Enable networking, tap Add to Library and wait for the chapter list. Disable networking for the remaining checks. Confirm the same catalog entry now offers Open in Library.
+3. Play a chapter, change speed and tone, then pause. Relaunch and verify that the chapter opens paused at the saved passage with the chosen settings. Check Last played in the Library.
+4. Resume playback, background the app and lock the screen. Verify continued audio and notification controls. Mark another chapter read and unread, then delete the book and confirm the Library is empty.
 
 Implement in vertical slices. Start with the catalog, core adapter and Play/Pause controller; add durable bookmarks and cold start; then implement selection, settings and completion. With each slice, the implementer owns its host tests and adds the first integration assertion at the Android boundary it introduces. Add the matching Maestro flow when the interaction is usable. A release passes when the existing audio acceptance, MVP behavior cases, device recovery checks and candidate flows pass, and any intended visual changes have reviewed baselines.

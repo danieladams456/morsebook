@@ -1,43 +1,124 @@
 package com.github.danieladams456.morsebook.app.catalog
 
-import com.github.danieladams456.morsebook.app.data.BundledCatalog
 import com.github.danieladams456.morsebook.catalog.CatalogBook
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.*
+import morsebook.v1.Book
+import morsebook.v1.Source
+import morsebook.v1.SourceType
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
 
+internal fun catalogBook(number: Int, title: String, authors: String, subjects: String) =
+    CatalogBook(Book.newBuilder().setId("pg-$number").setTitle(title)
+        .addSources(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG).setExternalId(number.toString()))
+        .addAuthors(authors).addSubjects(subjects).build())
+
 class LocalLibraryTest {
     @get:Rule val temp = TemporaryFolder()
-    private val bundled = BundledCatalog { path -> checkNotNull(javaClass.classLoader?.getResourceAsStream(path)) }
-    private val entry = CatalogBook(11, "Alice", "Carroll", "")
+    private val entry = catalogBook(11, "Alice", "Carroll", "")
+
+    @Test fun metadataAndFilesSurviveWithoutCatalogOrProviderBasedIdLookup() {
+        val directory = temp.newFolder()
+        val metadata = entry.metadata.toBuilder().setId("edition-42")
+            .addAuthors("Another author").addSubjects("Children's books")
+            .addSources(Source.newBuilder().setExternalId("second")).build()
+        val bytes = byteArrayOf(1, 2, 3)
+        LocalLibrary(directory).add(CatalogBook(metadata), Cover(CoverFormat.PNG, bytes)) {
+            assertEquals(11, it)
+            "Chapter I\n\nHello 😀 World."
+        }
+        val folder = directory.resolve(metadata.id)
+        assertEquals(setOf("book.pb", "1.txt", "cover.png"), folder.list()!!.toSet())
+        assertContentEquals(bytes, folder.resolve("cover.png").readBytes())
+        val reopened = LocalLibrary(directory)
+        val book = reopened.books.value.single()
+        assertEquals(metadata, book.metadata.toBuilder().clearChapters().build())
+        assertEquals("Hello 😀 World.", reopened.loadChapterText(book.id, "1"))
+        assertEquals(15, book.chapters.single().textLengthUtf16)
+    }
+
+    @Test fun anInstalledEditionCanOpenFromAMinimalCatalogRecord() {
+        val library = LocalLibrary(temp.newFolder())
+        val installed = library.add(entry) { "Text." }
+        val minimal = CatalogBook(Book.newBuilder().setId(entry.id).setTitle("Updated title").build())
+        assertEquals(installed, library.add(minimal) { error("Already installed") })
+    }
+
+    @Test fun damagedCopiesStaySeparateUntilRemovedOrRecovered() {
+        val directory = temp.newFolder()
+        val library = LocalLibrary(directory)
+        val bad = library.add(entry) { "Hello." }
+        val good = library.add(catalogBook(12, "Other", "", "")) { "Still playable." }
+        val chapter = directory.resolve("${bad.id}/1.txt")
+        assertTrue(chapter.delete())
+        assertTrue(directory.resolve("pg-13").mkdir())
+        assertTrue(directory.resolve("pg-14").mkdir())
+        directory.resolve("pg-14/book.pb").writeBytes(byteArrayOf(10, 5, 65))
+
+        val reopened = LocalLibrary(directory)
+        assertEquals(listOf(good), reopened.books.value)
+        assertEquals("Still playable.", reopened.loadChapterText(good.id, "1"))
+        assertEquals(mapOf(bad.id to bad.title, "pg-13" to "pg-13", "pg-14" to "pg-14"),
+            reopened.unavailableTitles.value)
+        assertFailsWith<IllegalStateException> { reopened.add(entry) { fail("Unexpected download") } }
+        assertFailsWith<IllegalStateException> { reopened.delete(bad.id) { error("Room") } }
+        assertTrue(reopened.contains(bad.id))
+        chapter.writeText("Hello.")
+        assertTrue(bad in LocalLibrary(directory).books.value)
+        var cleared = false
+        reopened.delete("pg-14") { cleared = true }
+        assertTrue(cleared)
+        assertFalse(reopened.contains("pg-14"))
+        assertFalse(directory.resolve("pg-14").exists())
+    }
+
+    @Test fun invalidOrInterruptedInstallationIsNeverPublished() {
+        val directory = temp.newFolder()
+        val library = LocalLibrary(directory)
+        assertFailsWith<IllegalArgumentException> {
+            library.add(entry, Cover(CoverFormat.JPEG, byteArrayOf())) { "Hello." }
+        }
+        assertTrue(library.books.value.isEmpty())
+        assertFalse(directory.resolve("pending").exists())
+        val book = library.add(entry) { "Hello." }
+        val folder = directory.resolve(book.id)
+        folder.copyRecursively(directory.resolve("pending"))
+        val metadata = book.metadata.toBuilder().addChapters(book.chapters.single()).build()
+        folder.resolve("book.pb").writeBytes(metadata.toByteArray())
+        val restarted = LocalLibrary(directory)
+        assertTrue(restarted.books.value.isEmpty())
+        assertEquals(mapOf(book.id to book.title), restarted.unavailableTitles.value)
+        assertFalse(directory.resolve("pending").exists())
+    }
 
     @Test fun importSurvivesReopeningAndCanBeRetriedWithoutDuplicates() {
         val directory = temp.newFolder()
-        val library = LocalLibrary(bundled, directory)
+        val library = LocalLibrary(directory)
         assertFailsWith<IllegalArgumentException> { library.add(entry) { "..." } }
-        assertEquals(bundled.loadBooks().toSet(), library.books.value.toSet())
+        assertTrue(library.books.value.isEmpty())
         val book = library.add(entry) { "Chapter I\n\nHello.\n\nChapter II\n\nGoodbye." }
-        val restored = LocalLibrary(bundled, directory)
+        val restored = LocalLibrary(directory)
         assertEquals(book, restored.add(entry) { error("duplicate download") })
         assertEquals(1, restored.books.value.count { it.id == book.id })
         val chapter = book.chapters.last()
         assertEquals("Goodbye.", restored.loadChapterText(book.id, chapter.id))
-        assertEquals(8, chapter.textLength)
+        assertEquals(8, chapter.textLengthUtf16)
     }
 
-    @Test fun removingStarterAndDownloadedBooksSurvivesRestartAndAllowsFreshDownloads() {
+    @Test fun removingDownloadedBooksSurvivesRestartAndAllowsFreshDownloads() {
         val directory = temp.newFolder()
-        val library = LocalLibrary(bundled, directory)
-        val starter = CatalogBook(215, "The Call of the Wild", "Jack London", "")
+        val library = LocalLibrary(directory)
+        val starter = catalogBook(215, "The Call of the Wild", "Jack London", "")
         val imported = library.add(entry) { "Alice goes exploring." }
-        val other = library.books.value.single { it.id != starter.libraryId() && it.id != imported.id }
-        for (id in listOf(starter.libraryId(), imported.id)) {
+        library.add(starter) { "The wild." }
+        val other = library.add(catalogBook(12, "Other", "", "")) { "Other book." }
+        for (id in listOf(starter.id, imported.id)) {
             library.delete(id) {}
             assertFalse(directory.resolve(id).exists())
         }
-        val reopened = LocalLibrary(bundled, directory)
+        val reopened = LocalLibrary(directory)
         assertEquals(listOf(other), reopened.books.value)
         for (edition in listOf(starter, entry)) {
             val added = reopened.add(edition) { "Fresh chapter." }
@@ -47,14 +128,18 @@ class LocalLibraryTest {
 
     @Test fun interruptedDeletionClearsHistoryBeforeTheEditionCanBeAddedAgain() {
         val directory = temp.newFolder()
-        val library = LocalLibrary(bundled, directory)
+        val library = LocalLibrary(directory)
         val book = library.add(entry) { "First copy." }
         assertTrue(directory.resolve(book.id).renameTo(directory.resolve(".deleting/${book.id}")))
-        val reopened = LocalLibrary(bundled, directory)
+        val reopened = LocalLibrary(directory)
         assertFailsWith<IllegalStateException> { reopened.add(entry) { "Too soon." } }
+        assertEquals(mapOf(book.id to book.title), reopened.pendingDeletionTitles.value)
+        assertFailsWith<IllegalStateException> { reopened.finishPendingDeletes { error("Room") } }
+        assertTrue(book.id in reopened.pendingDeletionTitles.value)
         val cleared = mutableListOf<String>()
         reopened.finishPendingDeletes { cleared += it }
         assertEquals(listOf(book.id), cleared)
+        assertTrue(reopened.pendingDeletionTitles.value.isEmpty())
         val fresh = reopened.add(entry) { "New copy." }
         assertEquals("New copy.", reopened.loadChapterText(book.id, fresh.chapters.single().id))
     }
@@ -62,7 +147,7 @@ class LocalLibraryTest {
     @Test fun failedCleanupDoesNotBlockReinstallOrClearNewHistory() {
         val directory = temp.newFolder()
         var attempts = 0
-        val library = LocalLibrary(bundled, directory) { attempts++; false }
+        val library = LocalLibrary(directory) { attempts++; false }
         val book = library.add(entry) { "First copy." }
         var cleared = false
         library.delete(book.id) { cleared = true }
@@ -70,7 +155,7 @@ class LocalLibraryTest {
         assertFalse(library.books.value.contains(book))
         library.add(entry) { "New copy." }
         assertEquals(2, attempts)
-        val reopened = LocalLibrary(bundled, directory)
+        val reopened = LocalLibrary(directory)
         reopened.finishPendingDeletes { error("New history must survive") }
         assertEquals("New copy.", reopened.loadChapterText(book.id, "1"))
         assertTrue(directory.resolve(".trash").listFiles()!!.isEmpty())
@@ -78,7 +163,7 @@ class LocalLibraryTest {
 
     @Test fun recoveryContinuesAfterOneHistoryFailure() {
         val directory = temp.newFolder()
-        val library = LocalLibrary(bundled, directory)
+        val library = LocalLibrary(directory)
         val pending = directory.resolve(".deleting")
         for (id in listOf("pg-1", "pg-2")) assertTrue(pending.resolve(id).mkdir())
         val attempted = mutableListOf<String>()
@@ -94,9 +179,10 @@ class LocalLibraryTest {
 
     @Test fun failedHistoryClearRestoresBookUnlessRollbackAlsoFails() {
         val directory = temp.newFolder()
-        val library = LocalLibrary(bundled, directory)
+        val library = LocalLibrary(directory)
         val book = library.add(entry) { "First copy." }
         assertFailsWith<IllegalStateException> { library.delete(book.id) { error("Room") } }
+        assertTrue(library.pendingDeletionTitles.value.isEmpty())
         assertEquals("First copy.", library.loadChapterText(book.id, "1"))
         assertFailsWith<IllegalStateException> {
             library.delete(book.id) {
@@ -105,12 +191,13 @@ class LocalLibraryTest {
             }
         }
         assertFalse(library.books.value.contains(book))
+        assertEquals(mapOf(book.id to book.title), library.pendingDeletionTitles.value)
         assertFailsWith<IllegalStateException> { library.add(entry) { "Too soon." } }
     }
 
     @Test fun downloadAllowsConcurrentDeletionAndRechecksInstallation() {
-        val library = LocalLibrary(bundled, temp.newFolder())
-        val starter = library.books.value.first()
+        val library = LocalLibrary(temp.newFolder())
+        val starter = library.add(catalogBook(215, "Wild", "", "")) { "First." }
         val worker = Executors.newSingleThreadExecutor()
         try {
             val book = library.add(entry) {
