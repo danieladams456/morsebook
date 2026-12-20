@@ -82,7 +82,7 @@ internal class CatalogBrowserModel(
         error = null
         viewModelScope.launch {
             try {
-                openedBook = withContext(Dispatchers.IO) { library.add(entry, download).id }
+                openedBook = withContext(Dispatchers.IO) { library.add(entry, download = download).id }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -125,7 +125,7 @@ internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open:
                     }
                     model.results.isEmpty() -> Text("No books found.")
                     else -> LazyColumn(state = scroll) {
-                        items(model.results.take(100), key = { it.number }) { book ->
+                        items(model.results.take(100), key = { it.id }) { book ->
                             ListItem(headlineContent = { Text(book.title) },
                                 supportingContent = { Text(book.authors.ifBlank { "Unknown author" }) },
                                 modifier = Modifier.clickable { model.select(book) })
@@ -137,12 +137,13 @@ internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open:
             } else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(entry.title, style = MaterialTheme.typography.titleLarge)
                 Text(entry.authors.ifBlank { "Unknown author" })
-                Text("Project Gutenberg · eBook #${entry.number}")
+                entry.number?.let { Text("Project Gutenberg · eBook #$it") }
                 if (entry.subjects.isNotBlank()) Text(entry.subjects)
-                Button(enabled = !model.adding, onClick = { model.openOrAdd(entry) }) {
+                val installed = books.any { it.id == entry.id }
+                Button(enabled = !model.adding && (installed || entry.number != null), onClick = { model.openOrAdd(entry) }) {
                     Text(when {
                         model.adding -> "Adding…"
-                        books.any { it.id == entry.libraryId() } -> "Open in Library"
+                        installed -> "Open in Library"
                         else -> "Add to Library"
                     })
                 }

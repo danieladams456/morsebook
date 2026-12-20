@@ -1,6 +1,9 @@
 package com.github.danieladams456.morsebook.catalog
 
 import java.util.zip.GZIPOutputStream
+import morsebook.v1.Book
+import morsebook.v1.Source
+import morsebook.v1.SourceType
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import org.junit.Rule
@@ -11,10 +14,16 @@ class GutenbergTest {
 
     @Test fun searchCombinesTermsAcrossAuthorAndTitle() {
         val file = temp.newFile()
-        GZIPOutputStream(file.outputStream()).bufferedWriter().use {
-            it.write("1\tAmélie at Sea\tMarin, Alex\tOcean\n2\tSea Tales\tJones\t\n")
+        GZIPOutputStream(file.outputStream()).use { output ->
+            fun record(number: Int, title: String, author: String) {
+                Book.newBuilder().setId("pg-$number").setTitle(title).addAuthors(author)
+                    .addSources(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG)
+                        .setExternalId(number.toString())).build().writeDelimitedTo(output)
+            }
+            record(1, "Amélie at Sea", "Marin, Alex")
+            record(2, "Sea Tales", "Jones")
         }
-        val catalog = ContentSearch.open(file)
+        val catalog = ContentSearch.open(file.inputStream())
         assertEquals(listOf(1), catalog.search("  MAR  amelie ").map { it.number })
         assertEquals(2, catalog.search("sea").size)
         assertEquals(1, catalog.search("sea", 1).size)

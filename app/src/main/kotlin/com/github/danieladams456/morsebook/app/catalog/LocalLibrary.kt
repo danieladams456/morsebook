@@ -1,10 +1,10 @@
 package com.github.danieladams456.morsebook.app.catalog
 
 import com.github.danieladams456.morsebook.app.data.Book
-import com.github.danieladams456.morsebook.app.data.BundledCatalog
-import com.github.danieladams456.morsebook.app.data.Chapter
 import com.github.danieladams456.morsebook.catalog.CatalogBook
 import com.github.danieladams456.morsebook.catalog.GutenbergBookNormalizer
+import com.github.danieladams456.morsebook.catalog.NormalizedChapter
+import com.github.danieladams456.morsebook.catalog.validateIdentity
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -12,16 +12,28 @@ import java.nio.file.StandardCopyOption
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.serialization.json.Json
+import morsebook.v1.Book as Metadata
+import morsebook.v1.Chapter
 
-internal fun CatalogBook.libraryId() = when (number) {
-    215 -> "the-call-of-the-wild"
-    1300 -> "riders-of-the-purple-sage"
-    else -> "pg-$number"
+private val chapterIdPattern = Regex("[a-z0-9]+(?:-[a-z0-9]+)*")
+
+private fun readBook(folder: File, expectedId: String): Book {
+    val metadata = folder.resolve("book.pb").inputStream().use { Metadata.parseFrom(it) }
+    metadata.validateIdentity()
+    require(metadata.id == expectedId && metadata.chaptersCount > 0)
+    val ids = mutableSetOf<String>()
+    for (chapter in metadata.chaptersList) {
+        require(chapterIdPattern.matches(chapter.id) && ids.add(chapter.id))
+        require(chapter.title.isNotBlank() && chapter.textLengthUtf16 > 0)
+        require(folder.resolve("${chapter.id}.txt").isFile)
+    }
+    return Book(metadata)
 }
 
+internal enum class CoverFormat(val filename: String) { JPEG("cover.jpg"), PNG("cover.png") }
+internal class Cover(val format: CoverFormat, val bytes: ByteArray)
+
 internal class LocalLibrary(
-    bundled: BundledCatalog,
     private val directory: File,
     private val removeFiles: (File) -> Boolean = File::deleteRecursively
 ) {
@@ -36,20 +48,8 @@ internal class LocalLibrary(
         check(staging.deleteRecursively())
         check(pendingDeletes.isDirectory || pendingDeletes.mkdir())
         check(trash.isDirectory || trash.mkdir())
-        val seeded = directory.resolve(".initialized")
-        if (!seeded.exists()) {
-            for (book in bundled.loadBooks()) {
-                if (!directory.resolve(book.id).exists()) install(book.id) {
-                    for (chapter in book.chapters) {
-                        resolve("${chapter.id}.txt").writeText(bundled.loadChapterText(book.id, chapter.id))
-                    }
-                    book
-                }
-            }
-            check(seeded.createNewFile())
-        }
-        val installed = checkNotNull(directory.listFiles()).filter { it.resolve("book.json").isFile }
-            .sortedBy { it.name }.map { Json.decodeFromString<Book>(it.resolve("book.json").readText()) }
+        val installed = checkNotNull(directory.listFiles()).filter { it.resolve("book.pb").isFile }
+            .sortedBy { it.name }.map { readBook(it, it.name) }
         localBooks = MutableStateFlow(installed)
     }
 
@@ -60,23 +60,18 @@ internal class LocalLibrary(
         return directory.resolve("$bookId/$chapterId.txt").readText()
     }
 
-    fun add(entry: CatalogBook, download: (Int) -> String): Book {
-        val id = entry.libraryId()
+    fun add(entry: CatalogBook, cover: Cover? = null, download: (Int) -> String): Book {
+        val id = entry.id
         synchronized(this) {
             installedOrCheckPending(id)?.let { return it }
             retryCleanup(id)
         }
-        val chapters = GutenbergBookNormalizer().normalize(download(entry.number), entry.title)
+        val number = requireNotNull(entry.number) { "No Gutenberg download for $id" }
+        val chapters = GutenbergBookNormalizer().normalize(download(number), entry.title)
         require(chapters.isNotEmpty()) { "This edition has no playable text." }
         return synchronized(this) {
             installedOrCheckPending(id)?.let { return it }
-            val book = install(id) {
-                Book(id, entry.title, chapters.mapIndexed { index, chapter ->
-                    val chapterId = (index + 1).toString()
-                    resolve("$chapterId.txt").writeText(chapter.text)
-                    Chapter(chapterId, chapter.title, chapter.text.length)
-                })
-            }
+            val book = install(entry.metadata, chapters, cover)
             localBooks.value = books.value + book
             book
         }
@@ -87,12 +82,23 @@ internal class LocalLibrary(
         return books.value.firstOrNull { it.id == id }
     }
 
-    private fun install(id: String, writeChapters: File.() -> Book): Book {
+    private fun install(entry: Metadata, chapters: List<NormalizedChapter>, cover: Cover?): Book {
         check(staging.mkdir())
         try {
-            val book = staging.writeChapters()
-            staging.resolve("book.json").writeText(Json.encodeToString(book))
-            Files.move(staging.toPath(), directory.resolve(id).toPath(), StandardCopyOption.ATOMIC_MOVE)
+            val metadata = entry.toBuilder().clearChapters()
+            chapters.forEachIndexed { index, chapter ->
+                val id = (index + 1).toString()
+                staging.resolve("$id.txt").writeText(chapter.text)
+                metadata.addChapters(Chapter.newBuilder().setId(id).setTitle(chapter.title)
+                    .setTextLengthUtf16(chapter.text.length))
+            }
+            if (cover != null) {
+                require(cover.bytes.isNotEmpty())
+                staging.resolve(cover.format.filename).writeBytes(cover.bytes)
+            }
+            staging.resolve("book.pb").outputStream().use { metadata.build().writeTo(it) }
+            val book = readBook(staging, entry.id)
+            Files.move(staging.toPath(), directory.resolve(entry.id).toPath(), StandardCopyOption.ATOMIC_MOVE)
             return book
         } finally {
             staging.deleteRecursively()

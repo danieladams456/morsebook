@@ -55,7 +55,7 @@ class BackgroundMediaTest {
         val manager = app.getSystemService(AudioManager::class.java)
         val other = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
             .setOnAudioFocusChangeListener {}.build()
-        val key = ChapterKey("the-call-of-the-wild", "03")
+        val key = ChapterKey("pg-215", "03")
         val title = "Chapter III. The Dominant Primordial Beast"
         val notices = app.getSystemService(NotificationManager::class.java)
         try {

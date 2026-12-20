@@ -6,7 +6,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import com.github.danieladams456.morsebook.app.data.BundledCatalog
+import com.github.danieladams456.morsebook.app.playback.MorseApplication
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -14,12 +14,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], application = TestApplication::class)
 class BrowseTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
     @Test fun browseEveryChapterAndReturnThroughBookAndLibrary() {
-        val books = BundledCatalog(ui.activity.assets::open).loadBooks()
+        val books = (ui.activity.application as MorseApplication).library.books.value
         ui.waitUntil(10000) { ui.onAllNodesWithText("Library").fetchSemanticsNodes().isNotEmpty() }
         for (book in books) {
             ui.onNodeWithText("Library").assertIsDisplayed()

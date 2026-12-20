@@ -7,7 +7,6 @@ plugins {
     alias(libs.plugins.android.application) apply false
     alias(libs.plugins.compose) apply false
     alias(libs.plugins.kotlin.jvm) apply false
-    alias(libs.plugins.kotlin.serialization) apply false
 }
 
 val buildJdk = libs.versions.jdk.get().toInt()
@@ -41,5 +40,5 @@ val audioAcceptance = tasks.register<Exec>("audioAcceptance") {
         layout.buildDirectory.dir("validator").get().asFile)
 }
 tasks.check {
-    dependsOn(":core:check", ":cli:check", ":app:check", validatorTests, audioAcceptance)
+    dependsOn(":catalog-builder:check", ":core:check", ":cli:check", ":app:check", validatorTests, audioAcceptance)
 }

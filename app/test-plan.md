@@ -8,9 +8,9 @@ This plan covers the three MVP screens, playback, and on-device persistence. The
 
 ## Starting point
 
-Gradle includes `:core`, `:cli` and the JVM catalog in `:app`. They use JUnit 4, JDK 25 and Java 17 targets. Core already exercises mark/gap timing, buffer slices, option changes and positions across resumes. CLI tests cover rendering. App tests validate the bundled catalog and its chapter files. The Python/NumPy validator independently measures generated WAV files and tests its ability to detect bad pitch, truncation and word gaps. Keep these checks as the synthesis reference. [Root build](../build.gradle.kts) · [Validator instructions](../validator/README.md)
+Gradle includes `:core`, `:cli`, `:catalog-builder` and `:app`. They use JUnit 4, JDK 25 and Java 17 targets. Core already exercises mark/gap timing, buffer slices, option changes and positions across resumes. CLI tests cover rendering. App tests validate the generated catalog and the original installed Protobuf fixtures. The Python/NumPy validator independently measures generated WAV files and tests its ability to detect bad pitch, truncation and word gaps. Keep these checks as the synthesis reference. [Root build](../build.gradle.kts) · [Validator instructions](../validator/README.md)
 
-The app directory holds the specifications, bundled content and its catalog loader. There is no Android Gradle plugin (AGP), Android source set, DI or mocking framework, Robolectric, UI test library, screenshot suite, device runner, coverage setup or Maestro suite in the build. The design calls for Compose and constructor injection with an application-scoped container. Supply test implementations through those constructors and a replaceable debug/test container shared by the service and activity. The installed Android CLI exposes emulator, install, layout, input and screen commands. Maestro must be provisioned separately on developer and CI machines.
+Normal builds start with an empty Library. Android instrumentation copies the two installed books from the test APK. For process-loss and Maestro journeys, `./gradlew -PdeviceFixtures :app:installDebug` packages the same fixtures and a test application in the debug APK so clearing app data works offline.
 
 ## When to write the test
 
@@ -45,7 +45,7 @@ Give the controller a fake focus owner, audio output, clock, reading store and s
 
 Use Compose Testing APIs with Robolectric and a ComponentActivity in `app/src/test`. Feed immutable screen states into component tests, then connect real ViewModels to fake repositories for feature tests. Match accessible names, roles, selection, enabled state and progress semantics. Add a stable test tag where repeated chapter titles or icons would otherwise be ambiguous.
 
-- **Library and Book** — assert bundled titles and full chapter order. Cover all three status indicators and the independent Now Playing icon on the same row. Exercise taps, long-press menu options and Back. Count controller commands to detect playback restarted by navigation or recomposition.
+- **Library and Book** — assert fixture titles and full chapter order. Cover all three status indicators and the independent Now Playing icon on the same row. Exercise taps, long-press menu options and Back. Count controller commands to detect playback restarted by navigation or recomposition.
 - **Now Playing** — assert chapter title, Play/Pause, Restart, CW speed and tone callbacks. Verify auto-continuation changes the displayed chapter and settings appear consistently across chapters.
 - **Recreation** — restore the Compose state and recreate the activity with the same controller. Verify the back stack, selection and saved scroll position, with no incidental Play, Pause or Select. Exercise compact and expanded windows and large fonts using DeviceConfigurationOverride.
 
@@ -81,7 +81,7 @@ The local `medium_phone` AVD (API 36, Google Play image) booted headlessly and s
 
 ## Maestro and the AI authoring loop
 
-Keep a small suite of plain YAML flows in `.maestro/`. Each starts from a known installation state and uses bundled content common to debug and release. Choose fixtures by stable visible titles or accessibility identifiers. For automatic continuation, choose a short shipping chapter and a bounded wait derived from its duration at the selected speed. Keep timing and exact bookmark assertions in the lower layers that can observe them.
+Keep a small suite of plain YAML flows in `.maestro/`. Each starts from a known installation state and uses the fixture-enabled debug APK. Choose fixtures by stable visible titles or accessibility identifiers. For automatic continuation, choose a short fixture chapter and a bounded wait derived from its duration at the selected speed. Keep timing and exact bookmark assertions in the lower layers that can observe them.
 
 | Flow | Assertions visible on the installed app |
 | --- | --- |
@@ -106,7 +106,7 @@ Run commands from the repository root. Existing host checks require JDK 25 and t
 | --- | --- |
 | Today, on each change | `./gradlew check` runs core and CLI checks, Python validator tests and generated-audio acceptance. For a fast synthesis-only iteration use `./gradlew :core:test`. |
 | Each app change, once configured | `./gradlew :app:testDebugUnitTest` runs controller, ViewModel and Robolectric tests. Add the selected screenshot verification task. Apply JaCoCo to tested modules and publish line/branch reports for changes to playback and recovery logic. Review uncovered transitions alongside the behavioral cases above. |
-| Before merge | Run the host suite, preview diffs and `./gradlew :app:connectedDebugAndroidTest` on a pinned phone emulator. Run the app-output WAV fixture and its host validator. Include a debug Maestro smoke flow after `./gradlew :app:installDebug`. Use one connected device per job. |
+| Before merge | Run the host suite, preview diffs and `./gradlew :app:connectedDebugAndroidTest` on a pinned phone emulator. Run the app-output WAV fixture and its host validator. Include a debug Maestro smoke flow after `./gradlew -PdeviceFixtures :app:installDebug`. Use one connected device per job. |
 | After merge or nightly | Run all debug Maestro flows and the external process-loss/lock driver. Rotate emulator jobs across the minimum supported API and the current target API once those are chosen. Archive API, APK revision, logs and timestamped checkpoint evidence for failures. |
 | Release candidate | Install the actual signed, optimized candidate on a clean emulator and physical phone. Run `maestro test --format junit --output build/maestro.xml --test-output-dir build/maestro-results .maestro/` against that installed binary with app network access disabled. Complete the Pixel 11 listening check above and repeat background/lock playback using public UI and system observations. Debug-only observers belong in the debug integration job. |
 

@@ -19,7 +19,7 @@ class SelectionTest {
         val book = "The Call of the Wild"
         val two = "Chapter II. The Law of Club and Fang"
         val five = "Chapter V. The Toil of Trace and Trail"
-        val second = ChapterKey("the-call-of-the-wild", "02")
+        val second = ChapterKey("pg-215", "02")
         fun tap(title: String) = ui.onNodeWithText(title).performClick()
         fun marked(title: String) = ui.onNode(hasText(title) and hasContentDescription("Last played"))
         ui.waitUntil(10000) { runtime.state.value.historyStatus == HistoryStatus.Loaded }

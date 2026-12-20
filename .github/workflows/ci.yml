@@ -104,7 +104,7 @@ jobs:
           mkdir -p build/device-evidence
           trap 'adb logcat -d -v monotonic -s MorseCheckpoint:D > build/device-evidence/process-loss-logcat.txt || true' EXIT
           adb uninstall com.github.danieladams456.morsebook || true
-          ./gradlew :app:installDebug
+          ./gradlew -PdeviceFixtures :app:installDebug
           python app/src/deviceTest/process_loss.py adb "$(adb get-serialno)" \
             | tee build/device-evidence/process-loss.txt
 
@@ -115,7 +115,7 @@ jobs:
             https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.13.0/maestro.zip
           echo "ccc536679ed35e3a84b7e9e5c364f2371204c291fb331fec8c00e3e496dda5ff  $RUNNER_TEMP/maestro.zip" | sha256sum --check
           unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP/maestro-cli"
-          ./gradlew :app:installDebug
+          ./gradlew -PdeviceFixtures :app:installDebug
           mkdir -p build/device-evidence
           {
             git rev-parse HEAD

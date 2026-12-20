@@ -13,7 +13,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.android.tools.screenshot.PreviewTest
 import com.github.danieladams456.morsebook.app.data.Book
-import com.github.danieladams456.morsebook.app.data.Chapter
+import morsebook.v1.Chapter
+import morsebook.v1.Book as Metadata
 import com.github.danieladams456.morsebook.app.playback.*
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -35,13 +36,15 @@ private val excerpt = "$WrappedWord\nA long word can occupy more than one line.\
 private val first = ChapterKey("call", "01")
 private val second = ChapterKey("call", "02")
 private val third = ChapterKey("call", "03")
+private fun chapter(key: ChapterKey, title: String, length: Int) =
+    Chapter.newBuilder().setId(key.chapter).setTitle(title).setTextLengthUtf16(length)
+
 private val books = listOf(
-    Book("call", "The Call of the Wild", listOf(
-        Chapter(first.chapter, "Chapter I. Into the Primitive", 1200),
-        Chapter(second.chapter, "Chapter II. The Law of Club and Fang", excerpt.length),
-        Chapter(third.chapter, "Chapter III. The Dominant Primordial Beast", 1800)
-    )),
-    Book("riders", "Riders of the Purple Sage", emptyList())
+    Book(Metadata.newBuilder().setId("call").setTitle("The Call of the Wild")
+        .addChapters(chapter(first, "Chapter I. Into the Primitive", 1200))
+        .addChapters(chapter(second, "Chapter II. The Law of Club and Fang", excerpt.length))
+        .addChapters(chapter(third, "Chapter III. The Dominant Primordial Beast", 1800)).build()),
+    Book(Metadata.newBuilder().setId("riders").setTitle("Riders of the Purple Sage").build())
 )
 private val passage = ChapterPassage(second, excerpt, WordRange(0, WrappedWord.length))
 private val history = PlaybackState(lastPlayed = second, readChapters = setOf(first),

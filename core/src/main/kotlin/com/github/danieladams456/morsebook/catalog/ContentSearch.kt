@@ -1,17 +1,34 @@
 package com.github.danieladams456.morsebook.catalog
 
-import java.io.File
+import java.io.InputStream
 import java.text.Normalizer
 import java.util.Locale
 import java.util.zip.GZIPInputStream
+import morsebook.v1.Book
+import morsebook.v1.SourceType
 
-data class CatalogBook(val number: Int, val title: String, val authors: String, val subjects: String)
+private val safeId = Regex("[a-z0-9]+(?:-[a-z0-9]+)*")
+
+fun Book.validateIdentity() {
+    require(safeId.matches(id) && id != "pending" && title.isNotBlank()) { "Invalid book identity: $id" }
+}
+
+data class CatalogBook(val metadata: Book) {
+    init { metadata.validateIdentity() }
+
+    val id get() = metadata.id
+    val title get() = metadata.title
+    val authors get() = metadata.authorsList.joinToString("; ")
+    val subjects get() = metadata.subjectsList.joinToString("; ")
+    val number = metadata.sourcesList.firstOrNull { it.type == SourceType.PROJECT_GUTENBERG }
+        ?.externalId?.toIntOrNull()?.takeIf { it > 0 }
+}
 
 interface ContentSearch {
     fun search(query: String, limit: Int = 100): List<CatalogBook>
 
     companion object {
-        fun open(file: File): ContentSearch = GutenbergSearch(file)
+        fun open(input: InputStream): ContentSearch = input.use { GutenbergSearch(it) }
     }
 }
 
@@ -19,13 +36,13 @@ private val marks = Regex("\\p{M}+")
 private fun fold(text: String) = Normalizer.normalize(text, Normalizer.Form.NFD)
     .replace(marks, "").lowercase(Locale.ROOT)
 
-private class GutenbergSearch(file: File) : ContentSearch {
+private class GutenbergSearch(input: InputStream) : ContentSearch {
     private data class Entry(val book: CatalogBook, val terms: String)
 
-    private val entries = GZIPInputStream(file.inputStream().buffered()).bufferedReader().useLines { lines ->
-        lines.map { line ->
-            val (id, title, authors, subjects) = line.split('\t', limit = 4)
-            Entry(CatalogBook(id.toInt(), title, authors, subjects), fold("$title $authors"))
+    private val entries = GZIPInputStream(input.buffered()).buffered().use { stream ->
+        generateSequence { Book.parseDelimitedFrom(stream) }.map { record ->
+            val book = CatalogBook(record)
+            Entry(book, fold("${book.title} ${book.authors}"))
         }.toList()
     }
 

@@ -1,0 +1,24 @@
+appId: com.github.danieladams456.morsebook
+---
+# The emulator is offline. The installed fixture and the packaged CSV-derived
+# entry have different title casing, and must match by Book.id.
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: Library
+    timeout: 20000
+- tapOn: Find Books
+- tapOn: Search by title or author
+- inputText: "london wild call"
+- hideKeyboard
+- extendedWaitUntil:
+    visible: "(?is).*the call of the wild.*"
+    timeout: 30000
+- tapOn: "(?is).*the call of the wild.*"
+- assertVisible: "Project Gutenberg · eBook #215"
+- scrollUntilVisible:
+    element: Open in Library
+    direction: DOWN
+- tapOn: Open in Library
+- tapOn: Chapter I. Into the Primitive
+- assertVisible: Play

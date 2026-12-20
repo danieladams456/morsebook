@@ -83,7 +83,7 @@ internal fun restoreReading(
         val chapter = chapters[key] ?: continue
         val offset = row.offset
         if (offset == null) read += key
-        else bookmarks[key] = if (offset in 0 until chapter.textLength) offset else {
+        else bookmarks[key] = if (offset in 0 until chapter.textLengthUtf16) offset else {
             val chapterText = try {
                 text(key)
             } catch (_: java.io.IOException) {

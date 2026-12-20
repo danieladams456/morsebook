@@ -10,7 +10,6 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.github.danieladams456.morsebook.app.MainActivity
-import com.github.danieladams456.morsebook.app.data.BundledCatalog
 import com.github.danieladams456.morsebook.app.data.PlaybackSettings
 import com.github.danieladams456.morsebook.*
 import kotlinx.coroutines.CompletableDeferred
@@ -27,8 +26,8 @@ import org.junit.runner.RunWith
 class PlaybackRuntimeTest {
     @Test fun chapterSwitchKeepsAudibleBookmarkWhileSettingsWriteIsHeld() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val catalog = BundledCatalog(context.assets::open)
-        val a = ChapterKey("the-call-of-the-wild", "02")
+        val catalog = (context.applicationContext as MorseApplication).library
+        val a = ChapterKey("pg-215", "02")
         val b = ChapterKey(a.book, "04")
         val entered = CountDownLatch(1)
         val releaseWrite = CompletableDeferred<Unit>()
@@ -146,7 +145,7 @@ class PlaybackRuntimeTest {
     @Test fun restoredPlayStaleCommandsAndServiceOwnership() {
         ActivityScenario.launch(MainActivity::class.java).use {
             val context = InstrumentationRegistry.getInstrumentation().targetContext
-            val book = BundledCatalog(context.assets::open).loadBooks().first()
+            val book = (context.applicationContext as MorseApplication).library.books.value.single { it.id == "pg-215" }
             val chapter = ChapterKey(book.id, book.chapters.first().id)
             var ticket = -1L
             val capture = object : ContextWrapper(context) {

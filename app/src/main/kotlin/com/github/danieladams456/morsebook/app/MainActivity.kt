@@ -143,7 +143,7 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
                     val key = ChapterKey(book.id, chapter.id)
                     val progress = when {
                         key in playbackState.readChapters -> 1f
-                        chapter.textLength > 0 -> playbackState.progress(key, chapter.textLength) ?: 0f
+                        chapter.textLengthUtf16 > 0 -> playbackState.progress(key, chapter.textLengthUtf16) ?: 0f
                         else -> 0f
                     }
                     LinearProgressIndicator(
@@ -193,7 +193,7 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
                         Box {
                             BrowseRow(
                                 item.title, playbackState.lastPlayed == id,
-                                playbackState.progress(id, item.textLength), read,
+                                playbackState.progress(id, item.textLengthUtf16), read,
                                 onLongClick = { menuOpen = true }
                             ) {
                                 playback.select(id)

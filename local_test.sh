@@ -91,7 +91,7 @@ reset_app clear
 python3 app/tools/verify_audio_fixture.py build/device-evidence/ae-t.wav \
     > build/device-evidence/audio.txt
 reset_app uninstall
-./gradlew :app:installDebug
+./gradlew -PdeviceFixtures :app:installDebug
 python3 app/src/deviceTest/process_loss.py adb "$ANDROID_SERIAL" > build/device-evidence/process-loss.txt
 maestro --device "$ANDROID_SERIAL" test --format junit --output build/maestro.xml \
     --test-output-dir build/maestro-results .maestro/

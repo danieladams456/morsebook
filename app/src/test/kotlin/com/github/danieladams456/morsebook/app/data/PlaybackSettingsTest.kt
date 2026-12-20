@@ -1,6 +1,7 @@
 package com.github.danieladams456.morsebook.app.data
 
 import android.content.Context
+import com.github.danieladams456.morsebook.app.TestApplication
 import android.os.Looper
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -80,10 +81,11 @@ class PlaybackSettingsTest {
         }
     }
 
+    @Config(application = TestApplication::class)
     @Test fun delayedSavesConflateWhilePausedAndWhileTheFinalWordCompletes() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val catalog = BundledCatalog(context.assets::open)
-        val book = catalog.loadBooks().first()
+        val catalog = (context.applicationContext as MorseApplication).library
+        val book = catalog.books.value.single { it.id == "pg-215" }
         val chapter = ChapterKey(book.id, book.chapters.first().id)
         val successor = ChapterKey(book.id, book.chapters[1].id)
         val source = catalog.loadChapterText(chapter.book, chapter.chapter)
