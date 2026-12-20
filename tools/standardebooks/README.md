@@ -114,3 +114,26 @@ feed responses. This tool needs neither of those services.
 Standard Ebooks [describes its public-domain dedication](https://standardebooks.org/about/standard-ebooks-and-the-public-domain)
 for its own work and assesses underlying works under US law. Check the
 rights for the relevant jurisdiction before distributing text or artwork.
+
+## Offline grouping analysis (#55)
+
+After the Python setup above, run from `tools/standardebooks` with the
+virtual environment active. The default inputs are `data/standardebooks.pb.gz`,
+the matching `data/opf/` cache and `../../app/build/gutenberg/pg_catalog.csv.gz`.
+Use `--data DIR` and `--gutenberg FILE` for other snapshots.
+
+```sh
+python -m unittest
+python analyze.py > data/groups.json
+```
+
+The summary goes to stderr and the JSON report to stdout. Each entry in
+`records` shows one Standard Ebooks edition, its distinct Gutenberg citations
+and IDs that matched without a citation. Only OPF sources of the form
+`gutenberg.org/ebooks/<number>` count. A citation can match the group key
+(`matched`), fall outside the group (`different`), be filtered out of Find Books
+(`excluded`) or be absent from the CSV (`missing`). A missing OPF stops the run.
+`shared` maps reused Gutenberg numbers to Standard Ebooks URLs.
+`groups` lists every non-singleton group in normalized key order with the
+preferred edition first. See the [decision log](../../app/library-decisions.md#edition-grouping-study-55)
+for examples and limitations.

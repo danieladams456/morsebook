@@ -33,3 +33,89 @@ The sample set covered Alice’s Adventures in Wonderland (11), Frankenstein (84
 The normalizer strips Gutenberg’s outer markers and boilerplate, recognizes numbered chapters and letters, and falls back to standalone Roman-numeral headings. Listeners can skip a table of contents. Keep it and other opening material as **Opening pages** when they precede the first playable chapter. A repeated heading never justifies dropping earlier text or inferring a new book. Keep the original title and append a count to later occurrences, such as **Chapter I (2)** and **Chapter I (3)**. Editions with no recognized headings use the book title for a single chapter.
 
 Normalization folds accented letters, standardizes quotes and dashes, and keeps paragraph boundaries. A nonfinal line of at least 55 characters indicates likely hard-wrapped prose. Short-lined paragraphs retain their line breaks. Heading detection and the distinction between verse and wrapped prose are heuristics, particularly for illustrated editions and anthologies. Chapter lengths and bookmarks use offsets in the saved, normalized text.
+
+## Edition grouping study (#55)
+
+Proposal for Find Books, tested offline only. Show one result per exact
+normalized title and author list, with all editions selectable. Apply the
+same rule within and across catalogs. Citations describe source material
+and never join groups. No manual decisions or per-book exceptions are needed.
+
+- Keep every word and number in the catalog title, including subtitles,
+  dates and volumes. Case-fold, apply Unicode NFKD, remove combining marks
+  and split on punctuation and whitespace. Apply the same folding to names.
+- Use Standard Ebooks creators and Gutenberg credits without trailing
+  bracketed roles. Remove simple trailing life dates from Gutenberg names,
+  move the family name before the first comma to the end, then sort the
+  normalized names in both catalogs. Leave empty keys and sole authors
+  “Various” or “Anonymous” separate.
+- For Gutenberg given names such as “F. Scott (Francis Scott)”, omit the
+  parenthetical expansion from the key only when both forms have the same
+  number of words, at least one initial expands and every other word agrees
+  or expands from its initial. Keep the original credits for display.
+  Preserve middle names and coauthors. Aliases can still prevent matches.
+- Prefer Standard Ebooks, breaking ties by ascending canonical URL. Then
+  order Gutenberg editions by descending numeric ID. This is deterministic
+  for a snapshot. A new ID can change the default, and the metadata gives
+  no evidence that higher numbers mean better texts.
+- Flag possible translations, periodicals, collections and numbered parts
+  using contributor roles, subject and title cues. These diagnostics have
+  no effect on grouping. They can miss differences in contents or wording.
+
+### Local results
+
+The [offline report](../tools/standardebooks/README.md#offline-grouping-analysis-55)
+used compressed snapshots with SHA-256 prefixes `f9bb7c0e5548` (Standard
+Ebooks) and `66847ed72335` (Gutenberg), plus the corresponding cached OPFs.
+
+Of 1,556 Standard Ebooks editions, 299 cited zero Gutenberg IDs, 1,140 cited
+one and 117 cited several. All 1,851 distinct IDs were present among the
+62,161 English texts. Fourteen IDs were reused. Of 1,866 edition-to-source
+pairs, 673 grouped together and 1,193 stayed separate. Another 264 pairs
+grouped without a citation. Checking parenthetical expansions recovered
+150 of the 246 cited pairs with matching titles and different author keys,
+plus 30 uncited pairs. Dropping middle names also merged different presidents
+with the same title, so we kept them.
+
+The combined catalog falls from **63,717 to 62,430** results before any
+query or display limit. The 1,088 groups include 798 mixed groups and 290
+Gutenberg-only groups. The 157 flagged groups account for 177 of the 1,287
+rows saved. The other groups account for 1,110. These counts estimate the
+change in catalog size. Accuracy depends on the underlying metadata.
+
+### Examples
+
+| Case | Automatic outcome |
+| --- | --- |
+| The Great Gatsby | F. Scott Fitzgerald matches Gutenberg’s “Fitzgerald, F. Scott (Francis Scott), 1896-1940” without a citation. |
+| State of the Union Addresses | Gutenberg 5047 and 5049 remain separate because George Bush and George W. Bush have distinct author keys. |
+| Frankenstein | Gutenberg 84, 41445 and 42324 group under 42324. Standard Ebooks cites 42324 but stays separate. Its shorter title omits “or, The modern Prometheus” and Mary Shelley lacks the middle name Wollstonecraft. |
+| Pride and Prejudice | Standard Ebooks leads 42671 (cited, with an editor) and 1342 (uncited). The play 37431 stays separate. |
+| Punch | 8643 and 10143 share volume 153 but retain July 4 and July 11, 1917. Both also credit Various. |
+| Another Study of Woman | 78270 (Milburn) leads 1714 (Bell and Marriage). The higher ID picks a different translation. Both must remain accessible. |
+| Chekhov | Short Fiction and The Duel both cite 13505, The Duel and Other Stories. All three stay separate. Merging on citations would conflate a story with collections. |
+| Gibbon | Volume 1 groups 890 and 731. Volume 2 groups 891 and 732 separately. |
+
+After generating the report, run from `tools/standardebooks` in the same
+environment to inspect the original credits, group membership and citations.
+
+```sh
+python - <<'PY'
+import json
+import analyze
+
+with open("data/groups.json") as stream:
+    report = json.load(stream)
+pg, _ = analyze.gutenberg(analyze.GUTENBERG)
+for number in (5047, 5049, 8643, 10143, 37431):
+    print(pg[number])
+for group in report["groups"]:
+    if (group["preferred"] in {"pg-42324", "pg-78270", "pg-890", "pg-891"}
+            or group["title"] in {"pride and prejudice", "the great gatsby"}):
+        print(group)
+for record in report["records"]:
+    for link in record["citations"]:
+        if link["number"] in {42324, 42671, 13505}:
+            print(record["edition"], link, record["uncited_matches"])
+PY
+```
