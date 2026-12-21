@@ -140,6 +140,9 @@ internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open:
                 Text(entry.title, style = MaterialTheme.typography.titleLarge)
                 Text(entry.authors.ifBlank { "Unknown author" })
                 entry.number?.let { Text("Project Gutenberg · eBook #$it") }
+                if (entry.metadata.acquisition.type == morsebook.v1.SourceType.STANDARD_EBOOKS) {
+                    Text("Standard Ebooks")
+                }
                 if (entry.subjects.isNotBlank()) Text(entry.subjects)
                 val installed = books.any { it.id == entry.id }
                 val unavailable by model.unavailableTitles.collectAsState()
@@ -152,6 +155,7 @@ internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open:
                     Text(when {
                         model.adding -> "Adding…"
                         installed -> "Open in Library"
+                        entry.number == null -> "Download unavailable"
                         else -> "Add to Library"
                     })
                 }

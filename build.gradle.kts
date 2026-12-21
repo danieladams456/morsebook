@@ -40,5 +40,5 @@ val audioAcceptance = tasks.register<Exec>("audioAcceptance") {
         layout.buildDirectory.dir("validator").get().asFile)
 }
 tasks.check {
-    dependsOn(":catalog-builder:check", ":core:check", ":cli:check", ":app:check", validatorTests, audioAcceptance)
+    dependsOn(":core:check", ":cli:check", ":app:check", validatorTests, audioAcceptance)
 }

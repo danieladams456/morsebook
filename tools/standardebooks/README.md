@@ -1,18 +1,9 @@
-# Standard Ebooks snapshot
-
-## Tooling decision
-
-Use a manual Python command, the official protobuf runtime and GitHub CLI.
-The filesystem already provides the cache and the snapshot is the boundary
-between this step and later analysis. Standard-library XML, gzip, HTTP and
-unittest cover the remaining needs. A DAG runner would add setup and state
-without a schedule or independent jobs to coordinate. Revisit orchestration
-when the Gutenberg and Standard Ebooks pipelines converge (#56).
+# Offline catalog
 
 ## Setup
 
 Use Python 3.11+, [protoc 37.1](https://github.com/protocolbuffers/protobuf/releases/tag/v37.1)
-and an authenticated [GitHub CLI](https://cli.github.com/). Run from the repository root.
+and the official Python protobuf runtime. Only fetching new OPFs requires an authenticated [GitHub CLI](https://cli.github.com/). Run from the repository root.
 
 ```sh
 cd tools/standardebooks
@@ -21,7 +12,6 @@ python3 -m venv .venv
 python -m pip install -r requirements.txt
 protoc -I../../core/src/main/proto --python_out=. morsebook/v1/book.proto
 python -m unittest
-gh auth status
 ```
 
 If the JVM build already cached the matching compiler, the following can
@@ -35,7 +25,53 @@ replace the protoc command on Linux x86-64.
 Regenerate the ignored Python bindings after changing the shared schema.
 Neither code generation nor refresh runs in the Android build.
 
-## Usage
+## Publish the Android catalog
+
+Run from this directory after setup. Choose one command.
+
+```sh
+python build.py                    # maintainer refresh
+python build.py --skip-se-refresh  # clean checkout or CI, only download Gutenberg
+python build.py --offline          # replay the two snapshots without network access
+```
+
+The maintainer command checks the sitemap and reuses records from the tracked
+`standardebooks.pb.gz`. Only new URLs need an OPF from the local cache or
+GitHub. The publisher caches OPFs under `../../app/build/standardebooks/`.
+Only the diagnostic CLI writes the sitemap and OPFs in `data/`.
+Commit the updated snapshot with any catalog refresh. Use `--force`
+to fetch corrections to existing OPFs and `--allow-removals` after reviewing
+disappearing URLs. CI needs no GitHub credentials.
+
+The online modes download the [Gutenberg CSV](https://www.gutenberg.org/cache/epub/feeds/pg_catalog.csv.gz)
+to `../../app/build/gutenberg/pg_catalog.csv.gz`. Use `--gutenberg FILE` to
+change that cache location. Offline mode reads it without updating it.
+Only English Text records qualify. Python splits author and subject credits
+on semicolons, collapses whitespace, applies the [#55 rules](../../app/library-decisions.md#edition-grouping-study-55)
+and emits a gzip stream of length-delimited `CatalogEntry` messages. Each
+entry contains every matching `Book` in preference order. Entries sort by
+the preferred title (case-insensitive), breaking ties by preferred edition
+ID. No text or chapters are bundled. Regenerate any older flat index with
+`python build.py --offline` after regenerating the Python bindings.
+
+The output is `../../app/build/generated/offlineCatalog/catalog.index`.
+Gradle packages this file unchanged. Android expands filenames ending in
+`.gz`, so keep the `.index` extension. Regenerate after cleaning the app.
+To verify repeatability with the same Python, protobuf and zlib versions, run
+
+```sh
+python build.py --offline
+python build.py --offline --output /tmp/repeat.index
+cmp /tmp/repeat.index ../../app/build/generated/offlineCatalog/catalog.index
+```
+
+## Full OPF cache for analysis
+
+The original `catalog.py` commands below maintain a separate ignored snapshot
+in `data/` for #55 diagnostics. They require the individual OPFs to check
+translator roles. Skip this step for normal Android builds. Regenerate old
+local snapshots with `refresh --offline` after the schema change.
+
 
 From this directory with the virtual environment active, run
 
@@ -95,12 +131,14 @@ URL order with no gzip timestamp. Each record contains
   SHA-256 digest, suitable for the app's filesystem-safe ID rules
 - the first Dublin Core title, ordered creators as authors, and subjects.
   Missing authors or subjects produce empty lists and are counted in the log
-- a single STANDARD_EBOOKS source with the canonical URL as external ID.
-  Gutenberg citations are provenance, never alternative download instructions.
-  Chapters remain empty until import.
+- an `acquisition` field with the STANDARD_EBOOKS provider and canonical URL.
+  The separate `sources` list holds distinct Gutenberg citations in numeric
+  order. They are never used for downloading. Chapters and revision are unset.
 
 `cat` emits one protobuf JSON object per line, omitting unset fields.
-The snapshot is local maintainer data. It is not bundled with the app.
+Both SE snapshots use this format. The combined Android stream additionally
+contains Gutenberg books with `pg-<number>` IDs and the decimal download
+number in `acquisition.external_id`.
 
 ## Access and redistribution
 
@@ -114,3 +152,26 @@ feed responses. This tool needs neither of those services.
 Standard Ebooks [describes its public-domain dedication](https://standardebooks.org/about/standard-ebooks-and-the-public-domain)
 for its own work and assesses underlying works under US law. Check the
 rights for the relevant jurisdiction before distributing text or artwork.
+
+## Offline grouping analysis (#55)
+
+After the Python setup above, run from `tools/standardebooks` with the
+virtual environment active. The default inputs are `data/standardebooks.pb.gz`,
+the matching `data/opf/` cache and `../../app/build/gutenberg/pg_catalog.csv.gz`.
+Use `--data DIR` and `--gutenberg FILE` for other snapshots.
+
+```sh
+python -m unittest
+python analyze.py > data/groups.json
+```
+
+The summary goes to stderr and the JSON report to stdout. Each entry in
+`records` shows one Standard Ebooks edition, its distinct Gutenberg citations
+and IDs that matched without a citation. Only OPF sources of the form
+`gutenberg.org/ebooks/<number>` count. A citation can match the group key
+(`matched`), fall outside the group (`different`), be filtered out of Find Books
+(`excluded`) or be absent from the CSV (`missing`). A missing OPF stops the run.
+`shared` maps reused Gutenberg numbers to Standard Ebooks URLs.
+`groups` lists every non-singleton group in normalized key order with the
+preferred edition first. See the [decision log](../../app/library-decisions.md#edition-grouping-study-55)
+for examples and limitations.

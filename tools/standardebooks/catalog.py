@@ -21,8 +21,9 @@ from google.protobuf.proto import parse_length_prefixed, serialize_length_prefix
 from google.protobuf.message import DecodeError
 
 import github
-from morsebook.v1.book_pb2 import Book, STANDARD_EBOOKS
+from morsebook.v1.book_pb2 import Book, PROJECT_GUTENBERG, STANDARD_EBOOKS
 
+SOURCE = re.compile(r"https?://(?:www\.)?gutenberg\.org/ebooks/([0-9]+)/?")
 SITEMAP = "https://standardebooks.org/sitemap"
 BASE = "https://standardebooks.org/ebooks/"
 DATA = Path(__file__).resolve().parent / "data"
@@ -50,6 +51,10 @@ def listing(xml):
     return sorted(slugs)
 
 
+def edition_id(url):
+    return "se-" + hashlib.sha256(url.encode()).hexdigest()[:32]
+
+
 def parse_book(slug, xml):
     metadata = ET.fromstring(xml).find("{http://www.idpf.org/2007/opf}metadata")
     if metadata is None:
@@ -63,9 +68,13 @@ def parse_book(slug, xml):
     titles = values("title")
     if values("identifier") != [url] or not titles:
         raise ValueError(f"Invalid identifier or title for {slug}: {values('identifier')}")
-    book = Book(id="se-" + hashlib.sha256(url.encode()).hexdigest()[:32],
+    book = Book(id=edition_id(url),
                 title=titles[0], authors=values("creator"), subjects=values("subject"))
-    book.sources.add(type=STANDARD_EBOOKS, external_id=url)
+    book.acquisition.type = STANDARD_EBOOKS
+    book.acquisition.external_id = url
+    numbers = {int(m[1]) for source in values("source") if (m := SOURCE.fullmatch(source))}
+    for number in sorted(numbers):
+        book.sources.add(type=PROJECT_GUTENBERG, external_id=str(number))
     return book
 
 
@@ -81,25 +90,55 @@ def atomic_write(path):
             Path(tmp.name).unlink(missing_ok=True)
 
 
-def read_books(path):
+def read_records(path, message_type=Book):
     with gzip.open(path) as stream:
-        while (book := parse_length_prefixed(Book, stream)) is not None:
+        while (book := parse_length_prefixed(message_type, stream)) is not None:
             yield book
 
 
-def refresh(data, offline=False, force=False, allow_removals=False, batch_size=25, delay=5):
+def write_records(output, records, *, manifest=None):
+    with atomic_write(output) as stream:
+        with gzip.GzipFile(filename="", fileobj=stream, mode="wb", mtime=0) as gz:
+            for record in records:
+                serialize_length_prefixed(record, gz)
+        # Keep the previous snapshot if saving the replay manifest fails.
+        if manifest is not None:
+            path, xml = manifest
+            with atomic_write(path) as dest:
+                dest.write(xml)
+
+
+def snapshot_books(path):
+    seen = set()
+    for book in read_records(path):
+        url = book.acquisition.external_id
+        if (book.acquisition.type != STANDARD_EBOOKS or not url.startswith(BASE)
+                or not book.title.strip() or book.id != edition_id(url) or book.id in seen):
+            raise ValueError(f"Invalid or duplicate Standard Ebooks record: {url}")
+        seen.add(book.id)
+        yield book
+    if not seen:
+        raise ValueError("Empty Standard Ebooks snapshot")
+
+
+def refresh(data, offline=False, force=False, allow_removals=False, batch_size=25, delay=5,
+            *, output=None):
+    reuse_snapshot = output is not None
     sitemap = data / "sitemap.xml"
-    output = data / SNAPSHOT
+    output = output or data / SNAPSHOT
     if offline:
         xml = sitemap.read_bytes()
     else:
         with urlopen(SITEMAP, timeout=60) as response:
             xml = response.read()
     slugs = listing(xml)
-    previous = set()
-    if output.exists():
-        previous = {b.sources[0].external_id for b in read_books(output)}
-    removed = previous - {BASE + s for s in slugs}
+    previous = {}
+    if output.exists() and reuse_snapshot:
+        previous = {b.acquisition.external_id: b for b in snapshot_books(output)}
+    elif output.exists():
+        previous = {(b.acquisition.external_id or b.sources[0].external_id): b
+                    for b in read_records(output)}  # Also accept pre-#56 snapshots.
+    removed = previous.keys() - {BASE + s for s in slugs}
     if removed:
         print("Removed:", *sorted(removed), sep="\n")
         if not allow_removals:
@@ -108,7 +147,8 @@ def refresh(data, offline=False, force=False, allow_removals=False, batch_size=2
     def cache(slug):
         return data / "opf" / (slug.replace("/", "_") + ".opf")
 
-    missing = [s for s in slugs if force or not cache(s).exists()]
+    retained = previous if reuse_snapshot and not force else {}
+    missing = [s for s in slugs if BASE + s not in retained and (force or not cache(s).exists())]
     print(f"Listed {len(slugs)}, cached {len(slugs)-len(missing)}, to fetch {len(missing)}", flush=True)
     if offline and missing:
         raise ValueError(f"Missing cached OPF for {missing[0]}")
@@ -125,7 +165,7 @@ def refresh(data, offline=False, force=False, allow_removals=False, batch_size=2
     books = []
     for slug in slugs:
         try:
-            books.append(parse_book(slug, cache(slug).read_bytes()))
+            books.append(retained.get(BASE + slug) or parse_book(slug, cache(slug).read_bytes()))
         except (ValueError, ET.ParseError) as exc:
             raise ValueError(f"Invalid cache file {cache(slug)}: {exc}") from exc
     if len({b.id for b in books}) != len(slugs):
@@ -133,13 +173,8 @@ def refresh(data, offline=False, force=False, allow_removals=False, batch_size=2
     print(f"Books {len(books)}, missing authors {sum(not b.authors for b in books)}, "
           f"missing subjects {sum(not b.subjects for b in books)}")
 
-    with atomic_write(output) as stream:
-        with gzip.GzipFile(filename="", fileobj=stream, mode="wb", mtime=0) as gz:
-            for book in books:
-                serialize_length_prefixed(book, gz)
-        if not offline:
-            with atomic_write(sitemap) as manifest:
-                manifest.write(xml)
+    manifest = None if offline or reuse_snapshot else (sitemap, xml)
+    write_records(output, books, manifest=manifest)
 
     print(f"{output}: {output.stat().st_size} bytes")
 
@@ -158,7 +193,7 @@ def main():
     commands.add_parser("cat", help="print one JSON object per book")
     args = parser.parse_args()
     if args.command == "cat":
-        for book in read_books(args.data / SNAPSHOT):
+        for book in read_records(args.data / SNAPSHOT):
             print(json.dumps(MessageToDict(book, preserving_proto_field_name=True), ensure_ascii=False))
     else:
         if not 1 <= args.batch_size <= 50 or not math.isfinite(args.delay) or args.delay < 1:

@@ -2,6 +2,7 @@ package com.github.danieladams456.morsebook.catalog
 
 import java.util.zip.GZIPOutputStream
 import morsebook.v1.Book
+import morsebook.v1.CatalogEntry
 import morsebook.v1.Source
 import morsebook.v1.SourceType
 import kotlin.test.Test
@@ -16,9 +17,10 @@ class GutenbergTest {
         val file = temp.newFile()
         GZIPOutputStream(file.outputStream()).use { output ->
             fun record(number: Int, title: String, author: String) {
-                Book.newBuilder().setId("pg-$number").setTitle(title).addAuthors(author)
-                    .addSources(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG)
-                        .setExternalId(number.toString())).build().writeDelimitedTo(output)
+                val book = Book.newBuilder().setId("pg-$number").setTitle(title).addAuthors(author)
+                    .setAcquisition(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG)
+                        .setExternalId(number.toString())).build()
+                CatalogEntry.newBuilder().addEditions(book).build().writeDelimitedTo(output)
             }
             record(1, "Amélie at Sea", "Marin, Alex")
             record(2, "Sea Tales", "Jones")
@@ -29,6 +31,28 @@ class GutenbergTest {
         assertEquals(1, catalog.search("sea", 1).size)
         assertEquals(emptyList(), catalog.search("sea missing"))
         assertEquals(emptyList(), catalog.search(" "))
+    }
+
+    @Test fun searchUsesAllCreditsButReturnsOnlyTheFirstSupportedEditionPerEntry() {
+        val file = temp.newFile()
+        val preferred = Book.newBuilder().setId("se-a").setTitle("Waves").addAuthors("Alex")
+            .setAcquisition(Source.newBuilder().setType(SourceType.STANDARD_EBOOKS))
+            .addSources(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG).setExternalId("1"))
+            .build()
+        fun pg(id: Int) = Book.newBuilder().setId("pg-$id").setTitle("Waves")
+            .setAcquisition(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG)
+                .setExternalId(id.toString())).build()
+        val editions = listOf(preferred, pg(9), pg(2))
+        GZIPOutputStream(file.outputStream()).use { output ->
+            CatalogEntry.newBuilder().addEditions(preferred.toBuilder().setId("se-only"))
+                .build().writeDelimitedTo(output)
+            CatalogEntry.newBuilder().addAllEditions(editions).build().writeDelimitedTo(output)
+        }
+        val catalog = ContentSearch.open(file.inputStream())
+        val result = catalog.search("alex waves", 1).single()
+        assertEquals(9, result.number)
+        assertEquals(editions, result.editions)
+        assertEquals(listOf(result), catalog.search("waves"))
     }
 
     @Test fun expandsAeLigaturesInHeadingsAndText() {

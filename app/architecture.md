@@ -4,7 +4,7 @@ This draft covers the three-screen, on-device MVP in the [functional requirement
 
 ## Modules and ownership
 
-Gradle builds the Android app, CLI and catalog builder against the shared Kotlin core and its generated Protobuf classes. Keep Compose, Android audio APIs and persistence in `:app`, with packages for UI, data and playback. Use constructor injection and share repository instances between the activity and service through an application-scoped container. [Android architecture recommendations](https://developer.android.com/topic/architecture/recommendations)
+Gradle builds the Android app and CLI against the shared Kotlin core and its generated Protobuf classes. The [standalone Python builder](../tools/standardebooks/README.md) uses the same schema to prepare the Android catalog. Keep Compose, Android audio APIs and persistence in `:app`, with packages for UI, data and playback. Use constructor injection and share repository instances between the activity and service through an application-scoped container. [Android architecture recommendations](https://developer.android.com/topic/architecture/recommendations)
 
 | State | Owner | Lifetime |
 | --- | --- | --- |
@@ -21,9 +21,9 @@ Keep reading history and settings on the originating device. Configure Android b
 
 ### Catalog and installed books
 
-The [v1 schema](../core/src/main/proto/morsebook/v1/book.proto) defines one Book message. The offline search asset is a gzip stream of length-delimited messages. Each record carries a stable ID, title, source references, individual authors and subjects. Find Books reads it on demand. New libraries are empty.
+The [v1 schema](../core/src/main/proto/morsebook/v1/book.proto) defines a CatalogEntry with an ordered list of Book editions. The offline search asset is a gzip stream of length-delimited CatalogEntry messages. Python groups and orders the editions. Each Book carries a stable edition ID, title, acquisition provider, source references, individual authors and subjects. Only the acquisition field identifies a download target. Find Books reads it on demand. New libraries are empty.
 
-For Gutenberg #1342 the catalog assigns `pg-1342` as the book ID and stores `1342` as the source external ID. Installation copies the full message, fills in ordered chapters and writes one undelimited `books/pg-1342/book.pb`. The directory name must equal the book ID. Each chapter has a separate UTF-8 `<chapter-id>.txt` file. Its length counts UTF-16 code units in the saved text, matching Kotlin `String.length` and Room offsets. An optional supplied cover lives alongside these files as `cover.jpg` or `cover.png`. The installer publishes the entire staged directory atomically.
+For Gutenberg #1342 the catalog assigns `pg-1342` as the book ID and stores `1342` as the acquisition external ID. Installation copies the full message, fills in ordered chapters and writes one undelimited `books/pg-1342/book.pb`. The directory name must equal the book ID. Each chapter has a separate UTF-8 `<chapter-id>.txt` file. Its length counts UTF-16 code units in the saved text, matching Kotlin `String.length` and Room offsets. An optional supplied cover lives alongside these files as `cover.jpg` or `cover.png`. The installer publishes the entire staged directory atomically.
 
 The Library reopens these files independently of search. Room keys remain the book and chapter IDs. Preserve both across upgrades. Add fields with fresh numbers and defaults that work for older records. Reserve removed field numbers and names. Keep the [initial binary fixtures](src/fixtures/assets/books) unchanged when testing future readers. Pre-Protobuf development installs need a data reset.
 
@@ -32,7 +32,7 @@ The Library reopens these files independently of search. Room keys remain the bo
 Each destination has a ViewModel that combines repository flows and live playback state into an immutable `StateFlow` of screen state. The route collects with `collectAsStateWithLifecycle()` and passes values and callbacks to the screen composable. A tap invokes a ViewModel action. Playback actions reach the controller, and the resulting state flows back to every observing screen. A screen may stop collecting at any time. The service keeps playback and checkpointing active independently. [Guide to app architecture](https://developer.android.com/topic/architecture) · [UI layer](https://developer.android.com/topic/architecture/ui-layer)
 
 - **Library** lists installed books and marks the book last played. Opening a book changes only the route. Its plus button opens **Find Books**.
-- **Find Books** searches the packaged Gutenberg catalog. Selecting a result opens **Book Details**. Adding an edition publishes its chapters to the local library and opens **Book**.
+- **Find Books** matches titles and authors across editions and offers the first supported edition of each matching entry. Selecting a result opens **Book Details**. Adding an edition publishes its chapters to the local library and opens **Book**.
 - **Book** takes a book ID and joins the ordered chapters with reading progress. Unread rows have no progress indicator, partially read rows show the audible or saved word’s position within the chapter text, and read rows show a checkmark. The last-played icon is independent of status. Tapping a chapter selects it and opens Now Playing. Long-press actions send explicit mark-read or mark-unread commands.
 - **Now Playing** follows the controller's selected chapter, including automatic transitions. It renders Play/Pause, Restart and the two app-wide settings. For example, playing chapter 2 and then opening chapter 5 shows chapter 5 paused. Chapter 2 keeps its icon until another chapter actually plays.
 

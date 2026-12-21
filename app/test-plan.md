@@ -8,7 +8,7 @@ This plan covers the three MVP screens, playback, and on-device persistence. It 
 
 ## Starting point
 
-Gradle includes `:core`, `:cli`, `:catalog-builder` and `:app`. They use JUnit 4, JDK 25 and Java 17 targets. Core already exercises mark/gap timing, buffer slices, option changes and positions across resumes. CLI tests cover rendering. App tests validate the generated catalog and the original installed Protobuf fixtures. The Python/NumPy validator independently measures generated WAV files and tests its ability to detect bad pitch, truncation and word gaps. Keep these checks as the synthesis reference. [Root build](../build.gradle.kts) · [Validator instructions](../validator/README.md)
+Prepare the [offline catalog](../README.md#build-the-android-catalog) before Android tests. Gradle includes `:core`, `:cli` and `:app`. They use JUnit 4, JDK 25 and Java 17 targets. Core already exercises mark/gap timing, buffer slices, option changes and positions across resumes. CLI tests cover rendering. App tests validate the generated catalog and the original installed Protobuf fixtures. The Python/NumPy validator independently measures generated WAV files and tests its ability to detect bad pitch, truncation and word gaps. Keep these checks as the synthesis reference. [Root build](../build.gradle.kts) · [Validator instructions](../validator/README.md)
 
 Normal builds start with an empty Library. Android instrumentation copies the two installed books from the test APK. For process-loss and Maestro journeys, `./gradlew -PdeviceFixtures :app:installDebug` packages the same fixtures and a test application in the debug APK so clearing app data works offline.
 
@@ -114,7 +114,7 @@ Run commands from the repository root. Existing host checks require JDK 25 and t
 
 The flows in `.maestro/` clear app data and require debug fixtures. On the signed APK, use the public UI and keep app data between steps.
 
-1. Start offline with clean app data. Verify the Library is empty. In Find Books, search for `london wild call` and open Project Gutenberg edition #215.
+1. Start offline with clean app data. Verify the Library is empty. In Find Books, search for `frankenstein prometheus` and open a Project Gutenberg result.
 2. Enable networking, tap Add to Library and wait for the chapter list. Disable networking for the remaining checks. Confirm the same catalog entry now offers Open in Library.
 3. Play a chapter, change speed and tone, then pause. Relaunch and verify that the chapter opens paused at the saved passage with the chosen settings. Check Last played in the Library.
 4. Resume playback, background the app and lock the screen. Verify continued audio and notification controls. Mark another chapter read and unread, then delete the book and confirm the Library is empty.

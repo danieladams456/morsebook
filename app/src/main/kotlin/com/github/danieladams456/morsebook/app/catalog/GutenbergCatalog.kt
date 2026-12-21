@@ -11,8 +11,8 @@ import java.util.Timer
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.schedule
 
-internal fun openGutenbergIndex(context: Context): ContentSearch =
-    ContentSearch.open(context.assets.open("gutenberg.index"))
+internal fun openCatalog(context: Context): ContentSearch =
+    ContentSearch.open(context.assets.open("catalog.index"))
 
 internal object GutenbergDownloads {
     fun download(number: Int): String {
