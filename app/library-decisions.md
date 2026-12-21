@@ -11,20 +11,22 @@
 The [standalone Python build](../tools/standardebooks/README.md#publish-the-android-catalog)
 combines the tracked Standard Ebooks snapshot and the cached English texts
 from the [Gutenberg catalog](https://www.gutenberg.org/ebooks/offline_catalogs.html).
-It applies the #55 rules below and publishes only the preferred edition for
-each work, including Standard Ebooks-only works. The cached run for #56
-reduced 63,717 editions to 62,430 books in 4,120,135 compressed bytes.
-Android packages the gzip stream of length-delimited Books as `catalog.index`.
-Core searches the supplied records in title order without regrouping them.
+It applies the #55 rules below and keeps every edition in preference order.
+The cached run for #56 grouped 63,717 editions into 62,430 entries in
+4,285,600 compressed bytes. Android packages the gzip stream of
+length-delimited `CatalogEntry` messages as `catalog.index`. Core matches
+titles and authors across editions and returns the first supported edition
+per entry. Until #58, only Gutenberg editions can be installed. Entries
+without a supported edition are skipped before the result limit. Alternative
+edition selection is planned for #59.
 
 The acquisition field identifies the provider and its download identifier.
 Gutenberg citations in sources describe provenance only. Standard Ebooks
 uses `se-` plus the first 32 hex digits of the canonical URL’s SHA-256 hash.
 Duplicate IDs fail generation. Revision is reserved for a known version of
 the edition’s text. Metadata alone cannot establish it. A different edition
-can become canonical on refresh. Installed metadata, bookmarks and Last
+can become preferred on refresh. Installed metadata, bookmarks and Last
 Played stay under the original edition ID even if it leaves Find Books.
-Standard Ebooks results are visible with downloads disabled pending #58.
 
 Adding a Gutenberg edition needs a network connection. The app requests Gutenberg’s UTF-8 plain text, with a two-minute download deadline and an 8 MiB input limit for in-memory normalization. Downloads and normalization run outside the library lock so playback can continue. Imported chapters and their manifest become visible together through one directory rename. The catalog assigns `pg-<number>` as the Library ID and directory name. The acquisition external ID supplies the Gutenberg download number. Playback, chapter browsing, and system media controls share the same local library.
 

@@ -32,6 +32,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlinx.coroutines.job
+import morsebook.v1.CatalogEntry
 import morsebook.v1.SourceType
 import org.junit.Rule
 import org.junit.Test
@@ -50,11 +51,12 @@ class CatalogJourneyTest {
     @Test fun packagedIndexInstallsIntoAnEmptyLibraryAndReopensOffline() {
         val app = RuntimeEnvironment.getApplication() as MorseApplication
         val catalog = openCatalog(app)
-        val canonical = catalog.search("london wild call").single { it.title == "The Call of the Wild" }
-        assertEquals(SourceType.STANDARD_EBOOKS, canonical.metadata.acquisition.type)
-        assertEquals("215", canonical.metadata.sourcesList.single().externalId)
-        assertEquals(null, canonical.number)
-        val book = catalog.search("frankenstein prometheus").first { it.number != null }
+        val book = catalog.search("london wild call").single { it.id == "pg-215" }
+        val preferred = book.editions.first()
+        assertEquals(SourceType.STANDARD_EBOOKS, preferred.acquisition.type)
+        assertEquals("215", preferred.sourcesList.single().externalId)
+        assertEquals(215, book.number)
+        assertEquals(book.metadata, book.editions.first { it.acquisition.type == SourceType.PROJECT_GUTENBERG })
         assertTrue(app.library.books.value.isEmpty())
         assertEquals("pg-${book.number}", book.id)
         val folder = temp.newFolder()
@@ -66,7 +68,7 @@ class CatalogJourneyTest {
         assertEquals(book.metadata, installed.metadata.toBuilder().clearChapters().build())
     }
 
-    @Test fun replacedCatalogEntryLeavesLegacyEditionAndPlaybackIntact() {
+    @Test fun groupedCatalogLeavesLegacyEditionAndPlaybackIntact() {
         val app = RuntimeEnvironment.getApplication() as MorseApplication
         val folder = temp.newFolder()
         File("src/fixtures/assets/books/pg-215").copyRecursively(folder.resolve("pg-215"))
@@ -86,8 +88,7 @@ class CatalogJourneyTest {
         withDatabase { it.reading().started(key, offset) }
 
         val results = openCatalog(app).search("london wild call")
-        assertTrue(results.any { it.id.startsWith("se-") })
-        assertTrue(results.none { it.id == key.book })
+        assertTrue(results.single { it.id == key.book }.editions.first().id.startsWith("se-"))
         val reopened = LocalLibrary(folder)
         assertEquals(original, reopened.books.value.single().metadata)
         val history = withDatabase { db ->
@@ -111,6 +112,9 @@ class CatalogJourneyTest {
         condition()
     }
 
+    private fun CatalogBook.writeEntryTo(output: GZIPOutputStream) =
+        CatalogEntry.newBuilder().addAllEditions(editions).build().writeDelimitedTo(output)
+
     @Test fun pendingDeletionBlocksTheSameCatalogEdition() {
         val folder = temp.newFolder()
         val library = LocalLibrary(folder)
@@ -123,7 +127,7 @@ class CatalogJourneyTest {
             }
         }
         val index = temp.newFile()
-        GZIPOutputStream(index.outputStream()).use { book.metadata.writeDelimitedTo(it) }
+        GZIPOutputStream(index.outputStream()).use { book.writeEntryTo(it) }
         val model = CatalogBrowserModel(library, { ContentSearch.open(index.inputStream()) }) { error("Unexpected download") }
         model.select(book)
         ui.setContent { MaterialTheme { CatalogBrowser(model, {}, {}) } }
@@ -136,7 +140,7 @@ class CatalogJourneyTest {
         val file = temp.newFile()
         GZIPOutputStream(file.outputStream()).use { output ->
             for (number in 200..220) catalogBook(number, "Title $number", "Writer", "Subject")
-                .metadata.writeDelimitedTo(output)
+                .writeEntryTo(output)
         }
         app.library.add(catalogBook(215, "Title 215", "Writer", "Subject")) { "Already installed." }
         val loads = AtomicInteger()
@@ -241,7 +245,7 @@ class CatalogJourneyTest {
         val app = RuntimeEnvironment.getApplication() as MorseApplication
         val index = temp.newFile()
         GZIPOutputStream(index.outputStream()).use {
-            catalogBook(11, "Alice in Wonderland", "Lewis Carroll", "Fantasy").metadata.writeDelimitedTo(it)
+            catalogBook(11, "Alice in Wonderland", "Lewis Carroll", "Fantasy").writeEntryTo(it)
         }
         var attempts = 0
         val cleared = AtomicInteger()

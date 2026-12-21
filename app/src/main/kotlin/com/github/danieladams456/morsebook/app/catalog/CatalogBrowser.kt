@@ -119,7 +119,7 @@ internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open:
                 OutlinedTextField(model.query, model::search, Modifier.fillMaxWidth(), singleLine = true,
                     label = { Text("Search by title or author") })
                 when {
-                    model.query.isBlank() -> Text("Search Project Gutenberg and Standard Ebooks.")
+                    model.query.isBlank() -> Text("Search Project Gutenberg’s English-language books.")
                     model.searching -> LinearProgressIndicator(Modifier.fillMaxWidth())
                     model.error != null -> {
                         Text(model.error.orEmpty())

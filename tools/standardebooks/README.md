@@ -37,7 +37,9 @@ python build.py --offline          # replay the two snapshots without network ac
 
 The maintainer command checks the sitemap and reuses records from the tracked
 `standardebooks.pb.gz`. Only new URLs need an OPF from the local cache or
-GitHub. Commit the updated snapshot with any catalog refresh. Use `--force`
+GitHub. The publisher caches OPFs under `../../app/build/standardebooks/`.
+Only the diagnostic CLI writes the sitemap and OPFs in `data/`.
+Commit the updated snapshot with any catalog refresh. Use `--force`
 to fetch corrections to existing OPFs and `--allow-removals` after reviewing
 disappearing URLs. CI needs no GitHub credentials.
 
@@ -46,8 +48,11 @@ to `../../app/build/gutenberg/pg_catalog.csv.gz`. Use `--gutenberg FILE` to
 change that cache location. Offline mode reads it without updating it.
 Only English Text records qualify. Python splits author and subject credits
 on semicolons, collapses whitespace, applies the [#55 rules](../../app/library-decisions.md#edition-grouping-study-55)
-and emits just the preferred edition per work in case-insensitive title order,
-breaking title ties by ID. No text or chapters are bundled.
+and emits a gzip stream of length-delimited `CatalogEntry` messages. Each
+entry contains every matching `Book` in preference order. Entries sort by
+the preferred title (case-insensitive), breaking ties by preferred edition
+ID. No text or chapters are bundled. Regenerate any older flat index with
+`python build.py --offline` after regenerating the Python bindings.
 
 The output is `../../app/build/generated/offlineCatalog/catalog.index`.
 Gradle packages this file unchanged. Android expands filenames ending in

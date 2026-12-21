@@ -1,4 +1,4 @@
-"""Publish one canonical edition per work for the Android app."""
+"""Publish all editions grouped by work for the Android app."""
 
 import argparse
 from collections import defaultdict
@@ -8,10 +8,12 @@ import shutil
 from urllib.request import urlopen
 
 import catalog
+from morsebook.v1.book_pb2 import CatalogEntry
 from grouping import group_key, gutenberg, preference
 
 HERE = Path(__file__).resolve().parent
 BUILD = HERE.parents[1] / "app/build"
+PUBLISH_CACHE = BUILD / "standardebooks"
 SNAPSHOT = HERE / catalog.SNAPSHOT
 GUTENBERG = BUILD / "gutenberg/pg_catalog.csv.gz"
 ASSET = BUILD / "generated/offlineCatalog/catalog.index"
@@ -24,9 +26,10 @@ def publish(snapshot, inputs, output):
     groups = defaultdict(list)
     for book in [*pg.values(), *se]:
         groups[group_key(book) or book.id].append(book)
-    books = [min(group, key=preference) for group in groups.values()]
-    books.sort(key=lambda book: (book.title.casefold(), book.id))
-    catalog.write_books(output, books)
+    for group in groups.values():
+        group.sort(key=preference)
+    ordered = sorted(groups.values(), key=lambda group: (group[0].title.casefold(), group[0].id))
+    catalog.write_records(output, (CatalogEntry(editions=group) for group in ordered))
     return dict(csv_rows=len(pg) + len(excluded), gutenberg=len(pg), standard_ebooks=len(se),
                 editions=len(pg) + len(se), groups=len(groups),
                 multi_edition_groups=sum(len(g) > 1 for g in groups.values()),
@@ -47,7 +50,7 @@ def main():
         inputs = gutenberg(args.gutenberg)
     else:
         if not args.skip_se_refresh:
-            catalog.refresh(catalog.DATA, output=SNAPSHOT, force=args.force,
+            catalog.refresh(PUBLISH_CACHE, output=SNAPSHOT, force=args.force,
                             allow_removals=args.allow_removals)
         with urlopen(MIRROR, timeout=60) as response, catalog.atomic_write(args.gutenberg) as tmp:
             shutil.copyfileobj(response, tmp)

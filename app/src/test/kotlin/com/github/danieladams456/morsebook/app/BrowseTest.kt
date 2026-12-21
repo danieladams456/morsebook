@@ -2,7 +2,6 @@ package com.github.danieladams456.morsebook.app
 
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -52,7 +51,7 @@ class BrowseTest {
     }
 
     @Config(application = DamagedLibraryApplication::class)
-    @Test fun pendingDeletionDoesNotApplyToAnotherEditionOfTheSameWork() {
+    @Test fun failedRemovalShowsPendingDeletionInLibraryAndFindBooks() {
         val library = (ui.activity.application as MorseApplication).library
         val folder = ui.activity.filesDir.resolve("books/pg-215")
         ui.waitUntil(10000) { ui.onAllNodesWithText("Unable to load").fetchSemanticsNodes().isNotEmpty() }
@@ -71,9 +70,7 @@ class BrowseTest {
         val title = "The Call of the Wild"
         ui.waitUntil(10000) { ui.onAllNodesWithText(title, ignoreCase = true).fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText(title, ignoreCase = true).performClick()
-        ui.onNodeWithText(message).assertDoesNotExist()
-        ui.onNodeWithText("Standard Ebooks").assertIsDisplayed()
-        ui.onNodeWithText("Download unavailable").performScrollTo().assertIsNotEnabled()
+        ui.onNodeWithText(message).performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Add to Library").assertDoesNotExist()
     }
 

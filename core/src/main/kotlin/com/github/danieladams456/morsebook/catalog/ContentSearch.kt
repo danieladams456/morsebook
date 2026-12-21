@@ -5,6 +5,7 @@ import java.text.Normalizer
 import java.util.Locale
 import java.util.zip.GZIPInputStream
 import morsebook.v1.Book
+import morsebook.v1.CatalogEntry
 import morsebook.v1.SourceType
 
 private val safeId = Regex("[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -13,15 +14,17 @@ fun Book.validateIdentity() {
     require(safeId.matches(id) && id != "pending" && title.isNotBlank()) { "Invalid book identity: $id" }
 }
 
-data class CatalogBook(val metadata: Book) {
+private fun Book.gutenbergNumber() = acquisition.takeIf { it.type == SourceType.PROJECT_GUTENBERG }
+    ?.externalId?.toIntOrNull()?.takeIf { it > 0 }
+
+data class CatalogBook(val metadata: Book, val editions: List<Book> = listOf(metadata)) {
     init { metadata.validateIdentity() }
 
     val id get() = metadata.id
     val title get() = metadata.title
     val authors get() = metadata.authorsList.joinToString("; ")
     val subjects get() = metadata.subjectsList.joinToString("; ")
-    val number = metadata.acquisition.takeIf { it.type == SourceType.PROJECT_GUTENBERG }
-        ?.externalId?.toIntOrNull()?.takeIf { it > 0 }
+    val number = metadata.gutenbergNumber()
 }
 
 interface ContentSearch {
@@ -40,9 +43,13 @@ private class CatalogSearch(input: InputStream) : ContentSearch {
     private data class Entry(val book: CatalogBook, val terms: String)
 
     private val entries = GZIPInputStream(input.buffered()).buffered().use { stream ->
-        generateSequence { Book.parseDelimitedFrom(stream) }.map { record ->
-            val book = CatalogBook(record)
-            Entry(book, fold("${book.title} ${book.authors}"))
+        generateSequence { CatalogEntry.parseDelimitedFrom(stream) }.mapNotNull { record ->
+            val editions = record.editionsList
+            require(editions.isNotEmpty()) { "Empty catalog entry" }
+            editions.forEach { it.validateIdentity() }
+            val selected = editions.firstOrNull { it.gutenbergNumber() != null } ?: return@mapNotNull null
+            val terms = editions.joinToString(" ") { "${it.title} ${it.authorsList.joinToString(" ")}" }
+            Entry(CatalogBook(selected, editions), fold(terms))
         }.toList()
     }
 

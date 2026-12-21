@@ -29,48 +29,72 @@ Waves","Marín, Alex; Doe, Jane",
 6,Text,en,Unknown,Anonymous,
 ''')
 
-    def test_one_canonical_record_per_work_and_repeatable_bytes(self):
+    def test_all_editions_in_preference_order_and_repeatable_bytes(self):
         extra = """<dc:creator>Writer</dc:creator>
             <dc:source>https://www.gutenberg.org/ebooks/10</dc:source>"""
         books = [catalog.parse_book(s, opf(s, extra)) for s in [B, A]]
         unique = catalog.parse_book("x/solo", opf("x/solo", "<dc:creator>Other</dc:creator>"))
-        catalog.write_books(self.snapshot, [*books, unique])
+        catalog.write_records(self.snapshot, [*books, unique])
         stats = build.publish(self.snapshot, gutenberg(self.csv), self.output)
         first = self.output.read_bytes()
         self.assertEqual(stats, dict(csv_rows=7, gutenberg=5, standard_ebooks=3, editions=8,
                                      groups=5, multi_edition_groups=2, compressed_bytes=len(first)))
-        results = list(catalog.read_books(self.output))
-        self.assertEqual({book.id for book in results[:2]}, {books[1].id, unique.id})
-        self.assertEqual([b.id for b in results[2:]], ["pg-5", "pg-6", "pg-10"])
-        self.assertIn(books[1], results)
-        pg = results[-1]
+        entries = list(catalog.read_records(self.output, build.CatalogEntry))
+        self.assertEqual(len(entries), 5)
+        self.assertEqual(sum(len(e.editions) for e in entries), 8)
+        mixed = next(e for e in entries if len(e.editions) == 3)
+        self.assertEqual(list(mixed.editions[:2]), [books[1], books[0]])
+        self.assertEqual(mixed.editions[2].id, "pg-4")
+        self.assertIn([unique], [list(e.editions) for e in entries[:2]])
+        self.assertEqual([[b.id for b in e.editions] for e in entries[2:]],
+                         [["pg-5"], ["pg-6"], ["pg-10", "pg-2"]])
+        pg = entries[-1].editions[0]
         self.assertEqual(pg.acquisition.external_id, "10")
         self.assertEqual(list(pg.authors), ["Marín, Alex", "Doe, Jane"])
         self.assertEqual(list(pg.subjects), ["Sea", "Adventure"])
         self.assertFalse(pg.HasField("revision"))
-        catalog.write_books(self.snapshot, [unique, *reversed(books)])
+        catalog.write_records(self.snapshot, [unique, *reversed(books)])
         build.publish(self.snapshot, gutenberg(self.csv), self.output)
         self.assertEqual(self.output.read_bytes(), first)
 
     def test_collision_keeps_previous_asset(self):
         self.output.write_bytes(b"previous")
         book = catalog.parse_book(A, opf(A))
-        catalog.write_books(self.snapshot, [book, book])
+        catalog.write_records(self.snapshot, [book, book])
         with self.assertRaisesRegex(ValueError, "duplicate"):
             build.publish(self.snapshot, gutenberg(self.csv), self.output)
         self.assertEqual(self.output.read_bytes(), b"previous")
 
     def test_clean_checkout_refresh_only_fetches_new_urls(self):
         first = catalog.parse_book(A, opf(A))
-        catalog.write_books(self.snapshot, [first])
+        catalog.write_records(self.snapshot, [first])
         with patch("catalog.urlopen", return_value=io.BytesIO(sitemap(A, B))), \
              patch("github.fetch", return_value=[(B, opf(B))]) as fetch:
             catalog.refresh(self.data / "empty", output=self.snapshot)
         fetch.assert_called_once_with([B])
         self.assertEqual(list(catalog.snapshot_books(self.snapshot)), [first, catalog.parse_book(B, opf(B))])
 
+    def test_publisher_leaves_diagnostic_replay_intact(self):
+        diagnostic = self.data / "diagnostic"
+        with (patch("catalog.DATA", diagnostic), patch("build.PUBLISH_CACHE", self.data / "publish"),
+              patch("build.SNAPSHOT", self.snapshot), patch("builtins.print"),
+              patch("catalog.urlopen", return_value=io.BytesIO(sitemap(A))),
+              patch("github.fetch", return_value=[(A, opf(A))])):
+            catalog.refresh(diagnostic)
+            before = (diagnostic / catalog.SNAPSHOT).read_bytes()
+            changed = opf(A, "<dc:creator>New</dc:creator>")
+            with (patch("sys.argv", ["build.py", "--force", "--gutenberg", str(self.csv),
+                                     "--output", str(self.output)]),
+                  patch("catalog.urlopen", return_value=io.BytesIO(sitemap(A, B))),
+                  patch("github.fetch", return_value=[(A, changed), (B, opf(B))]),
+                  patch("build.urlopen", return_value=io.BytesIO(self.csv.read_bytes()))):
+                build.main()
+            self.assertEqual(list(catalog.snapshot_books(self.snapshot))[0].authors[0], "New")
+            catalog.refresh(diagnostic, offline=True)
+            self.assertEqual((diagnostic / catalog.SNAPSHOT).read_bytes(), before)
+
     def test_ci_download_and_offline_replay_without_opfs(self):
-        catalog.write_books(self.snapshot, [catalog.parse_book(A, opf(A))])
+        catalog.write_records(self.snapshot, [catalog.parse_book(A, opf(A))])
         cache = self.data / "download.csv.gz"
         args = ["build.py", "--gutenberg", str(cache), "--output", str(self.output)]
         with (patch("build.SNAPSHOT", self.snapshot), patch("catalog.refresh") as refresh,

@@ -2,6 +2,12 @@ edition = "2026";
 
 package morsebook.v1;
 
+// One offline search result. Installed files still contain a single Book.
+message CatalogEntry {
+  // Nonempty, in descending preference order across providers.
+  repeated Book editions = 1;
+}
+
 message Book {
   string id = 1;
   string title = 2;

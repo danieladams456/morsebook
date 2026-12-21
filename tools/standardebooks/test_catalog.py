@@ -68,7 +68,7 @@ class CatalogTest(unittest.TestCase):
         self.refresh(B, A)
         self.fetch.assert_called_with([A])
         before = self.output.read_bytes()
-        books = list(catalog.read_books(self.output))
+        books = list(catalog.read_records(self.output))
         self.assertEqual([b.acquisition.external_id for b in books],
                          [catalog.BASE + s for s in (A, B)])
         self.assertFalse(books[0].authors)
@@ -90,7 +90,7 @@ class CatalogTest(unittest.TestCase):
             self.refresh(B)
         self.assertEqual(self.output.read_bytes(), before)
         self.refresh(B, allow_removals=True)
-        self.assertEqual(len(list(catalog.read_books(self.output))), 1)
+        self.assertEqual(len(list(catalog.read_records(self.output))), 1)
         self.fetch.reset_mock()
         self.refresh(A, B)
         self.fetch.assert_not_called()
@@ -118,6 +118,23 @@ class CatalogTest(unittest.TestCase):
             catalog.refresh(self.data, offline=True)
         self.open.assert_not_called()
         self.fetch.assert_not_called()
+        self.assertEqual(self.output.read_bytes(), before)
+
+    def test_failed_sitemap_save_preserves_offline_replay(self):
+        self.refresh(A)
+        before = self.output.read_bytes()
+        replace = catalog.os.replace
+
+        def fail_manifest(src, dest):
+            if dest == self.data / "sitemap.xml":
+                raise OSError("manifest failed")
+            replace(src, dest)
+
+        with patch("catalog.os.replace", side_effect=fail_manifest):
+            with self.assertRaisesRegex(OSError, "manifest failed"):
+                self.refresh(A, B)
+        self.assertEqual(self.output.read_bytes(), before)
+        catalog.refresh(self.data, offline=True)
         self.assertEqual(self.output.read_bytes(), before)
 
     def test_failed_write_keeps_snapshot(self):

@@ -90,22 +90,27 @@ def atomic_write(path):
             Path(tmp.name).unlink(missing_ok=True)
 
 
-def read_books(path):
+def read_records(path, message_type=Book):
     with gzip.open(path) as stream:
-        while (book := parse_length_prefixed(Book, stream)) is not None:
+        while (book := parse_length_prefixed(message_type, stream)) is not None:
             yield book
 
 
-def write_books(output, books):
+def write_records(output, records, *, manifest=None):
     with atomic_write(output) as stream:
         with gzip.GzipFile(filename="", fileobj=stream, mode="wb", mtime=0) as gz:
-            for book in books:
-                serialize_length_prefixed(book, gz)
+            for record in records:
+                serialize_length_prefixed(record, gz)
+        # Keep the previous snapshot if saving the replay manifest fails.
+        if manifest is not None:
+            path, xml = manifest
+            with atomic_write(path) as dest:
+                dest.write(xml)
 
 
 def snapshot_books(path):
     seen = set()
-    for book in read_books(path):
+    for book in read_records(path):
         url = book.acquisition.external_id
         if (book.acquisition.type != STANDARD_EBOOKS or not url.startswith(BASE)
                 or not book.title.strip() or book.id != edition_id(url) or book.id in seen):
@@ -132,7 +137,7 @@ def refresh(data, offline=False, force=False, allow_removals=False, batch_size=2
         previous = {b.acquisition.external_id: b for b in snapshot_books(output)}
     elif output.exists():
         previous = {(b.acquisition.external_id or b.sources[0].external_id): b
-                    for b in read_books(output)}  # Also accept pre-#56 snapshots.
+                    for b in read_records(output)}  # Also accept pre-#56 snapshots.
     removed = previous.keys() - {BASE + s for s in slugs}
     if removed:
         print("Removed:", *sorted(removed), sep="\n")
@@ -168,10 +173,8 @@ def refresh(data, offline=False, force=False, allow_removals=False, batch_size=2
     print(f"Books {len(books)}, missing authors {sum(not b.authors for b in books)}, "
           f"missing subjects {sum(not b.subjects for b in books)}")
 
-    write_books(output, books)
-    if not offline:
-        with atomic_write(sitemap) as manifest:
-            manifest.write(xml)
+    manifest = None if offline or reuse_snapshot else (sitemap, xml)
+    write_records(output, books, manifest=manifest)
 
     print(f"{output}: {output.stat().st_size} bytes")
 
@@ -190,7 +193,7 @@ def main():
     commands.add_parser("cat", help="print one JSON object per book")
     args = parser.parse_args()
     if args.command == "cat":
-        for book in read_books(args.data / SNAPSHOT):
+        for book in read_records(args.data / SNAPSHOT):
             print(json.dumps(MessageToDict(book, preserving_proto_field_name=True), ensure_ascii=False))
     else:
         if not 1 <= args.batch_size <= 50 or not math.isfinite(args.delay) or args.delay < 1:
