@@ -18,7 +18,7 @@ class GutenbergTest {
         GZIPOutputStream(file.outputStream()).use { output ->
             fun record(number: Int, title: String, author: String) {
                 val book = Book.newBuilder().setId("pg-$number").setTitle(title).addAuthors(author)
-                    .addSources(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG)
+                    .setSource(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG)
                         .setExternalId(number.toString())).build()
                 CatalogEntry.newBuilder().addEditions(book).build().writeDelimitedTo(output)
             }
@@ -36,11 +36,10 @@ class GutenbergTest {
     @Test fun searchUsesAllCreditsButReturnsOnlyTheFirstSupportedEditionPerEntry() {
         val file = temp.newFile()
         val preferred = Book.newBuilder().setId("se-a").setTitle("Waves").addAuthors("Alex")
-            .addSources(Source.newBuilder().setType(SourceType.STANDARD_EBOOKS))
-            .addSources(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG).setExternalId("1"))
+            .setSource(Source.newBuilder().setType(SourceType.STANDARD_EBOOKS))
             .build()
         fun pg(id: Int) = Book.newBuilder().setId("pg-$id").setTitle("Waves")
-            .addSources(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG)
+            .setSource(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG)
                 .setExternalId(id.toString())).build()
         val editions = listOf(preferred, pg(9), pg(2))
         GZIPOutputStream(file.outputStream()).use { output ->

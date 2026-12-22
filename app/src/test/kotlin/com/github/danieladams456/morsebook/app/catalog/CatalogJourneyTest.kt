@@ -53,10 +53,9 @@ class CatalogJourneyTest {
         val catalog = openCatalog(app)
         val book = catalog.search("london wild call").single { it.id == "pg-215" }
         val preferred = book.editions.first()
-        assertEquals(SourceType.STANDARD_EBOOKS, preferred.getSources(0).type)
-        assertEquals("215", preferred.sourcesList.last().externalId)
+        assertEquals(SourceType.STANDARD_EBOOKS, preferred.source.type)
         assertEquals(215, book.number)
-        assertEquals(book.metadata, book.editions.first { it.getSources(0).type == SourceType.PROJECT_GUTENBERG })
+        assertEquals(book.metadata, book.editions.first { it.source.type == SourceType.PROJECT_GUTENBERG })
         assertTrue(app.library.books.value.isEmpty())
         assertEquals("pg-${book.number}", book.id)
         val folder = temp.newFolder()

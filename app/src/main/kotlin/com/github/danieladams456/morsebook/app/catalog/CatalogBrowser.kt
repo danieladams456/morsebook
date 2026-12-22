@@ -140,7 +140,7 @@ internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open:
                 Text(entry.title, style = MaterialTheme.typography.titleLarge)
                 Text(entry.authors.ifBlank { "Unknown author" })
                 entry.number?.let { Text("Project Gutenberg · eBook #$it") }
-                if (entry.metadata.getSources(0).type == morsebook.v1.SourceType.STANDARD_EBOOKS) {
+                if (entry.metadata.source.type == morsebook.v1.SourceType.STANDARD_EBOOKS) {
                     Text("Standard Ebooks")
                 }
                 if (entry.subjects.isNotBlank()) Text(entry.subjects)

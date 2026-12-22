@@ -12,7 +12,7 @@ import org.junit.rules.TemporaryFolder
 
 internal fun catalogBook(number: Int, title: String, authors: String, subjects: String) =
     CatalogBook(Book.newBuilder().setId("pg-$number").setTitle(title)
-        .addSources(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG).setExternalId(number.toString()))
+        .setSource(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG).setExternalId(number.toString()))
         .addAuthors(authors).addSubjects(subjects).build())
 
 class LocalLibraryTest {
@@ -23,7 +23,7 @@ class LocalLibraryTest {
         val directory = temp.newFolder()
         val metadata = entry.metadata.toBuilder().setId("edition-42")
             .addAuthors("Another author").addSubjects("Children's books")
-            .addSources(Source.newBuilder().setExternalId("second")).build()
+            .build()
         val bytes = byteArrayOf(1, 2, 3)
         LocalLibrary(directory).addGutenberg(CatalogBook(metadata), Cover(CoverFormat.PNG, bytes)) {
             assertEquals(11, it)
