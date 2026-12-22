@@ -39,15 +39,15 @@ def pg_authors(credits):
 
 
 def key(book):
-    authors = pg_authors(book.authors) if book.acquisition.type == PROJECT_GUTENBERG else book.authors
+    authors = pg_authors(book.authors) if book.sources[0].type == PROJECT_GUTENBERG else book.authors
     names = tuple(sorted(filter(None, map(fold, authors))))
     return fold(book.title), names
 
 
 def preference(book):
-    if book.acquisition.type == PROJECT_GUTENBERG:
-        return (1, -int(book.acquisition.external_id))
-    return (0, book.acquisition.external_id)
+    if book.sources[0].type == PROJECT_GUTENBERG:
+        return (1, -int(book.sources[0].external_id))
+    return (0, book.sources[0].external_id)
 
 
 def group_key(book):
@@ -77,8 +77,7 @@ def gutenberg(path):
                 raise ValueError(f"Invalid Gutenberg record {number}")
             book = Book(id=f"pg-{number}", title=title, authors=credits(row["Authors"]),
                         subjects=credits(row["Subjects"]))
-            book.acquisition.type = PROJECT_GUTENBERG
-            book.acquisition.external_id = str(number)
+            book.sources.add(type=PROJECT_GUTENBERG, external_id=str(number))
             books[number] = book
     if not books:
         raise ValueError("No English texts")

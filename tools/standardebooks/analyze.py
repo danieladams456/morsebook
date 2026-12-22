@@ -20,7 +20,7 @@ RISKS = {
 
 
 def edition(book, translated=False):
-    identifier = book.id if book.id.startswith("pg-") else book.acquisition.external_id
+    identifier = book.id if book.id.startswith("pg-") else book.sources[0].external_id
     title = book.title
     subjects = " ".join(book.subjects)
     title_key = fold(title)
@@ -34,13 +34,13 @@ def edition(book, translated=False):
 
 def standard_ebooks(data):
     for book in catalog.snapshot_books(data / catalog.SNAPSHOT):
-        url = book.acquisition.external_id
+        url = book.sources[0].external_id
         slug = url.removeprefix(catalog.BASE)
         raw = (data / "opf" / (slug.replace("/", "_") + ".opf")).read_bytes()
         if catalog.parse_book(slug, raw) != book:
             raise ValueError(f"OPF disagrees with snapshot for {url}")
         metadata = ET.fromstring(raw).find("{*}metadata")
-        ids = [int(source.external_id) for source in book.sources]
+        ids = [int(source.external_id) for source in book.sources[1:]]
         translated = any(node.text == "trl" for node in metadata.findall("{*}meta"))
         yield book, ids, translated
 
@@ -87,7 +87,7 @@ def analyze(data, csv_path):
         matches = {int(b.id[3:]) for b in buckets.get((title, names), []) if b.id.startswith("pg-")}
         citations = []
         for number in ids:
-            sources[number].append(book.acquisition.external_id)
+            sources[number].append(book.sources[0].external_id)
             if number in pg:
                 status = "matched" if number in matches else "different"
             else:

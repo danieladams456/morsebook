@@ -53,14 +53,14 @@ class CatalogJourneyTest {
         val catalog = openCatalog(app)
         val book = catalog.search("london wild call").single { it.id == "pg-215" }
         val preferred = book.editions.first()
-        assertEquals(SourceType.STANDARD_EBOOKS, preferred.acquisition.type)
-        assertEquals("215", preferred.sourcesList.single().externalId)
+        assertEquals(SourceType.STANDARD_EBOOKS, preferred.getSources(0).type)
+        assertEquals("215", preferred.sourcesList.last().externalId)
         assertEquals(215, book.number)
-        assertEquals(book.metadata, book.editions.first { it.acquisition.type == SourceType.PROJECT_GUTENBERG })
+        assertEquals(book.metadata, book.editions.first { it.getSources(0).type == SourceType.PROJECT_GUTENBERG })
         assertTrue(app.library.books.value.isEmpty())
         assertEquals("pg-${book.number}", book.id)
         val folder = temp.newFolder()
-        LocalLibrary(folder).add(book) { number ->
+        LocalLibrary(folder).addGutenberg(book) { number ->
             assertEquals(book.number, number)
             "Chapter I\n\nInto the wild."
         }
@@ -73,7 +73,7 @@ class CatalogJourneyTest {
         val folder = temp.newFolder()
         File("src/fixtures/assets/books/pg-215").copyRecursively(folder.resolve("pg-215"))
         val original = LocalLibrary(folder).books.value.single().metadata
-        assertTrue(!original.hasAcquisition())
+        assertEquals("pg-215", original.id)
         fun <T> withDatabase(block: (ReadingDatabase) -> T): T {
             val db = Room.databaseBuilder(app, ReadingDatabase::class.java, "catalog-test.db")
                 .allowMainThreadQueries().build()
@@ -119,7 +119,7 @@ class CatalogJourneyTest {
         val folder = temp.newFolder()
         val library = LocalLibrary(folder)
         val book = catalogBook(215, "The Call of the Wild", "Jack London", "")
-        library.add(book) { "Text." }
+        library.addGutenberg(book) { "Text." }
         assertFailsWith<IllegalStateException> {
             library.delete(book.id) {
                 folder.resolve(book.id).writeText("blocks rollback")
@@ -142,7 +142,7 @@ class CatalogJourneyTest {
             for (number in 200..220) catalogBook(number, "Title $number", "Writer", "Subject")
                 .writeEntryTo(output)
         }
-        app.library.add(catalogBook(215, "Title 215", "Writer", "Subject")) { "Already installed." }
+        app.library.addGutenberg(catalogBook(215, "Title 215", "Writer", "Subject")) { "Already installed." }
         val loads = AtomicInteger()
         val cleared = AtomicInteger()
         val ready = CountDownLatch(1)
@@ -250,10 +250,10 @@ class CatalogJourneyTest {
         var attempts = 0
         val cleared = AtomicInteger()
         val factory = {
-            CatalogBrowserModel(app.library, { ContentSearch.open(index.inputStream()) }) {
+            CatalogBrowserModel(app.library, { ContentSearch.open(index.inputStream()) }, ProviderImporter(GutenbergImporter {
                 if (++attempts == 1) throw IOException("Offline")
                 "Chapter I\n\nDown the rabbit hole."
-            }.apply { addCloseable { cleared.incrementAndGet() } }
+            })).apply { addCloseable { cleared.incrementAndGet() } }
         }
         ui.setContent {
             MaterialTheme {

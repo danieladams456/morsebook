@@ -14,7 +14,7 @@ fun Book.validateIdentity() {
     require(safeId.matches(id) && id != "pending" && title.isNotBlank()) { "Invalid book identity: $id" }
 }
 
-private fun Book.gutenbergNumber() = acquisition.takeIf { it.type == SourceType.PROJECT_GUTENBERG }
+fun Book.gutenbergNumber() = sourcesList.firstOrNull()?.takeIf { it.type == SourceType.PROJECT_GUTENBERG }
     ?.externalId?.toIntOrNull()?.takeIf { it > 0 }
 
 data class CatalogBook(val metadata: Book, val editions: List<Book> = listOf(metadata)) {

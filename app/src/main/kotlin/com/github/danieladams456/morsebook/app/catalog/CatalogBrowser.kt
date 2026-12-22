@@ -27,7 +27,7 @@ import kotlinx.coroutines.withContext
 internal class CatalogBrowserModel(
     private val library: LocalLibrary,
     private val loadIndex: () -> ContentSearch,
-    private val download: (Int) -> String
+    private val importer: BookImporter
 ) : ViewModel() {
     val books = library.books
     val unavailableTitles = library.unavailableTitles
@@ -84,7 +84,7 @@ internal class CatalogBrowserModel(
         error = null
         viewModelScope.launch {
             try {
-                openedBook = withContext(Dispatchers.IO) { library.add(entry, download = download).id }
+                openedBook = withContext(Dispatchers.IO) { library.add(entry, importer = importer).id }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -140,7 +140,7 @@ internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open:
                 Text(entry.title, style = MaterialTheme.typography.titleLarge)
                 Text(entry.authors.ifBlank { "Unknown author" })
                 entry.number?.let { Text("Project Gutenberg · eBook #$it") }
-                if (entry.metadata.acquisition.type == morsebook.v1.SourceType.STANDARD_EBOOKS) {
+                if (entry.metadata.getSources(0).type == morsebook.v1.SourceType.STANDARD_EBOOKS) {
                     Text("Standard Ebooks")
                 }
                 if (entry.subjects.isNotBlank()) Text(entry.subjects)

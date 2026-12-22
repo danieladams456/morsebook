@@ -2,7 +2,6 @@ package com.github.danieladams456.morsebook.app.catalog
 
 import com.github.danieladams456.morsebook.app.data.Book
 import com.github.danieladams456.morsebook.catalog.CatalogBook
-import com.github.danieladams456.morsebook.catalog.GutenbergBookNormalizer
 import com.github.danieladams456.morsebook.catalog.NormalizedChapter
 import com.github.danieladams456.morsebook.catalog.validateIdentity
 import java.io.File
@@ -92,18 +91,17 @@ internal class LocalLibrary(
         return directory.resolve("$bookId/$chapterId.txt").readText()
     }
 
-    fun add(entry: CatalogBook, cover: Cover? = null, download: (Int) -> String): Book {
+    fun add(entry: CatalogBook, cover: Cover? = null, importer: BookImporter): Book {
         val id = entry.id
         synchronized(this) {
             installedOrCheckPending(id)?.let { return it }
             retryCleanup(id)
         }
-        val number = requireNotNull(entry.number) { "No Gutenberg download for $id" }
-        val chapters = GutenbergBookNormalizer().normalize(download(number), entry.title)
-        require(chapters.isNotEmpty()) { "This edition has no playable text." }
+        val imported = importer.importBook(entry.metadata)
         return synchronized(this) {
             installedOrCheckPending(id)?.let { return it }
-            val book = install(entry.metadata, chapters, cover)
+            val metadata = imported.revision?.let { entry.metadata.toBuilder().setRevision(it).build() } ?: entry.metadata
+            val book = install(metadata, imported.chapters, cover)
             localBooks.value = books.value + book
             book
         }

@@ -4,6 +4,11 @@ import java.text.Normalizer
 
 data class NormalizedChapter(val title: String, val text: String)
 
+internal fun normalizeMorseText(text: String) = Normalizer.normalize(text, Normalizer.Form.NFKD)
+    .replace("æ", "ae").replace("Æ", "AE")
+    .replace(Regex("\\p{M}+"), "").replace('‘', '\'').replace('’', '\'')
+    .replace('“', '"').replace('”', '"').replace('—', '-').replace('–', '-')
+
 class GutenbergBookNormalizer {
     private val start = Regex("""(?im)^[ \t]*\*{3}[ \t]*START OF (?:THE|THIS) PROJECT GUTENBERG[^\n]*""")
     private val end = Regex("""(?im)^[ \t]*\*{3}[ \t]*END OF (?:THE|THIS) PROJECT GUTENBERG[^\n]*""")
@@ -15,11 +20,7 @@ class GutenbergBookNormalizer {
         val source = raw.trimStart('\uFEFF').replace("\r\n", "\n").replace('\r', '\n')
         val from = start.find(source)?.range?.last?.plus(1) ?: 0
         val body = source.substring(from, end.find(source, from)?.range?.first ?: source.length)
-        val lines = Normalizer.normalize(body, Normalizer.Form.NFKD)
-            .replace("æ", "ae").replace("Æ", "AE")
-            .replace(Regex("\\p{M}+"), "").replace('‘', '\'').replace('’', '\'')
-            .replace('“', '"').replace('”', '"').replace('—', '-').replace('–', '-')
-            .lines().map { it.trimEnd() }
+        val lines = normalizeMorseText(body).lines().map { it.trimEnd() }
         // Keep contents and front matter. A run of consecutive headings is a list,
         // and a heading without a body stays in the surrounding text.
         fun candidates(pattern: Regex) = lines.indices.filter { index ->

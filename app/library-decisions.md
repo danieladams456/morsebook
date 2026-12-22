@@ -20,15 +20,15 @@ per entry. Until #58, only Gutenberg editions can be installed. Entries
 without a supported edition are skipped before the result limit. Alternative
 edition selection is planned for #59.
 
-The acquisition field identifies the provider and its download identifier.
-Gutenberg citations in sources describe provenance only. Standard Ebooks
+The first source identifies the provider and its download identifier.
+Later Gutenberg citations describe provenance only. Standard Ebooks
 uses `se-` plus the first 32 hex digits of the canonical URL’s SHA-256 hash.
 Duplicate IDs fail generation. Revision is reserved for a known version of
 the edition’s text. Metadata alone cannot establish it. A different edition
 can become preferred on refresh. Installed metadata, bookmarks and Last
 Played stay under the original edition ID even if it leaves Find Books.
 
-Adding a Gutenberg edition needs a network connection. The app requests Gutenberg’s UTF-8 plain text, with a two-minute download deadline and an 8 MiB input limit for in-memory normalization. Downloads and normalization run outside the library lock so playback can continue. Imported chapters and their manifest become visible together through one directory rename. The catalog assigns `pg-<number>` as the Library ID and directory name. The acquisition external ID supplies the Gutenberg download number. Playback, chapter browsing, and system media controls share the same local library.
+Adding a Gutenberg edition needs a network connection. The app requests Gutenberg’s UTF-8 plain text, with a two-minute download deadline and an 8 MiB input limit for in-memory normalization. Downloads and normalization run outside the library lock so playback can continue. Imported chapters and their manifest become visible together through one directory rename. The catalog assigns `pg-<number>` as the Library ID and directory name. The first source’s external ID supplies the Gutenberg download number. Playback, chapter browsing, and system media controls share the same local library.
 
 ## Unavailable books
 

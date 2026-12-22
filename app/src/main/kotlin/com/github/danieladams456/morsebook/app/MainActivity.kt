@@ -23,7 +23,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.github.danieladams456.morsebook.app.data.Book
 import com.github.danieladams456.morsebook.app.catalog.CatalogBrowser
 import com.github.danieladams456.morsebook.app.catalog.CatalogBrowserModel
-import com.github.danieladams456.morsebook.app.catalog.GutenbergDownloads
+import com.github.danieladams456.morsebook.app.catalog.ProviderImporter
 import com.github.danieladams456.morsebook.app.catalog.openCatalog
 import com.github.danieladams456.morsebook.app.catalog.LocalLibrary
 import com.github.danieladams456.morsebook.app.playback.*
@@ -65,7 +65,7 @@ class MainActivity : ComponentActivity() {
             val unavailable by installed.unavailableTitles.collectAsState()
             MaterialTheme {
                 LibraryBrowser(books, app.playback, passageViewport, catalogFactory = {
-                    CatalogBrowserModel(installed, { openCatalog(app) }, GutenbergDownloads::download)
+                    CatalogBrowserModel(installed, { openCatalog(app) }, ProviderImporter())
                 }, deleteBook = app.playback::deleteBook, unavailable = unavailable, pending = pending)
             }
         }

@@ -70,8 +70,7 @@ def parse_book(slug, xml):
         raise ValueError(f"Invalid identifier or title for {slug}: {values('identifier')}")
     book = Book(id=edition_id(url),
                 title=titles[0], authors=values("creator"), subjects=values("subject"))
-    book.acquisition.type = STANDARD_EBOOKS
-    book.acquisition.external_id = url
+    book.sources.add(type=STANDARD_EBOOKS, external_id=url)
     numbers = {int(m[1]) for source in values("source") if (m := SOURCE.fullmatch(source))}
     for number in sorted(numbers):
         book.sources.add(type=PROJECT_GUTENBERG, external_id=str(number))
@@ -111,8 +110,10 @@ def write_records(output, records, *, manifest=None):
 def snapshot_books(path):
     seen = set()
     for book in read_records(path):
-        url = book.acquisition.external_id
-        if (book.acquisition.type != STANDARD_EBOOKS or not url.startswith(BASE)
+        if not book.sources:
+            raise ValueError("Missing Standard Ebooks source")
+        url = book.sources[0].external_id
+        if (book.sources[0].type != STANDARD_EBOOKS or not url.startswith(BASE)
                 or not book.title.strip() or book.id != edition_id(url) or book.id in seen):
             raise ValueError(f"Invalid or duplicate Standard Ebooks record: {url}")
         seen.add(book.id)
@@ -134,10 +135,10 @@ def refresh(data, offline=False, force=False, allow_removals=False, batch_size=2
     slugs = listing(xml)
     previous = {}
     if output.exists() and reuse_snapshot:
-        previous = {b.acquisition.external_id: b for b in snapshot_books(output)}
+        previous = {b.sources[0].external_id: b for b in snapshot_books(output)}
     elif output.exists():
-        previous = {(b.acquisition.external_id or b.sources[0].external_id): b
-                    for b in read_records(output)}  # Also accept pre-#56 snapshots.
+        previous = {b.sources[0].external_id: b
+                    for b in read_records(output) if b.sources and b.sources[0].type == STANDARD_EBOOKS}
     removed = previous.keys() - {BASE + s for s in slugs}
     if removed:
         print("Removed:", *sorted(removed), sep="\n")

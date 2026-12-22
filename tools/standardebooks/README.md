@@ -131,14 +131,14 @@ URL order with no gzip timestamp. Each record contains
   SHA-256 digest, suitable for the app's filesystem-safe ID rules
 - the first Dublin Core title, ordered creators as authors, and subjects.
   Missing authors or subjects produce empty lists and are counted in the log
-- an `acquisition` field with the STANDARD_EBOOKS provider and canonical URL.
-  The separate `sources` list holds distinct Gutenberg citations in numeric
+- a first source with the STANDARD_EBOOKS provider and canonical URL.
+  Later entries in `sources` hold distinct Gutenberg citations in numeric
   order. They are never used for downloading. Chapters and revision are unset.
 
 `cat` emits one protobuf JSON object per line, omitting unset fields.
 Both SE snapshots use this format. The combined Android stream additionally
 contains Gutenberg books with `pg-<number>` IDs and the decimal download
-number in `acquisition.external_id`.
+number in `sources[0].external_id`.
 
 ## Access and redistribution
 
