@@ -4,6 +4,8 @@ import com.github.danieladams456.morsebook.catalog.CatalogBook
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import morsebook.v1.Book
 import morsebook.v1.Source
 import morsebook.v1.SourceType
@@ -18,6 +20,45 @@ internal fun catalogBook(number: Int, title: String, authors: String, subjects: 
 class LocalLibraryTest {
     @get:Rule val temp = TemporaryFolder()
     private val entry = catalogBook(11, "Alice", "Carroll", "")
+
+    @Test fun fallbackWalksTheGivenOrderAcrossAndWithinProviders() = runBlocking {
+        val first = catalogBook(21, "Alice", "Carroll", "").metadata
+        val group = CatalogBook(first, listOf(first, entry.metadata, standardEntry().metadata))
+        val attempts = mutableListOf<String>()
+        val library = LocalLibrary(temp.newFolder())
+        val result = library.addFirstAvailable(group, BookImporter { book ->
+            attempts += book.id
+            if (attempts.size == 1) throw java.io.IOException("Offline")
+            if (attempts.size == 2) throw IllegalArgumentException("Invalid text")
+            fixtureImporter().importBook(book)
+        })
+        assertEquals(listOf("pg-21", "pg-11", "se-alice"), attempts)
+        assertEquals("se-alice", result.id)
+        assertEquals(result.id, library.books.value.single().id)
+    }
+
+    @Test fun cancellationAndStorageFailuresStopFallback() = runBlocking {
+        val folder = temp.newFolder()
+        val library = LocalLibrary(folder)
+        val attempts = mutableListOf<String>()
+        assertFailsWith<CancellationException> {
+            library.addFirstAvailable(standardEntry(), BookImporter {
+                attempts += it.id
+                throw CancellationException()
+            })
+        }
+        assertEquals(listOf("se-alice"), attempts)
+        attempts.clear()
+        folder.resolve("pending").writeText("Block staging")
+        assertFailsWith<IllegalStateException> {
+            library.addFirstAvailable(standardEntry(), BookImporter {
+                attempts += it.id
+                fixtureImporter().importBook(it)
+            })
+        }
+        assertEquals(listOf("se-alice"), attempts)
+        assertTrue(library.books.value.isEmpty())
+    }
 
     @Test fun metadataAndFilesSurviveWithoutCatalogOrProviderBasedIdLookup() {
         val directory = temp.newFolder()

@@ -5,27 +5,18 @@ import com.github.danieladams456.morsebook.catalog.standardEbooksUrl
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
-import kotlinx.coroutines.CancellationException
 import morsebook.v1.Book
-
-internal class StandardImportFailure(cause: Exception) : IOException(cause)
 
 internal class StandardEbooksImporter(
     private val connect: (String) -> HttpURLConnection = { URL(it).openConnection() as HttpURLConnection }
 ) : BookImporter {
     override fun importBook(book: Book): ImportedBook {
         val url = requireNotNull(book.standardEbooksUrl())
-        try {
-            val page = download(connection(url), 1024 * 1024) { it.readBytes().decodeToString() }
-            val prefix = URL(url).path + "/downloads/"
-            val path = Regex("""href="(${Regex.escape(prefix)}[a-z0-9_-]+[.]epub)"""")
-                .find(page)?.groupValues?.get(1) ?: throw IOException("Compatible EPUB unavailable")
-            return fetch(url, path, true)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            throw StandardImportFailure(e)
-        }
+        val page = download(connection(url), 1024 * 1024) { it.readBytes().decodeToString() }
+        val prefix = URL(url).path + "/downloads/"
+        val path = Regex("""href="(${Regex.escape(prefix)}[a-z0-9_-]+[.]epub)"""")
+            .find(page)?.groupValues?.get(1) ?: throw IOException("Compatible EPUB unavailable")
+        return fetch(url, path, true)
     }
 
     private fun connection(url: String) = connect(url).apply { instanceFollowRedirects = false }

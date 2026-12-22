@@ -1,9 +1,5 @@
 import com.android.build.api.artifact.SingleArtifact
-import groovy.json.JsonSlurper
-import java.io.OutputStream
-import java.time.LocalDate
-import java.security.DigestInputStream
-import java.security.MessageDigest
+import morsebook.CatalogManifest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
@@ -83,22 +79,6 @@ val candidate = rootProject.layout.projectDirectory.dir("tools/catalog/build")
 val catalogManifest = candidate.file("manifest.json").asFile
 val catalogFile = candidate.file("catalog.pb.gz").asFile
 
-fun verifyCatalog(stream: java.io.InputStream, size: Long) {
-    val pin = JsonSlurper().parse(catalogManifest) as Map<*, *>
-    val version = pin["version"] as String
-    val counts = pin["providers"] as Map<*, *>
-    require(pin["schemaVersion"] == 1 && version.matches(Regex("""\d{4}\.\d{2}\.\d{2}\.[1-9]\d*""")))
-    LocalDate.parse(version.substringBeforeLast('.').replace('.', '-'))
-    require(pin["url"] == "https://github.com/danieladams456/morsebook/releases/download/catalog-$version/catalog.pb.gz")
-    require(counts.keys == setOf("gutenberg", "standardEbooks") && counts.values.all { it is Int && it > 0 })
-    require(counts.values.sumOf { it as Int } == pin["editions"] && pin["entries"] as Int in 1..(pin["editions"] as Int))
-    val hash = MessageDigest.getInstance("SHA-256")
-    DigestInputStream(stream, hash).transferTo(OutputStream.nullOutputStream())
-    check(size > 0 && size == (pin["compressedBytes"] as Int).toLong() && hash.digest().toHexString() == pin["sha256"]) {
-        "Catalog length or digest mismatch for $version. Regenerate with tools/catalog/build.py."
-    }
-}
-
 // Transitional source until the first release provides a committed pin (#61).
 val stageCatalog = tasks.register<Sync>("stageCatalog") {
     from(providers.provider {
@@ -110,7 +90,7 @@ val stageCatalog = tasks.register<Sync>("stageCatalog") {
     into(layout.buildDirectory.dir("generated/offlineCatalog"))
     inputs.file(catalogManifest)
     outputs.upToDateWhen { false }
-    doFirst { catalogFile.inputStream().use { verifyCatalog(it, catalogFile.length()) } }
+    doFirst { catalogFile.inputStream().use { CatalogManifest.read(catalogManifest).verify(it) } }
 }
 
 // The Android asset merger expands .gz files and strips their extension.
@@ -135,7 +115,7 @@ fun verifyArchive(file: File, bundle: Boolean = false) {
         val path = if (bundle) "base/assets/catalog.pb.gz" else "assets/catalog.pb.gz"
         val entry = checkNotNull(zip.getEntry(path)) { "Missing catalog in $file" }
         check(bundle || entry.method == ZipEntry.STORED) { "Catalog was recompressed in $file" }
-        zip.getInputStream(entry).use { verifyCatalog(it, entry.size) }
+        zip.getInputStream(entry).use { CatalogManifest.read(catalogManifest).verify(it) }
     }
 }
 
@@ -149,6 +129,7 @@ androidComponents.onVariants { variant ->
 
     val apks = variant.artifacts.get(SingleArtifact.APK)
     val verify = tasks.register("verify${name}Catalog") {
+        inputs.file(catalogManifest)
         inputs.dir(apks)
         doLast {
             val files = apks.get().asFile.walk().filter { it.extension == "apk" }.toList()
@@ -160,6 +141,7 @@ androidComponents.onVariants { variant ->
 
     val bundle = variant.artifacts.get(SingleArtifact.BUNDLE)
     val verifyBundle = tasks.register("verify${name}BundleCatalog") {
+        inputs.file(catalogManifest)
         inputs.file(bundle)
         doLast { verifyArchive(bundle.get().asFile, bundle = true) }
     }

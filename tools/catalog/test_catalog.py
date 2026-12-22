@@ -6,7 +6,6 @@ from unittest.mock import patch
 
 import catalog
 import github
-from grouping import quality_score
 
 A = "a-writer/a-book"
 B = "b-writer/second-book/a-translator"
@@ -32,8 +31,8 @@ def opf(slug, extra=""):
 class CatalogTest(unittest.TestCase):
     def test_cover_quality_requires_manifest_declaration(self):
         raw = opf(A).replace(b"</package>", b'<manifest><item properties="svg cover-image"/></manifest></package>')
-        self.assertEqual(quality_score(catalog.parse_book(A, raw)), 60)
-        self.assertEqual(quality_score(catalog.parse_book(A, opf(A))), 40)
+        self.assertEqual(catalog.parse_book(A, raw).quality, 60)
+        self.assertEqual(catalog.parse_book(A, opf(A)).quality, 40)
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

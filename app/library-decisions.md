@@ -2,7 +2,7 @@
 
 ## Finding and adding a book
 
-**Find Books** opens from the plus button in **Library**. Typing searches title and author together. Every term must match, in any order, ignoring case and accents. A 150 ms pause between edits avoids scanning on every keystroke. Matching is binary. Sort the complete catalog by descending quality score of the displayed edition, then accent- and case-folded title and edition ID. Return up to 100 matches and prompt for refinement if more exist. The builder assigns `Book.quality_score`. Missing scores read as zero. A hidden edition can match the query but cannot change the displayed edition’s score.
+**Find Books** opens from the plus button in **Library**. Typing searches title and author together. Every term must match, in any order, ignoring case and accents. A 150 ms pause between edits avoids scanning on every keystroke. Matching is binary. The builder sorts the catalog by descending quality of the first edition, then accent- and case-folded title and edition ID. Android filters the results in file order. Return up to 100 matches and prompt for refinement if more exist. The builder assigns `Book.quality`. Missing scores read as zero.
 
 **Book Details** shows the catalog title, author, subjects, and provider details. Back returns to the same search. **Add to Library** shows progress while the book downloads and opens the local **Book** screen once the chapters are ready. Back from there returns to **Library**. The listener chooses when to play. Revisiting an installed edition offers **Open in Library**.
 
@@ -34,9 +34,17 @@ from the [Gutenberg catalog](https://www.gutenberg.org/ebooks/offline_catalogs.h
 It applies the #55 rules below and keeps every edition in preference order.
 The cached run for #56 grouped 63,717 editions into 62,430 entries in
 4,285,600 compressed bytes. Android packages the gzip stream of
-length-delimited `CatalogEntry` messages as `catalog.pb.gz`. Core matches
-titles and authors across editions and returns the first supported edition
-per entry. Entries without a supported edition are skipped before the result limit.
+length-delimited `CatalogEntry` messages as `catalog.pb.gz`. Core searches only
+the title and authors of the first supported edition in each entry. Find Books
+displays that edition. The index retains the ordered editions for fallback and
+exact-ID repair. Entries without a supported edition are skipped before the
+result limit.
+
+If download or conversion fails, try the remaining supported editions in file
+order, even across editions from the same provider. Disclose a switch before
+opening the alternative with its own ID, installed text and progress. Cancellation,
+storage failures and explicit repairs never switch editions. With no usable
+alternative the listener can retry.
 
 The source identifies the provider and its download identifier.
 Only the offline study reads Gutenberg citations. Standard Ebooks
@@ -64,11 +72,6 @@ paragraphs and verse stay in the text. Navigation, publisher pages, notes,
 note references and images are excluded. Both providers share Morse
 character normalization.
 
-If download or conversion fails, try the first grouped Gutenberg edition
-and disclose the switch before opening it. Its own ID, installed text and
-progress apply. Storage failures do not trigger fallback. With no usable
-alternative the listener can retry.
-
 ### Conversion checks
 
 The ten comparison books below yielded 14, 33, 50, 61, 12, 140, 31, 38,
@@ -83,7 +86,7 @@ A full editorial review remains outside this sample.
 
 On startup, the Library checks each installed copy independently. Books with unreadable or invalid metadata or missing or empty chapter files appear as **Unable to load**. The row shows the title when it can be recovered safely and the folder ID otherwise. Startup continues without a prompt. Playback and reading history restoration skip these books.
 
-Tapping the row offers **Repair book**, **Remove book** or **Cancel**. Repair looks up the exact edition in the offline catalog, including editions grouped behind another provider. Adding a damaged edition through Find Books or Gutenberg fallback also repairs it. Healthy copies open immediately. Pending deletions block repair.
+Tapping the row offers **Repair book**, **Remove book** or **Cancel**. Repair looks up the exact edition in the offline catalog, including editions grouped behind another provider. Adding a damaged edition through Find Books or edition fallback also repairs it. Healthy copies open immediately. Pending deletions block repair.
 
 Repair downloads and validates a replacement before changing the old files or history. When chapter counts and ordered titles match and the old chapter IDs are usable, repair keeps those IDs, read status and Last Played. It clamps bookmarks to the new chapter lengths. Changes within a chapter can still shift the saved passage. If the chapter lists cannot be matched, the listener must confirm resetting that edition’s history. Canceling leaves the original copy untouched.
 
@@ -106,7 +109,7 @@ Normalization folds accented letters, standardizes quotes and dashes, and keeps 
 ## Edition grouping study (#55)
 
 The study evaluated grouping by exact normalized title and author list.
-Only the offline study report keeps all alternatives. Apply the
+The catalog keeps all editions of each work. Apply the
 same rule within and across catalogs. Citations describe source material
 and never join groups. No manual decisions or per-book exceptions are needed.
 

@@ -50,10 +50,14 @@ Only English Text records qualify. Python splits author and subject credits
 on semicolons, collapses whitespace, applies the [#55 rules](../../app/library-decisions.md#edition-grouping-study-55)
 and emits a gzip stream of length-delimited `CatalogEntry` messages. Each
 entry contains every matching `Book` in non-increasing quality order.
-Provider, URL and numeric ID break ties. Entries sort by
-the preferred title (case-insensitive), breaking ties by preferred edition
-ID. No text or chapters are bundled. Regenerate any older flat index with
-`python build.py --offline` after regenerating the Python bindings.
+Provider, URL and numeric ID break ties. The builder sorts entries by the
+first edition’s descending quality, then by its accent- and case-folded title
+and ID. Android preserves that order. No text or chapters are bundled.
+
+After the pre-release field renumbering, regenerate the Python bindings and
+run `python build.py --offline --snapshot standardebooks.pb.gz` to replace
+any older generated snapshot. Rebuild the diagnostic snapshot from the cached
+OPFs in a directory without the old snapshot.
 
 The default build writes `build/catalog.pb.gz`, `build/standardebooks.pb.gz` and
 `build/manifest.json`. The manifest records the SHA-256 and size of the compressed
@@ -78,9 +82,10 @@ cmp /tmp/repeat.pb.gz build/catalog.pb.gz
 
 This is the manual bootstrap for [#61](https://github.com/danieladams456/morsebook/issues/61).
 Ordinary CI temporarily runs `build.py --skip-se-refresh`. Its offline fixtures
-need no network after setup. On pull requests, the pinned protoc generates
+need no network after setup. Once the schema checker lands, the pinned protoc generates
 descriptors for any changes to the edition 2026 book schema. The compatibility
-check preserves existing fields, enum values and reservations.
+check protects field numbers, enum values and reservations. Retiring a field
+requires reserving its number.
 
 1. Install a GitHub App only on this repository with Contents and Pull requests
    read/write permissions. Create the `catalog-publication` Actions environment,
@@ -90,8 +95,9 @@ check preserves existing fields, enum values and reservations.
    trigger ordinary PR CI. Never supply it to the validation job.
 2. After merge, dispatch **Bootstrap catalog** on `main` with both inputs off.
    The refresh uses the job's read-only GitHub token for `gh api graphql`
-   access to public Standard Ebooks OPFs. It fetches both providers, runs
-   the production reader and eight searches, checks the normal and fixture
+   access to public Standard Ebooks OPFs. It fetches both providers, compares
+   all Standard Ebooks records in the two assets, runs the production reader
+   and eight searches, checks the normal and fixture
    APKs, and runs `.maestro/offline-catalog.yaml` alone on an offline Pixel 6.
    Review any missing URLs before explicitly allowing removals. The override
    cannot waive empty inputs or integrity checks.
@@ -181,13 +187,11 @@ URL order with no gzip timestamp. Each record contains
 - the first Dublin Core title, ordered creators as authors, and subjects.
   Missing authors or subjects produce empty lists and are counted in the log
 - a single source with the STANDARD_EBOOKS provider and canonical URL.
-  The publisher sets `Book.quality` to `KNOWN_COVER` when an OPF manifest
-  item declares the `cover-image` property. Missing declarations and Gutenberg
-  CSV records leave this flag unset. No artwork is downloaded for ranking.
-  The builder writes `Book.quality_score` on every edition in the combined
-  catalog and release snapshot, including editions reused from older snapshots.
-  A known cover scores 60 and no known cover scores 40. The app reads the
-  stored score directly. An absent score reads as zero.
+  The builder writes a single signed integer `Book.quality` at import.
+  An OPF manifest item declaring `cover-image` scores 60. Other editions,
+  including Gutenberg CSV records, score 40. No artwork is downloaded.
+  The app reads an absent score as zero. Incremental refresh retains existing
+  scores, so use `--force` to re-evaluate Standard Ebooks after scoring changes.
   Chapters and revision are unset. Only the diagnostic analysis reads
   Gutenberg citations from the raw OPFs. They do not determine membership.
 

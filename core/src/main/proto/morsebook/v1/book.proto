@@ -4,28 +4,21 @@ package morsebook.v1;
 
 // One offline search result. Installed files still contain a single Book.
 message CatalogEntry {
-  // Nonempty, in non-increasing quality_score order.
+  // Nonempty, in non-increasing quality order.
   repeated Book editions = 1;
 }
 
 message Book {
   string id = 1;
   string title = 2;
-  reserved 3; // Former repeated citations.
-  repeated string authors = 4;
-  repeated string subjects = 5;
-  repeated Chapter chapters = 6;
-  Source source = 7;
+  repeated string authors = 3;
+  repeated string subjects = 4;
+  repeated Chapter chapters = 5;
+  Source source = 6;
+  // Assigned by the catalog builder. Unscored books rank at zero.
+  int32 quality = 7;
   // Absent when the provider's text revision is unknown.
   string revision = 8;
-  // Cover metadata retained for scoring existing snapshots.
-  enum Quality {
-    QUALITY_UNSPECIFIED = 0;
-    KNOWN_COVER = 1;
-  }
-  Quality quality = 9;
-  // Assigned by the catalog builder. Unscored books rank at zero.
-  uint32 quality_score = 10;
 }
 
 message Source {

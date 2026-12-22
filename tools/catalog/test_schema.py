@@ -18,6 +18,16 @@ class SchemaTest(unittest.TestCase):
         self.book.field.add(name="title", number=2, type=FieldDescriptorProto.TYPE_STRING)
         compare(self.base, self.current)
 
+    def test_retiring_an_enum_field_requires_reserving_its_number(self):
+        self.base.message_type[0].field.add(name="quality", number=9, type=FieldDescriptorProto.TYPE_ENUM,
+                                            type_name=".v1.Book.Quality")
+        self.book.ClearField("enum_type")
+        self.book.field.add(name="quality", number=10, type=FieldDescriptorProto.TYPE_INT32)
+        with self.assertRaises(ValueError):
+            compare(self.base, self.current)
+        self.book.reserved_range.add(start=9, end=10)
+        compare(self.base, self.current)
+
     def test_incompatible_changes(self):
         field = self.book.field[0]
         for attribute, value in [("name", "reused"), ("type", FieldDescriptorProto.TYPE_INT32),

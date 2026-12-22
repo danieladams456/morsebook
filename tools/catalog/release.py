@@ -131,6 +131,9 @@ if __name__ == "__main__":
     if args.action == "version":
         print(version())
     elif args.action == "verify":
+        # Only the read-only validation job has generated Python protobuf bindings.
+        from build import verify_snapshot
+        verify_snapshot(BUILD / "standardebooks.pb.gz", BUILD / "catalog.pb.gz")
         print(verify(BUILD, override)[2])
     else:
         run = f"https://github.com/{manifest.REPO}/actions/runs/{os.environ['GITHUB_RUN_ID']}"

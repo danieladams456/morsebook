@@ -34,12 +34,19 @@ class CatalogAuditTest {
 
     @Test fun acceptsNonIncreasingScoresIncludingTiesAndRejectsAnIncrease() {
         fun inspect(vararg scores: Int) {
-            val editions = scores.mapIndexed { i, score -> pg(i + 1).toBuilder().setQualityScore(score).build() }
+            val editions = scores.mapIndexed { i, score -> pg(i + 1).toBuilder().setQuality(score).build() }
             read(gzip(frame(*editions.toTypedArray())))
         }
         inspect(90, 70, 70)
         inspect(50, 50, 50)
         assertFailsWith<IllegalArgumentException> { inspect(90, 50, 70) }
+    }
+
+    @Test fun rejectsAnIncreaseBetweenDisplayedBooks() {
+        val high = frame(pg(2).toBuilder().setQuality(10).build())
+        val low = frame(pg(1))
+        read(gzip(high + low))
+        assertFailsWith<IllegalArgumentException> { read(gzip(low + high)) }
     }
 
     @Test fun rejectsEmptyDroppedDuplicateAndInvalidEditions() {

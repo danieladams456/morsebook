@@ -7,14 +7,18 @@ import morsebook.v1.Book
 internal class CatalogAudit {
     private val ids = mutableSetOf<String>()
     private var entries = 0
+    private var lastDisplayedQuality = Int.MAX_VALUE
     private var gutenberg = 0
     private var standard = 0
 
     fun inspect(editions: List<Book>) {
         entries++
-        var previousScore = UInt.MAX_VALUE
+        val first = editions.first()
+        require(first.quality <= lastDisplayedQuality) { "Results out of order at ${first.id}" }
+        lastDisplayedQuality = first.quality
+        var previousScore = Int.MAX_VALUE
         for (book in editions) {
-            val score = book.qualityScore.toUInt()
+            val score = book.quality
             require(score <= previousScore) { "Quality increased from $previousScore to $score at ${book.id}" }
             previousScore = score
             require(ids.add(book.id)) { "Duplicate edition ${book.id}" }
@@ -43,20 +47,32 @@ fun main(args: Array<String>) {
     audit.verify(args.drop(1).map(String::toInt))
 
     fun work(query: String, slug: String?, vararg numbers: Int): CatalogBook {
-        val result = catalog.search(query).singleOrNull { group ->
-            (slug == null || group.metadata.standardEbooksUrl() == "https://standardebooks.org/ebooks/$slug") &&
-                numbers.all { id -> group.editions.any { it.gutenbergNumber() == id } }
+        val url = slug?.let { "https://standardebooks.org/ebooks/$it" }
+        val group = catalog.search(query, Int.MAX_VALUE).singleOrNull { result ->
+            (url == null || result.editions.any { it.standardEbooksUrl() == url }) &&
+                numbers.all { id -> result.editions.any { it.gutenbergNumber() == id } }
         }
-        return checkNotNull(result) { "Missing or ambiguous group for $query" }
+        checkNotNull(group) { "Missing or ambiguous group for $query" }
+        if (url != null) {
+            val edition = group.editions.single { it.standardEbooksUrl() == url }
+            check(catalog.edition(edition.id)?.metadata == edition)
+        }
+        return group
     }
-    work("london wild call", "jack-london/the-call-of-the-wild", 215)
+
+    val wild = work("london wild call", "jack-london/the-call-of-the-wild", 215)
     work("carroll wonderland", "lewis-carroll/alices-adventures-in-wonderland/john-tenniel", 11, 19033)
     work("hugo miserables", "victor-hugo/les-miserables/isabel-f-hapgood", 135)
     work("bronte eyre", "charlotte-bronte/jane-eyre")
     work("PREJUDICE AUSTEN", "jane-austen/pride-and-prejudice", 1342, 42671)
-    work("stoker dracula", "bram-stoker/dracula", 45839, 345)
+    val dracula = work("stoker dracula", "bram-stoker/dracula", 45839, 345)
     work("melville whale", null, 2701, 2489, 15)
     check(catalog.edition("pg-2489")?.number == 2489)
-    val frankenstein = work("shelley frankenstein", "mary-shelley/frankenstein")
-    check(catalog.edition(frankenstein.id)?.metadata == frankenstein.metadata)
+    work("shelley frankenstein", "mary-shelley/frankenstein")
+
+    // Provider-specific acceptance cases for #61, independent of general grouping.
+    check(wild.metadata.standardEbooksUrl() != null)
+    check(dracula.metadata.standardEbooksUrl() != null)
+    val numbers = dracula.editions.mapNotNull { it.gutenbergNumber() }
+    check(numbers.indexOf(45839) < numbers.indexOf(345))
 }

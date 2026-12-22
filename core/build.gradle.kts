@@ -1,3 +1,5 @@
+import morsebook.CatalogManifest
+
 plugins {
     alias(libs.plugins.kotlin.jvm)
     `java-library`
@@ -27,8 +29,8 @@ tasks.register<JavaExec>("validateCatalog") {
     mainClass.set("com.github.danieladams456.morsebook.catalog.ValidateCatalogKt")
     maxHeapSize = "1g"
     doFirst {
-        val pin = groovy.json.JsonSlurper().parse(manifest) as Map<*, *>
-        val counts = pin["providers"] as Map<*, *>
-        args(asset, pin["entries"] as Int, pin["editions"] as Int, counts["gutenberg"] as Int, counts["standardEbooks"] as Int)
+        val pin = CatalogManifest.read(manifest)
+        asset.inputStream().use { pin.verify(it) }
+        args(asset, pin.entries, pin.editions, pin.gutenberg, pin.standardEbooks)
     }
 }

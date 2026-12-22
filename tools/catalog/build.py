@@ -12,7 +12,7 @@ from urllib.request import urlopen
 import catalog
 import manifest
 from morsebook.v1.book_pb2 import CatalogEntry
-from grouping import group_key, gutenberg, preference, quality_score
+from grouping import group_key, gutenberg, preference, result_order
 
 HERE = Path(__file__).resolve().parent
 BUILD = HERE / "build"
@@ -23,23 +23,30 @@ ASSET = BUILD / "catalog.pb.gz"
 MIRROR = "https://www.gutenberg.org/cache/epub/feeds/pg_catalog.csv.gz"
 
 
-def publish(snapshot, inputs, output, *, snapshot_output=None):
+def publish(snapshot, inputs, output):
     pg, excluded = inputs
     se = list(catalog.snapshot_books(snapshot))
     groups = defaultdict(list)
     for book in [*pg.values(), *se]:
-        book.quality_score = quality_score(book)
         groups[group_key(book) or book.id].append(book)
     for group in groups.values():
         group.sort(key=preference)
-    ordered = sorted(groups.values(), key=lambda group: (group[0].title.casefold(), group[0].id))
+    ordered = sorted(groups.values(), key=result_order)
     catalog.write_records(output, (CatalogEntry(editions=group) for group in ordered))
-    if snapshot_output is not None:
-        catalog.write_records(snapshot_output, se)
     return dict(csv_rows=len(pg) + len(excluded), gutenberg=len(pg), standard_ebooks=len(se),
                 editions=len(pg) + len(se), groups=len(groups),
                 multi_edition_groups=sum(len(g) > 1 for g in groups.values()),
                 compressed_bytes=output.stat().st_size)
+
+
+def verify_snapshot(snapshot, asset):
+    expected = {book.id: book for book in catalog.snapshot_books(snapshot)}
+    for entry in catalog.read_records(asset, CatalogEntry):
+        for book in entry.editions:
+            if book.source.type == catalog.STANDARD_EBOOKS and expected.pop(book.id, None) != book:
+                raise ValueError(f"Standard Ebooks snapshot mismatch for {book.id}")
+    if expected:
+        raise ValueError(f"Missing snapshot edition in catalog: {next(iter(expected))}")
 
 
 def main():
@@ -73,7 +80,7 @@ def main():
                 tmp.flush()
                 inputs = gutenberg(Path(tmp.name))
         asset = work / "catalog.pb.gz"
-        stats = publish(snapshot, inputs, asset, snapshot_output=snapshot if args.output == ASSET else None)
+        stats = publish(snapshot, inputs, asset)
         if args.output == ASSET:
             pin = manifest.create(args.version, asset, stats)
             metadata = work / "manifest.json"

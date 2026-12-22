@@ -62,13 +62,45 @@ Waves","Marín, Alex; Doe, Jane",
 
     def test_editions_are_non_increasing_by_score_before_tie_breaks(self):
         books = [catalog.parse_book(slug, opf(slug, "<dc:creator>Writer</dc:creator>")) for slug in (A, B)]
+        books[0].quality, books[1].quality = 10, 20
         catalog.write_records(self.snapshot, books)
-        scores = {books[0].id: 10, books[1].id: 20, "pg-4": 30}
-        with patch("build.quality_score", side_effect=lambda book: scores.get(book.id, 0)):
-            build.publish(self.snapshot, gutenberg(self.csv), self.output)
+        inputs = gutenberg(self.csv)
+        inputs[0][4].quality = 30
+        build.publish(self.snapshot, inputs, self.output)
         entries = catalog.read_records(self.output, build.CatalogEntry)
         mixed = next(e for e in entries if len(e.editions) == 3)
-        self.assertEqual([b.quality_score for b in mixed.editions], [30, 20, 10])
+        self.assertEqual([b.quality for b in mixed.editions], [30, 20, 10])
+
+    def test_results_ordered_by_quality_folded_title_and_id(self):
+        book = catalog.parse_book(A, opf(A))
+        book.quality = 0
+        catalog.write_records(self.snapshot, [book])
+        inputs = gutenberg(self.csv)
+        for n, title, score in [(2, "Zulu", 90), (4, "Éclair", 50), (5, "Zoo", 50),
+                                (6, "ECLAIR", 50), (10, "Alpha", 1)]:
+            inputs[0][n].title = title
+            inputs[0][n].quality = score
+        build.publish(self.snapshot, inputs, self.output)
+        entries = catalog.read_records(self.output, build.CatalogEntry)
+        self.assertEqual([e.editions[0].id for e in entries],
+                         ["pg-2", "pg-4", "pg-6", "pg-5", "pg-10", book.id])
+
+    def test_snapshot_must_match_every_standard_edition_including_metadata(self):
+        a, b = [catalog.parse_book(slug, opf(slug)) for slug in (A, B)]
+        catalog.write_records(self.snapshot, [a, b])
+        build.publish(self.snapshot, gutenberg(self.csv), self.output)
+        build.verify_snapshot(self.snapshot, self.output)
+        catalog.write_records(self.snapshot, [a])
+        with self.assertRaisesRegex(ValueError, "snapshot mismatch"):
+            build.verify_snapshot(self.snapshot, self.output)
+        build.publish(self.snapshot, gutenberg(self.csv), self.output)
+        catalog.write_records(self.snapshot, [a, b])
+        with self.assertRaisesRegex(ValueError, "Missing snapshot"):
+            build.verify_snapshot(self.snapshot, self.output)
+        a.quality += 1
+        catalog.write_records(self.snapshot, [a])
+        with self.assertRaisesRegex(ValueError, "snapshot mismatch"):
+            build.verify_snapshot(self.snapshot, self.output)
 
     def test_collision_keeps_previous_asset(self):
         self.output.parent.mkdir()
@@ -138,9 +170,9 @@ Waves","Marín, Alex; Doe, Jane",
             self.assertEqual(pin["providers"], {"gutenberg": 5, "standardEbooks": 1})
             self.assertEqual(pin["compressedBytes"], len(first))
             entries = catalog.read_records(self.output, build.CatalogEntry)
-            self.assertTrue(all(b.HasField("quality_score") for e in entries for b in e.editions))
+            self.assertTrue(all(b.HasField("quality") for e in entries for b in e.editions))
             snapshot = list(catalog.snapshot_books(build.BUILD / catalog.SNAPSHOT))
-            self.assertTrue(all(b.HasField("quality_score") for b in snapshot))
+            self.assertTrue(all(b.HasField("quality") for b in snapshot))
             with patch("sys.argv", [*args, "--offline"]):
                 build.main()
             mirror.assert_called_once_with(build.MIRROR, timeout=60)

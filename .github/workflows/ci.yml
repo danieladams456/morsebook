@@ -23,7 +23,12 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
-        run: python tools/catalog/schema.py "$RUNNER_TEMP/protoc" "$BASE"
+        run: |
+          # The PR introducing the checker establishes the initial v1 schema.
+          checker=$(git ls-tree --name-only "$BASE" -- tools/catalog/schema.py)
+          if [ -n "$checker" ]; then
+            python tools/catalog/schema.py "$RUNNER_TEMP/protoc" "$BASE"
+          fi
       - name: Install validator dependencies
         run: python -m pip install -r validator/requirements-dev.txt
       - name: Build offline catalog from the tracked Standard Ebooks snapshot

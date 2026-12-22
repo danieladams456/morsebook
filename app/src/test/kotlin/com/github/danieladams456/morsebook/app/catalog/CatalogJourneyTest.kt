@@ -189,6 +189,22 @@ class CatalogJourneyTest {
         assertEquals("New.", library.loadChapterText(pg.id, "1"))
     }
 
+    @Test fun fallbackDisclosesStandardEbooksAfterGutenbergFails() {
+        val library = LocalLibrary(temp.newFolder())
+        val editions = standardEntry().editions.reversed()
+        val entry = CatalogBook(editions.first(), editions)
+        val index = temp.newFile()
+        GZIPOutputStream(index.outputStream()).use { entry.writeEntryTo(it) }
+        val model = CatalogBrowserModel(library, { ContentSearch.open(index.inputStream()) },
+            ProviderImporter(GutenbergImporter { throw IOException("Offline") }, fixtureImporter()))
+        model.select(entry)
+        ui.setContent { MaterialTheme { CatalogBrowser(model, {}, {}) } }
+        ui.onNodeWithText("Add to Library").performClick()
+        waitFor("Using Standard Ebooks")
+        ui.onNodeWithText("Continue").performClick()
+        assertEquals("se-alice", model.openedBook)
+    }
+
     @Test fun fallbackDisclosesAndReusesOnlyTheGroupedGutenbergCopy() {
         val library = LocalLibrary(temp.newFolder())
         val entry = standardEntry()
