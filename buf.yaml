@@ -1,0 +1,13 @@
+version: v2
+modules:
+  - path: core/src/main/proto
+breaking:
+  use:
+    - WIRE
+    - MESSAGE_NO_DELETE
+    - ENUM_NO_DELETE
+    - ENUM_VALUE_NO_DELETE
+    - ENUM_VALUE_SAME_NAME
+    - FIELD_SAME_NAME
+    - FIELD_SAME_TYPE
+    - FIELD_SAME_CARDINALITY

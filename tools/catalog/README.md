@@ -82,10 +82,12 @@ cmp /tmp/repeat.pb.gz build/catalog.pb.gz
 
 This is the manual bootstrap for [#61](https://github.com/danieladams456/morsebook/issues/61).
 Ordinary CI temporarily runs `build.py --skip-se-refresh`. Its offline fixtures
-need no network after setup. Once the schema checker lands, the pinned protoc generates
-descriptors for any changes to the edition 2026 book schema. The compatibility
-check protects field numbers, enum values and reservations. Retiring a field
-requires reserving its number.
+need no network after setup. The first PR with `buf.yaml` establishes the v1
+schema baseline. Subsequent PRs that change the proto directory, Buf configuration
+or CI workflow download the pinned Buf CLI and run `buf breaking` against the
+PR base. The rules protect field names, numbers, types, cardinality, oneof
+membership, enum values and reservations. Retiring a field requires reserving
+its number.
 
 1. Install a GitHub App only on this repository with Contents and Pull requests
    read/write permissions. Create the `catalog-publication` Actions environment,

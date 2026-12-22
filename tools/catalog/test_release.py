@@ -58,6 +58,12 @@ class ReleaseTest(unittest.TestCase):
         self.assertTrue(pr[1]["draft"])
         self.assertIn(self.pin["sha256"], pr[1]["body"])
 
+    def test_similarly_named_branch_does_not_block_promotion(self):
+        self.refs[f"git/matching-refs/heads/{release.BRANCH}"] = [
+            {"ref": f"refs/heads/{release.BRANCH}-backup"}
+        ]
+        release.check_main("tested")
+
     def test_collision_or_existing_branch_stops_before_writing(self):
         day = "2026.12.21"
         tag = "catalog-" + day + ".1"

@@ -73,7 +73,7 @@ def verify(directory, allow_removals):
 def check_main(sha):
     if api("git/ref/heads/main")["object"]["sha"] != sha:
         raise RuntimeError("main changed. Rebuild from the new commit")
-    if api(f"git/matching-refs/heads/{BRANCH}"):
+    if any(ref["ref"] == f"refs/heads/{BRANCH}" for ref in api(f"git/matching-refs/heads/{BRANCH}")):
         raise RuntimeError("Bootstrap branch already exists. Preserve PR 2 implementation edits")
 
 

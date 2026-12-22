@@ -24,10 +24,20 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          # The PR introducing the checker establishes the initial v1 schema.
-          checker=$(git ls-tree --name-only "$BASE" -- tools/catalog/schema.py)
-          if [ -n "$checker" ]; then
-            python tools/catalog/schema.py "$RUNNER_TEMP/protoc" "$BASE"
+          changed=$(git diff --name-only "$BASE" HEAD -- core/src/main/proto buf.yaml .github/workflows/ci.yml)
+          if [ -z "$changed" ]; then
+            exit 0
+          fi
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/buf" \
+            https://github.com/bufbuild/buf/releases/download/v1.76.0/buf-Linux-x86_64
+          echo "a5207dc47826c273d84ce310b803e802c44d5de7d00e999ab3f240905696a0b8  $RUNNER_TEMP/buf" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/buf"
+          # The PR introducing buf.yaml establishes the initial v1 schema.
+          config=$(git ls-tree --name-only "$BASE" -- buf.yaml)
+          if [ -n "$config" ]; then
+            "$RUNNER_TEMP/buf" breaking --against ".git#ref=$BASE"
+          else
+            "$RUNNER_TEMP/buf" build
           fi
       - name: Install validator dependencies
         run: python -m pip install -r validator/requirements-dev.txt
