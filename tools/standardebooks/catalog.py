@@ -21,7 +21,7 @@ from google.protobuf.proto import parse_length_prefixed, serialize_length_prefix
 from google.protobuf.message import DecodeError
 
 import github
-from morsebook.v1.book_pb2 import Book, PROJECT_GUTENBERG, STANDARD_EBOOKS
+from morsebook.v1.book_pb2 import Book, STANDARD_EBOOKS
 
 SOURCE = re.compile(r"https?://(?:www\.)?gutenberg\.org/ebooks/([0-9]+)/?")
 SITEMAP = "https://standardebooks.org/sitemap"
@@ -56,7 +56,8 @@ def edition_id(url):
 
 
 def parse_book(slug, xml):
-    metadata = ET.fromstring(xml).find("{http://www.idpf.org/2007/opf}metadata")
+    package = ET.fromstring(xml)
+    metadata = package.find("{http://www.idpf.org/2007/opf}metadata")
     if metadata is None:
         raise ValueError(f"Missing metadata for {slug}")
 
@@ -70,11 +71,11 @@ def parse_book(slug, xml):
         raise ValueError(f"Invalid identifier or title for {slug}: {values('identifier')}")
     book = Book(id=edition_id(url),
                 title=titles[0], authors=values("creator"), subjects=values("subject"))
-    book.acquisition.type = STANDARD_EBOOKS
-    book.acquisition.external_id = url
-    numbers = {int(m[1]) for source in values("source") if (m := SOURCE.fullmatch(source))}
-    for number in sorted(numbers):
-        book.sources.add(type=PROJECT_GUTENBERG, external_id=str(number))
+    book.source.type = STANDARD_EBOOKS
+    book.source.external_id = url
+    items = package.findall("{http://www.idpf.org/2007/opf}manifest/{http://www.idpf.org/2007/opf}item")
+    if any("cover-image" in item.get("properties", "").split() for item in items):
+        book.quality = Book.KNOWN_COVER
     return book
 
 
@@ -111,8 +112,8 @@ def write_records(output, records, *, manifest=None):
 def snapshot_books(path):
     seen = set()
     for book in read_records(path):
-        url = book.acquisition.external_id
-        if (book.acquisition.type != STANDARD_EBOOKS or not url.startswith(BASE)
+        url = book.source.external_id
+        if (book.source.type != STANDARD_EBOOKS or not url.startswith(BASE)
                 or not book.title.strip() or book.id != edition_id(url) or book.id in seen):
             raise ValueError(f"Invalid or duplicate Standard Ebooks record: {url}")
         seen.add(book.id)
@@ -134,10 +135,10 @@ def refresh(data, offline=False, force=False, allow_removals=False, batch_size=2
     slugs = listing(xml)
     previous = {}
     if output.exists() and reuse_snapshot:
-        previous = {b.acquisition.external_id: b for b in snapshot_books(output)}
+        previous = {b.source.external_id: b for b in snapshot_books(output)}
     elif output.exists():
-        previous = {(b.acquisition.external_id or b.sources[0].external_id): b
-                    for b in read_records(output)}  # Also accept pre-#56 snapshots.
+        previous = {b.source.external_id: b
+                    for b in read_records(output) if b.source.type == STANDARD_EBOOKS}
     removed = previous.keys() - {BASE + s for s in slugs}
     if removed:
         print("Removed:", *sorted(removed), sep="\n")

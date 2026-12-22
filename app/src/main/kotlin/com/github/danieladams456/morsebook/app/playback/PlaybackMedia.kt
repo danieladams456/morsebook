@@ -50,7 +50,9 @@ internal class PlaybackMedia(private val context: Context, private val controls:
     private fun post(key: ChapterKey, phase: Phase) = manager.notify(ID, notification(key, phase))
 
     fun notification(key: ChapterKey?, phase: Phase): Notification {
-        val book = books.firstOrNull { it.id == key?.book }
+        // The foreground notification can precede library recovery on a cold start.
+        val book = if (controls.state.value.historyStatus == HistoryStatus.Loading) null
+            else books.firstOrNull { it.id == key?.book }
         val chapter = book?.chapters?.firstOrNull { it.id == key?.chapter }
         val title = chapter?.title ?: context.applicationInfo.loadLabel(context.packageManager).toString()
         val artist = book?.title

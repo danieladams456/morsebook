@@ -2,7 +2,8 @@ package com.github.danieladams456.morsebook.app.catalog
 
 import android.content.Context
 import com.github.danieladams456.morsebook.catalog.ContentSearch
-import java.io.ByteArrayOutputStream
+import java.io.FilterInputStream
+import java.io.InputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
@@ -23,8 +24,21 @@ internal object GutenbergDownloads {
 }
 
 internal fun downloadText(connection: HttpURLConnection, timeoutMillis: Long = 120_000): String {
+    val text = download(connection, 8 * 1024 * 1024, timeoutMillis) { it.readBytes().decodeToString() }
+    if (!text.contains(Regex("""(?im)^\*{3}\s*START OF (?:THE|THIS) PROJECT GUTENBERG"""))) {
+        throw IOException("Unrecognized Gutenberg text")
+    }
+    return text
+}
+
+internal fun <T> download(
+    connection: HttpURLConnection,
+    limit: Int,
+    timeoutMillis: Long = 120_000,
+    consume: (InputStream) -> T
+): T {
     // A read timeout alone never expires on a connection that keeps trickling data.
-    val timer = Timer("Gutenberg download deadline", true)
+    val timer = Timer("Book download deadline", true)
     val expired = AtomicBoolean()
     fun checkDeadline() {
         if (expired.get()) {
@@ -38,24 +52,19 @@ internal fun downloadText(connection: HttpURLConnection, timeoutMillis: Long = 1
     try {
         connection.connectTimeout = 15_000
         connection.readTimeout = 30_000
-        if (connection.responseCode != 200) throw IOException("Plain text unavailable")
-        val bytes = ByteArrayOutputStream()
-        connection.inputStream.use { stream ->
-            val buffer = ByteArray(8192)
-            while (true) {
+        if (connection.responseCode != 200) throw IOException("Book unavailable")
+        val stream = object : FilterInputStream(connection.inputStream) {
+            var remaining = limit
+            private fun counted(n: Int) {
                 checkDeadline()
-                val count = stream.read(buffer)
-                if (count < 0) break
-                if (bytes.size() + count > 8 * 1024 * 1024) throw IOException("Book exceeds import limit")
-                bytes.write(buffer, 0, count)
+                remaining -= n
+                if (remaining < 0) throw IOException("Book exceeds import limit")
             }
+            override fun read() = super.read().also { counted(if (it < 0) 0 else 1) }
+            override fun read(buffer: ByteArray, off: Int, len: Int) =
+                super.read(buffer, off, len).also { counted(it.coerceAtLeast(0)) }
         }
-        checkDeadline()
-        val text = bytes.toString("UTF-8")
-        if (!text.contains(Regex("""(?im)^\*{3}\s*START OF (?:THE|THIS) PROJECT GUTENBERG"""))) {
-            throw IOException("Unrecognized Gutenberg text")
-        }
-        return text
+        return stream.use(consume).also { checkDeadline() }
     } finally {
         timer.cancel()
         connection.disconnect()

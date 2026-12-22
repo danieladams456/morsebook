@@ -50,6 +50,16 @@ class PlaybackTest {
         }, reading = reading, lookupBook = { book }
     )
 
+    @Test fun repairedBookmarkDoesNotReplaceMoreRecentPlayback() {
+        val repaired = ChapterKey("repaired", "one")
+        val snapshot = PlaybackState(lastPlayed = repaired, bookmarks = mapOf(repaired to 6))
+        player.restore(PlaybackState(selected = key, lastPlayed = key))
+        player.restoreRepaired(snapshot)
+        assertEquals(key, player.state.lastPlayed)
+        assertEquals(key, player.state.selected)
+        assertEquals(6, player.state.bookmarks[repaired])
+    }
+
     @Test fun displayAdvancesOnlyAfterEachFirstFrameAndPauseSavesItsStart() {
         track.bufferSizeFrames = 100000
         val positions = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))

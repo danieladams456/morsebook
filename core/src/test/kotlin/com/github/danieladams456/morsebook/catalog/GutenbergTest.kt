@@ -13,12 +13,40 @@ import org.junit.rules.TemporaryFolder
 class GutenbergTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun onlyTheDisplayedCoverChangesBinaryMatchOrderBeforeTheLimit() {
+        val file = temp.newFile()
+        fun pg(id: Int, title: String) = Book.newBuilder().setTitle(title).setId("pg-$id")
+            .setSource(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG)
+                .setExternalId(id.toString())).addAuthors("Marín").build()
+        val covered = Book.newBuilder().setTitle("Sea Voyage").setId("se-a")
+            .setSource(Source.newBuilder().setType(SourceType.STANDARD_EBOOKS)
+                .setExternalId("https://standardebooks.org/ebooks/author/voyage"))
+            .addAuthors("Marín").setQuality(Book.Quality.KNOWN_COVER).build()
+        GZIPOutputStream(file.outputStream()).use { output ->
+            fun group(vararg editions: Book) = CatalogEntry.newBuilder()
+                .addAllEditions(editions.toList()).build().writeDelimitedTo(output)
+            for (id in 110 downTo 10) group(pg(id, "Sea"))
+            group(pg(2, "Sea Waves"), covered.toBuilder().setId("se-b").addAuthors("Hidden").build())
+            group(covered, pg(1, "Old Name"))
+        }
+        val catalog = ContentSearch.open(file.inputStream())
+        for (query in listOf("marin", "sea")) {
+            val result = catalog.search(query)
+            assertEquals(100, result.size)
+            assertEquals(listOf("se-a", "pg-10", "pg-100"), result.take(3).map { it.id })
+            assertEquals("pg-2", catalog.search(query, 200).last().id)
+        }
+        assertEquals("se-a", catalog.search("old voyage").single().id)
+        assertEquals("pg-2", catalog.search("waves hidden").single().id)
+    }
+
+
     @Test fun searchCombinesTermsAcrossAuthorAndTitle() {
         val file = temp.newFile()
         GZIPOutputStream(file.outputStream()).use { output ->
             fun record(number: Int, title: String, author: String) {
                 val book = Book.newBuilder().setId("pg-$number").setTitle(title).addAuthors(author)
-                    .setAcquisition(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG)
+                    .setSource(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG)
                         .setExternalId(number.toString())).build()
                 CatalogEntry.newBuilder().addEditions(book).build().writeDelimitedTo(output)
             }
@@ -36,11 +64,10 @@ class GutenbergTest {
     @Test fun searchUsesAllCreditsButReturnsOnlyTheFirstSupportedEditionPerEntry() {
         val file = temp.newFile()
         val preferred = Book.newBuilder().setId("se-a").setTitle("Waves").addAuthors("Alex")
-            .setAcquisition(Source.newBuilder().setType(SourceType.STANDARD_EBOOKS))
-            .addSources(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG).setExternalId("1"))
+            .setSource(Source.newBuilder().setType(SourceType.STANDARD_EBOOKS))
             .build()
         fun pg(id: Int) = Book.newBuilder().setId("pg-$id").setTitle("Waves")
-            .setAcquisition(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG)
+            .setSource(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG)
                 .setExternalId(id.toString())).build()
         val editions = listOf(preferred, pg(9), pg(2))
         GZIPOutputStream(file.outputStream()).use { output ->

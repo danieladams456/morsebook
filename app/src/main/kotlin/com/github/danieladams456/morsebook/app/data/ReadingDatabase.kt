@@ -31,6 +31,19 @@ abstract class ReadingDao : ReadingWriter {
         deleteLastPlayed(book)
     }
 
+    @Transaction
+    open fun repairBook(book: Book, reset: Boolean) {
+        if (reset) return deleteBook(book.id)
+        val lengths = book.chapters.associate { it.id to it.textLengthUtf16 }
+        for (row in chapters()) {
+            if (row.book != book.id) continue
+            val length = lengths[row.chapter] ?: continue
+            val offset = row.offset ?: continue
+            val clamped = offset.coerceIn(0, length - 1)
+            if (clamped != offset) save(row.copy(offset = clamped))
+        }
+    }
+
     override fun setRead(chapter: ChapterKey, read: Boolean) {
         if (read) save(ChapterReading(chapter.book, chapter.chapter, null))
         else deleteChapter(chapter.book, chapter.chapter)

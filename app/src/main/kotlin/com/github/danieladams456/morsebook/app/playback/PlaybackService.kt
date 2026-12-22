@@ -32,7 +32,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 open class MorseApplication : Application() {
-    internal val library by lazy { LocalLibrary(filesDir.resolve("books")) }
+    internal val reading by lazy { Room.databaseBuilder(this, ReadingDatabase::class.java, "reading.db").build().reading() }
+    internal val library by lazy { LocalLibrary(filesDir.resolve("books"), repairHistory = { book, reset ->
+        reading.repairBook(book, reset)
+    }) }
     val playback by lazy { PlaybackRuntime(this) }
 }
 
@@ -63,14 +66,13 @@ class PlaybackRuntime internal constructor(
     private val mutableState = MutableStateFlow(PlaybackState(historyStatus = HistoryStatus.Loading))
     override val state: StateFlow<PlaybackState> = mutableState
     internal val media by lazy { PlaybackMedia(context, this) }
-    private val catalog = (context.applicationContext as MorseApplication).library
+    private val catalog get() = (context.applicationContext as MorseApplication).library
     private val books get() = catalog.books.value
     private var tickSession = 0L
     private val audio = AndroidAudio(context, ::focusLost)
     private val playbackDispatcher = worker.asCoroutineDispatcher()
     private val pendingSettings = Channel<SynthesisOptions>(Channel.CONFLATED)
-    private val database = Room.databaseBuilder(context, ReadingDatabase::class.java, "reading.db").build()
-    private val reading = database.reading()
+    private val reading = (context.applicationContext as MorseApplication).reading
     private val controller = PlaybackController({ catalog.loadChapterText(it.book, it.chapter) }, audioDevice ?: audio, reading,
         lookupBook = { id -> books.find { it.id == id } },
         onCommit = { kind, session, head, offset ->
@@ -101,6 +103,12 @@ class PlaybackRuntime internal constructor(
             }
         }
         worker.execute {
+            // A service-first launch must also construct the library (including Room recovery) here.
+            catalog.prepareRepair = { book, text ->
+                val history = loadReading(listOf(book), reading) { text(it.chapter) }
+                check(history.historyStatus == HistoryStatus.Loaded) { "Reading history unavailable" }
+                fun() { worker.execute { controller.restoreRepaired(history) } }
+            }
             try {
                 catalog.finishPendingDeletes(reading::deleteBook)
             } catch (e: Exception) {

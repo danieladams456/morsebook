@@ -2,9 +2,29 @@
 
 ## Finding and adding a book
 
-**Find Books** opens from the plus button in **Library**. Typing searches title and author together. Every term must match, in any order, ignoring case and accents. A 150 ms pause between edits avoids scanning on every keystroke. Results show the first 100 matches in title order, with a prompt to refine broader searches. The CSV snapshot has no popularity field.
+**Find Books** opens from the plus button in **Library**. Typing searches title and author together. Every term must match, in any order, ignoring case and accents. A 150 ms pause between edits avoids scanning on every keystroke. Matching is binary. Sort the complete catalog by known cover on the displayed edition first, then accent- and case-folded title and edition ID. Return up to 100 matches and prompt for refinement if more exist. A hidden edition can match the query but cannot supply a cover bonus.
 
 **Book Details** shows the catalog title, author, subjects, and provider details. Back returns to the same search. **Add to Library** shows progress while the book downloads and opens the local **Book** screen once the chapters are ready. Back from there returns to **Library**. The listener chooses when to play. Revisiting an installed edition offers **Open in Library**.
+
+### Offline search measurements
+
+Pixel 6 API 34 emulator, three fresh Android runtime processes per catalog.
+The baseline used the #57 reader and the same 62,161 Gutenberg records,
+one edition per entry. The combined catalog held 63,717 editions across
+62,430 entries. Values are medians of three runs.
+
+| Catalog | Open and first search | Median query | 95th percentile query | Retained Java heap |
+| --- | ---: | ---: | ---: | ---: |
+| Gutenberg | 14.32 s | 60.0 ms | 81.3 ms | 64.6 MiB |
+| Combined | 14.58 s | 64.8 ms | 87.0 ms | 60.9 MiB |
+
+The harness ran the dexed core with Android's app_process. Open includes
+reading the index and searching for “pride prejudice”. The heap estimate
+is the change in used Java heap after requesting GC. Each process ran ten
+cycles of “a”, “pride prejudice”, “dickens”, “carroll alice” and “xxxxxx”
+with limit 101, excluding UI and debounce. Cold times varied from 12.9 to
+16.0 seconds and heap estimates overlapped. Treat these as emulator
+measurements under variable host load. Cold loading remains expensive.
 
 ## Catalog and storage
 
@@ -16,25 +36,58 @@ The cached run for #56 grouped 63,717 editions into 62,430 entries in
 4,285,600 compressed bytes. Android packages the gzip stream of
 length-delimited `CatalogEntry` messages as `catalog.index`. Core matches
 titles and authors across editions and returns the first supported edition
-per entry. Until #58, only Gutenberg editions can be installed. Entries
-without a supported edition are skipped before the result limit. Alternative
-edition selection is planned for #59.
+per entry. Entries without a supported edition are skipped before the result limit.
 
-The acquisition field identifies the provider and its download identifier.
-Gutenberg citations in sources describe provenance only. Standard Ebooks
+The source identifies the provider and its download identifier.
+Only the offline study reads Gutenberg citations. Standard Ebooks
 uses `se-` plus the first 32 hex digits of the canonical URL’s SHA-256 hash.
 Duplicate IDs fail generation. Revision is reserved for a known version of
 the edition’s text. Metadata alone cannot establish it. A different edition
 can become preferred on refresh. Installed metadata, bookmarks and Last
 Played stay under the original edition ID even if it leaves Find Books.
 
-Adding a Gutenberg edition needs a network connection. The app requests Gutenberg’s UTF-8 plain text, with a two-minute download deadline and an 8 MiB input limit for in-memory normalization. Downloads and normalization run outside the library lock so playback can continue. Imported chapters and their manifest become visible together through one directory rename. The catalog assigns `pg-<number>` as the Library ID and directory name. The acquisition external ID supplies the Gutenberg download number. Playback, chapter browsing, and system media controls share the same local library.
+Adding a Gutenberg edition needs a network connection. The app requests Gutenberg’s UTF-8 plain text, with a two-minute download deadline and an 8 MiB input limit for in-memory normalization. Downloads and normalization run outside the library lock so playback can continue. Imported chapters and their manifest become visible together through one directory rename. The catalog assigns `pg-<number>` as the Library ID and directory name. The source’s external ID supplies the Gutenberg download number. Playback, chapter browsing, and system media controls share the same local library.
+
+## Standard Ebooks
+
+The app follows the compatible EPUB link on the public book page and accepts
+one download-token refresh on the same path. Each request has a two-minute
+deadline. Limits are 64 MiB compressed, 128 MiB expanded including images,
+4,096 entries, 16 MiB of XML, 4 MiB per document and 96 levels of XML
+nesting. The reader matches the
+OPF identifier to the selected URL and saves the modification timestamp as
+the revision when present.
+
+Each playable linear spine document becomes one chapter. Its XHTML title
+labels the chapter. Nested headings, literary introductions, letters,
+paragraphs and verse stay in the text. Navigation, publisher pages, notes,
+note references and images are excluded. Both providers share Morse
+character normalization.
+
+If download or conversion fails, try the first grouped Gutenberg edition
+and disclose the switch before opening it. Its own ID, installed text and
+progress apply. Storage failures do not trigger fallback. With no usable
+alternative the listener can retry.
+
+### Conversion checks
+
+The ten comparison books below yielded 14, 33, 50, 61, 12, 140, 31, 38,
+46 and 43 playable chapters respectively. Further checks covered Whitman’s
+*Leaves of Grass* (39), Shakespeare’s *Hamlet* (7), Chekhov’s *Short Fiction*
+translated by Constance Garnett (192), and Homer’s *Odyssey* translated by
+William Cullen Bryant (26). All 14 compatible EPUBs yielded text. Checks
+covered extraction, chapter counts and opening and closing chapter titles.
+A full editorial review remains outside this sample.
 
 ## Unavailable books
 
 On startup, the Library checks each installed copy independently. Books with unreadable or invalid metadata or missing or empty chapter files appear as **Unable to load**. The row shows the title when it can be recovered safely and the folder ID otherwise. Startup continues without a prompt. Playback and reading history restoration skip these books.
 
-Tapping the row explains the problem and offers **Cancel** or **Remove book**. The app keeps the files and reading history until removal and checks the copy again on the next startup. Find Books requires removal before downloading the same edition again.
+Tapping the row offers **Repair book**, **Remove book** or **Cancel**. Repair looks up the exact edition in the offline catalog, including editions grouped behind another provider. Adding a damaged edition through Find Books or Gutenberg fallback also repairs it. Healthy copies open immediately. Pending deletions block repair.
+
+Repair downloads and validates a replacement before changing the old files or history. When chapter counts and ordered titles match and the old chapter IDs are usable, repair keeps those IDs, read status and Last Played. It clamps bookmarks to the new chapter lengths. Changes within a chapter can still shift the saved passage. If the chapter lists cannot be matched, the listener must confirm resetting that edition’s history. Canceling leaves the original copy untouched.
+
+Confirmed replacements wait in `books/.repairs/<id>` while Room updates history. The Library moves the old directory to trash and publishes the replacement by rename. Startup retries unfinished repairs before restoring playback. Repeating a reset or clamp is safe because the replacement cannot be played until publication.
 
 ## Deleting a book
 

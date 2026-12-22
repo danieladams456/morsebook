@@ -31,6 +31,7 @@ import java.util.zip.GZIPOutputStream
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.job
 import morsebook.v1.CatalogEntry
 import morsebook.v1.SourceType
@@ -48,19 +49,184 @@ class CatalogJourneyTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun searchAddStandardEditionAndReadSecondChapter() {
+        val app = RuntimeEnvironment.getApplication() as MorseApplication
+        val index = temp.newFile()
+        GZIPOutputStream(index.outputStream()).use { standardEntry().writeEntryTo(it) }
+        ui.setContent {
+            MaterialTheme {
+                LibraryBrowser(app.library.books.collectAsState().value, app.playback, catalogFactory = {
+                    CatalogBrowserModel(app.library, { ContentSearch.open(index.inputStream()) }, fixtureImporter())
+                })
+            }
+        }
+        waitFor("Library")
+        ui.onNodeWithContentDescription("Find Books").performClick()
+        ui.onNodeWithText("Search by title or author").performTextInput("author")
+        waitFor("Alice")
+        ui.onNodeWithText("Alice").performClick()
+        ui.onNodeWithText("Standard Ebooks").assertExists()
+        ui.onNodeWithText("Add to Library").performClick()
+        waitFor("Two")
+        ui.onNodeWithText("Two").performClick()
+        waitFor("Down the rabbit hole.")
+        ui.onNodeWithText("Play").assertExists()
+        assertEquals("se-alice", app.library.books.value.single().id)
+    }
+
+    private fun <T> withDatabase(block: (ReadingDatabase) -> T): T {
+        val app = RuntimeEnvironment.getApplication() as MorseApplication
+        val db = Room.databaseBuilder(app, ReadingDatabase::class.java, "catalog-test.db")
+            .allowMainThreadQueries().build()
+        try {
+            return block(db)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun standardEditionSurvivesRestartAndResumesAtSelectedWord() {
+        val folder = temp.newFolder()
+        val entry = standardEntry()
+        val installed = LocalLibrary(folder).add(entry, importer = fixtureImporter())
+        assertEquals("2026-01-01T00:00:00Z", installed.metadata.revision)
+        assertEquals(listOf("One", "Two"), installed.chapters.map { it.title })
+        val key = ChapterKey(entry.id, "2")
+        val offset = "Down the ".length
+        withDatabase { it.reading().started(key, offset) }
+        val offline = LocalLibrary(folder)
+        val reading = withDatabase { db ->
+            loadReading(offline.books.value, db.reading()) { error("Unexpected load") }
+        }
+        assertEquals(key, reading.lastPlayed)
+        val text = offline.loadChapterText(key.book, key.chapter)
+        assertEquals("Down the rabbit hole.", text)
+        val stream = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+        assertEquals(offset, stream.seekToWord(reading.bookmarks.getValue(key))?.start)
+        assertEquals(1, stream.read(SynthesisOptions(DEFAULT_WPM, DEFAULT_TONE_HZ), ShortArray(1)).framesWritten)
+    }
+
+    @Test fun repairRestoresProgressAndClampsSavedOffsets() = withDatabase { db ->
+        val entry = standardEntry()
+        val folder = temp.newFolder()
+        LocalLibrary(folder).add(entry, importer = fixtureImporter())
+        val key = ChapterKey(entry.id, "1")
+        val read = ChapterKey(entry.id, "2")
+        val dao = db.reading()
+        dao.started(key, 12)
+        dao.setRead(read, true)
+        assertTrue(folder.resolve("${entry.id}/1.txt").delete())
+        val library = LocalLibrary(folder, repairHistory = dao::repairBook)
+        library.add(entry, importer = fixtureImporter())
+        val history = loadReading(library.books.value, dao) { error("Offset should already be clamped") }
+        assertEquals(5, history.bookmarks[key])
+        assertEquals(setOf(read), history.readChapters)
+        assertEquals(key, history.lastPlayed)
+        val other = ChapterKey("pg-11", "1")
+        dao.checkpoint(other, 9)
+        dao.repairBook(library.books.value.single(), reset = true)
+        assertEquals(null, dao.lastPlayed())
+        assertEquals(listOf(other.book), dao.chapters().map { it.book })
+    }
+
+    @Test fun libraryRepairFindsTheExactGroupedEditionAndRestoresLiveHistory() {
+        val app = RuntimeEnvironment.getApplication() as MorseApplication
+        val entry = standardEntry()
+        val pg = CatalogBook(entry.editions.last())
+        val folder = app.filesDir.resolve("books")
+        LocalLibrary(folder).addGutenberg(pg) { "Chapter I\n\nOriginal." }
+        assertTrue(folder.resolve("${pg.id}/1.txt").delete())
+        val key = ChapterKey(pg.id, "1")
+        kotlinx.coroutines.runBlocking(Dispatchers.IO) { app.reading.started(key, 7) }
+        val index = temp.newFile()
+        GZIPOutputStream(index.outputStream()).use { entry.writeEntryTo(it) }
+        ui.setContent {
+            MaterialTheme {
+                LibraryBrowser(app.library.books.collectAsState().value, app.playback,
+                    catalogFactory = {
+                        CatalogBrowserModel(app.library, { ContentSearch.open(index.inputStream()) },
+                            GutenbergImporter { "Chapter I\n\nNew." })
+                    }, deleteBook = app.playback::deleteBook,
+                    unavailable = app.library.unavailableTitles.collectAsState().value)
+            }
+        }
+        waitFor("Unable to load")
+        ui.onNodeWithText(pg.title).performClick()
+        ui.onNodeWithText("Repair book").performClick()
+        waitFor("Chapter I")
+        waitFor { app.playback.state.value.bookmarks[key] == 3 }
+        assertEquals(key, app.playback.state.value.lastPlayed)
+        assertEquals(pg.id, app.library.books.value.single().id)
+    }
+
+    @Test fun fallbackAsksBeforeResetAndReusesTheConfirmedDownload() {
+        val folder = temp.newFolder()
+        val entry = standardEntry()
+        val pg = CatalogBook(entry.editions.last())
+        LocalLibrary(folder).addGutenberg(pg) { "Old." }
+        assertTrue(folder.resolve("${pg.id}/1.txt").delete())
+        val actions = mutableListOf<Boolean>()
+        val library = LocalLibrary(folder, repairHistory = { _, reset -> actions += reset })
+        val index = temp.newFile()
+        GZIPOutputStream(index.outputStream()).use { entry.writeEntryTo(it) }
+        val attempts = AtomicInteger()
+        val model = CatalogBrowserModel(library, { ContentSearch.open(index.inputStream()) },
+            ProviderImporter(GutenbergImporter { attempts.incrementAndGet(); "Chapter I\n\nNew." },
+                StandardEbooksImporter { throw IOException("Offline") }))
+        model.select(entry)
+        ui.setContent { MaterialTheme { CatalogBrowser(model, {}, {}) } }
+        ui.onNodeWithText("Add to Library").performClick()
+        waitFor("Reset and repair")
+        ui.onNodeWithText("Cancel").performClick()
+        assertTrue(actions.isEmpty())
+        assertTrue(library.books.value.isEmpty())
+        ui.onNodeWithText("Add to Library").performClick()
+        waitFor("Reset and repair")
+        ui.onNodeWithText("Reset and repair").performClick()
+        waitFor("Using Project Gutenberg")
+        assertEquals(2, attempts.get())
+        assertEquals(listOf(true), actions)
+        assertEquals("New.", library.loadChapterText(pg.id, "1"))
+    }
+
+    @Test fun fallbackDisclosesAndReusesOnlyTheGroupedGutenbergCopy() {
+        val library = LocalLibrary(temp.newFolder())
+        val entry = standardEntry()
+        val other = CatalogBook(entry.editions.last())
+        library.addGutenberg(other) { "Other text." }
+        val index = temp.newFile()
+        GZIPOutputStream(index.outputStream()).use { entry.writeEntryTo(it) }
+        val model = CatalogBrowserModel(library, { ContentSearch.open(index.inputStream()) },
+            ProviderImporter(GutenbergImporter { error("Already installed") },
+                StandardEbooksImporter { throw IOException("Offline") }))
+        model.select(entry)
+        ui.setContent { MaterialTheme { CatalogBrowser(model, {}, {}) } }
+        ui.onNodeWithText("Standard Ebooks").assertExists()
+        ui.onNodeWithText("This edition is in your Library.").assertDoesNotExist()
+        ui.onNodeWithText("Add to Library").performClick()
+        waitFor("Using Project Gutenberg")
+        assertEquals(null, model.openedBook)
+        ui.onNodeWithText("Continue").performClick()
+        assertEquals(other.id, model.openedBook)
+        assertEquals(listOf(other.id), library.books.value.map { it.id })
+    }
+
+
     @Test fun packagedIndexInstallsIntoAnEmptyLibraryAndReopensOffline() {
         val app = RuntimeEnvironment.getApplication() as MorseApplication
         val catalog = openCatalog(app)
-        val book = catalog.search("london wild call").single { it.id == "pg-215" }
+        val result = catalog.search("london wild call").single { it.editions.any { b -> b.id == "pg-215" } }
+        assertEquals(result.editions.first(), result.metadata)
+        assertEquals(morsebook.v1.Book.Quality.KNOWN_COVER, result.metadata.quality)
+        val book = CatalogBook(result.editions.first { it.id == "pg-215" }, result.editions)
         val preferred = book.editions.first()
-        assertEquals(SourceType.STANDARD_EBOOKS, preferred.acquisition.type)
-        assertEquals("215", preferred.sourcesList.single().externalId)
+        assertEquals(SourceType.STANDARD_EBOOKS, preferred.source.type)
         assertEquals(215, book.number)
-        assertEquals(book.metadata, book.editions.first { it.acquisition.type == SourceType.PROJECT_GUTENBERG })
+        assertEquals(book.metadata, book.editions.first { it.source.type == SourceType.PROJECT_GUTENBERG })
         assertTrue(app.library.books.value.isEmpty())
         assertEquals("pg-${book.number}", book.id)
         val folder = temp.newFolder()
-        LocalLibrary(folder).add(book) { number ->
+        LocalLibrary(folder).addGutenberg(book) { number ->
             assertEquals(book.number, number)
             "Chapter I\n\nInto the wild."
         }
@@ -73,22 +239,13 @@ class CatalogJourneyTest {
         val folder = temp.newFolder()
         File("src/fixtures/assets/books/pg-215").copyRecursively(folder.resolve("pg-215"))
         val original = LocalLibrary(folder).books.value.single().metadata
-        assertTrue(!original.hasAcquisition())
-        fun <T> withDatabase(block: (ReadingDatabase) -> T): T {
-            val db = Room.databaseBuilder(app, ReadingDatabase::class.java, "catalog-test.db")
-                .allowMainThreadQueries().build()
-            try {
-                return block(db)
-            } finally {
-                db.close()
-            }
-        }
+        assertEquals("pg-215", original.id)
         val key = ChapterKey("pg-215", "01")
         val offset = "CHAPTER I. Into the ".length
         withDatabase { it.reading().started(key, offset) }
 
         val results = openCatalog(app).search("london wild call")
-        assertTrue(results.single { it.id == key.book }.editions.first().id.startsWith("se-"))
+        assertTrue(results.single { it.editions.any { b -> b.id == key.book } }.id.startsWith("se-"))
         val reopened = LocalLibrary(folder)
         assertEquals(original, reopened.books.value.single().metadata)
         val history = withDatabase { db ->
@@ -119,7 +276,7 @@ class CatalogJourneyTest {
         val folder = temp.newFolder()
         val library = LocalLibrary(folder)
         val book = catalogBook(215, "The Call of the Wild", "Jack London", "")
-        library.add(book) { "Text." }
+        library.addGutenberg(book) { "Text." }
         assertFailsWith<IllegalStateException> {
             library.delete(book.id) {
                 folder.resolve(book.id).writeText("blocks rollback")
@@ -142,7 +299,7 @@ class CatalogJourneyTest {
             for (number in 200..220) catalogBook(number, "Title $number", "Writer", "Subject")
                 .writeEntryTo(output)
         }
-        app.library.add(catalogBook(215, "Title 215", "Writer", "Subject")) { "Already installed." }
+        app.library.addGutenberg(catalogBook(215, "Title 215", "Writer", "Subject")) { "Already installed." }
         val loads = AtomicInteger()
         val cleared = AtomicInteger()
         val ready = CountDownLatch(1)
@@ -197,6 +354,7 @@ class CatalogJourneyTest {
         ui.onNodeWithText("Search by title or author").performTextInput("215")
         waitFor("Title 215")
         ui.onNodeWithText("Title 215").performClick()
+        ui.onNodeWithText("This edition is in your Library.").assertExists()
         ui.onNodeWithText("Open in Library").performClick()
         waitFor { cleared.get() == 2 }
         assertEquals(2, loads.get())
@@ -250,10 +408,10 @@ class CatalogJourneyTest {
         var attempts = 0
         val cleared = AtomicInteger()
         val factory = {
-            CatalogBrowserModel(app.library, { ContentSearch.open(index.inputStream()) }) {
+            CatalogBrowserModel(app.library, { ContentSearch.open(index.inputStream()) }, ProviderImporter(GutenbergImporter {
                 if (++attempts == 1) throw IOException("Offline")
                 "Chapter I\n\nDown the rabbit hole."
-            }.apply { addCloseable { cleared.incrementAndGet() } }
+            })).apply { addCloseable { cleared.incrementAndGet() } }
         }
         ui.setContent {
             MaterialTheme {

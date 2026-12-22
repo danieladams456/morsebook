@@ -49,10 +49,11 @@ Waves","Marín, Alex; Doe, Jane",
         self.assertEqual([[b.id for b in e.editions] for e in entries[2:]],
                          [["pg-5"], ["pg-6"], ["pg-10", "pg-2"]])
         pg = entries[-1].editions[0]
-        self.assertEqual(pg.acquisition.external_id, "10")
+        self.assertEqual(pg.source.external_id, "10")
         self.assertEqual(list(pg.authors), ["Marín, Alex", "Doe, Jane"])
         self.assertEqual(list(pg.subjects), ["Sea", "Adventure"])
         self.assertFalse(pg.HasField("revision"))
+        self.assertFalse(pg.HasField("quality"))
         catalog.write_records(self.snapshot, [unique, *reversed(books)])
         build.publish(self.snapshot, gutenberg(self.csv), self.output)
         self.assertEqual(self.output.read_bytes(), first)

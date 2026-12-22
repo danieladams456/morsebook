@@ -19,6 +19,7 @@ import com.github.danieladams456.morsebook.catalog.CatalogBook
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -27,7 +28,7 @@ import kotlinx.coroutines.withContext
 internal class CatalogBrowserModel(
     private val library: LocalLibrary,
     private val loadIndex: () -> ContentSearch,
-    private val download: (Int) -> String
+    private val importer: BookImporter
 ) : ViewModel() {
     val books = library.books
     val unavailableTitles = library.unavailableTitles
@@ -46,6 +47,14 @@ internal class CatalogBrowserModel(
         private set
     var openedBook by mutableStateOf<String?>(null)
         private set
+
+    var fallback by mutableStateOf<CatalogBook?>(null)
+        private set
+
+    fun acknowledgeFallback() {
+        openedBook = fallback?.id
+        fallback = null
+    }
 
     private fun startLoad() = viewModelScope.async(Dispatchers.IO) { loadIndex() }
     private var index = startLoad()
@@ -78,13 +87,69 @@ internal class CatalogBrowserModel(
         error = null
     }
 
-    fun openOrAdd(entry: CatalogBook) {
+    var reset by mutableStateOf<ResetRequired?>(null)
+        private set
+    var repairId by mutableStateOf<String?>(null)
+        private set
+
+    fun repair(id: String) {
+        if (repairId != null) return
+        repairId = id
+        adding = true
+        viewModelScope.launch {
+            try {
+                val entry = withContext(Dispatchers.IO) { index.await().edition(id) }
+                adding = false
+                if (entry == null) error = "This edition is no longer in the catalog."
+                else {
+                    select(entry)
+                    openOrAdd(entry)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                adding = false
+                error = "Couldn’t open the catalog."
+            }
+        }
+    }
+
+    fun cancelReset() { reset = null }
+
+    fun confirmReset() {
+        val request = reset ?: return
+        reset = null
+        install(request.entry, request)
+    }
+
+    fun openOrAdd(entry: CatalogBook) = install(entry, null)
+
+    private fun install(entry: CatalogBook, approved: ResetRequired?) {
         if (adding) return
         adding = true
         error = null
         viewModelScope.launch {
             try {
-                openedBook = withContext(Dispatchers.IO) { library.add(entry, download = download).id }
+                val installed = withContext(Dispatchers.IO) {
+                    try {
+                        if (approved == null) library.add(entry, importer = importer)
+                        else library.add(entry, importer = BookImporter { approved.replacement }, resetApproved = true)
+                        entry
+                    } catch (e: StandardImportFailure) {
+                        ensureActive()
+                        val alternative = entry.editions.asSequence().map { CatalogBook(it) }
+                            .firstOrNull { it.number != null } ?: throw e
+                        library.add(alternative, importer = importer)
+                        alternative
+                    }
+                }
+                if (installed.id == (selected ?: entry).id) openedBook = installed.id else fallback = installed
+            } catch (e: ResetRequired) {
+                reset = e
+            } catch (e: RepairPending) {
+                error = "Couldn’t finish repairing ${e.book.title}. Try again or restart the app."
+            } catch (e: DeletionPending) {
+                error = "Deletion pending for ${e.entry.title} (${e.entry.id}). Will retry at startup."
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -103,23 +168,45 @@ internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open:
     val scroll = key(model.query) { rememberLazyListState() }
     val back = {
         if (!model.adding) {
-            if (entry != null) model.select(null) else close()
+            if (entry != null && model.repairId == null) model.select(null) else close()
         }
     }
     BackHandler(onBack = back)
     LaunchedEffect(model.openedBook) {
         model.openedBook?.let(open)
     }
+    model.reset?.let { request ->
+        AlertDialog(
+            onDismissRequest = model::cancelReset,
+            title = { Text("Reset reading progress?") },
+            text = {
+                val provider = request.entry.number?.let { "Project Gutenberg eBook #$it" } ?: "Standard Ebooks"
+                Text("The chapters for ${request.entry.title} ($provider) couldn’t be matched. Repairing will erase this edition’s bookmarks, read status and Last Played entry.")
+            },
+            confirmButton = { TextButton(onClick = model::confirmReset) { Text("Reset and repair") } },
+            dismissButton = { TextButton(onClick = model::cancelReset) { Text("Cancel") } }
+        )
+    }
+    model.fallback?.let { other ->
+        AlertDialog(
+            onDismissRequest = model::acknowledgeFallback,
+            title = { Text("Using Project Gutenberg") },
+            text = { Text("Standard Ebooks was unavailable. Opening ${other.title} (eBook #${other.number}) with its own reading progress.") },
+            confirmButton = { TextButton(onClick = model::acknowledgeFallback) { Text("Continue") } }
+        )
+    }
     Scaffold { padding ->
         Column(Modifier.padding(padding).fillMaxSize().padding(horizontal = 20.dp)) {
             TextButton(onClick = back, enabled = !model.adding) { Text("Back") }
             Text(if (entry == null) "Find Books" else "Book Details",
                 style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(vertical = 12.dp))
-            if (entry == null) {
+            if (entry == null && model.repairId != null) {
+                Text(model.error ?: "Finding edition…")
+            } else if (entry == null) {
                 OutlinedTextField(model.query, model::search, Modifier.fillMaxWidth(), singleLine = true,
                     label = { Text("Search by title or author") })
                 when {
-                    model.query.isBlank() -> Text("Search Project Gutenberg’s English-language books.")
+                    model.query.isBlank() -> Text("Search Standard Ebooks and Project Gutenberg.")
                     model.searching -> LinearProgressIndicator(Modifier.fillMaxWidth())
                     model.error != null -> {
                         Text(model.error.orEmpty())
@@ -140,22 +227,22 @@ internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open:
                 Text(entry.title, style = MaterialTheme.typography.titleLarge)
                 Text(entry.authors.ifBlank { "Unknown author" })
                 entry.number?.let { Text("Project Gutenberg · eBook #$it") }
-                if (entry.metadata.acquisition.type == morsebook.v1.SourceType.STANDARD_EBOOKS) {
+                if (entry.metadata.source.type == morsebook.v1.SourceType.STANDARD_EBOOKS) {
                     Text("Standard Ebooks")
                 }
                 if (entry.subjects.isNotBlank()) Text(entry.subjects)
                 val installed = books.any { it.id == entry.id }
+                if (installed) Text("This edition is in your Library.")
                 val unavailable by model.unavailableTitles.collectAsState()
                 val pending by model.pendingDeletionTitles.collectAsState()
                 if (entry.id in pending) {
                     Text("Deletion pending. Will retry at startup.")
-                } else if (entry.id in unavailable) {
-                    Text("Remove the unavailable copy from your Library before adding this book again.")
-                } else Button(enabled = !model.adding && (installed || entry.number != null), onClick = { model.openOrAdd(entry) }) {
+                } else Button(enabled = !model.adding, onClick = { model.openOrAdd(entry) }) {
                     Text(when {
+                        model.adding && entry.id in unavailable -> "Repairing…"
                         model.adding -> "Adding…"
+                        entry.id in unavailable -> "Repair book"
                         installed -> "Open in Library"
-                        entry.number == null -> "Download unavailable"
                         else -> "Add to Library"
                     })
                 }

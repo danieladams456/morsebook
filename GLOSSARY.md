@@ -5,7 +5,11 @@ Morsebook lets listeners work through books in Morse code and resume where they 
 ## Language
 
 **Book**:
-A titled work with an ordered list of **Chapters** in the Library.
+One edition from a single provider. Once installed, it has an ordered list of **Chapters** in the Library.
+
+**Catalog Entry**
+
+A group of matching **Books** in publisher preference order. Find Books shows one result for the group.
 
 **Chapter**:
 A titled section of a **Book** that a listener can play, resume, or mark as read.
@@ -21,7 +25,7 @@ The books the listener has installed on this device.
 
 **Find Books**
 
-The screen for searching Project Gutenberg and choosing a title to inspect.
+The screen for searching Standard Ebooks and Project Gutenberg offline and choosing a title to inspect.
 
 **Book Details**
 

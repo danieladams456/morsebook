@@ -12,7 +12,7 @@ import org.junit.rules.TemporaryFolder
 
 internal fun catalogBook(number: Int, title: String, authors: String, subjects: String) =
     CatalogBook(Book.newBuilder().setId("pg-$number").setTitle(title)
-        .setAcquisition(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG).setExternalId(number.toString()))
+        .setSource(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG).setExternalId(number.toString()))
         .addAuthors(authors).addSubjects(subjects).build())
 
 class LocalLibraryTest {
@@ -23,9 +23,9 @@ class LocalLibraryTest {
         val directory = temp.newFolder()
         val metadata = entry.metadata.toBuilder().setId("edition-42")
             .addAuthors("Another author").addSubjects("Children's books")
-            .addSources(Source.newBuilder().setExternalId("second")).build()
+            .build()
         val bytes = byteArrayOf(1, 2, 3)
-        LocalLibrary(directory).add(CatalogBook(metadata), Cover(CoverFormat.PNG, bytes)) {
+        LocalLibrary(directory).addGutenberg(CatalogBook(metadata), Cover(CoverFormat.PNG, bytes)) {
             assertEquals(11, it)
             "Chapter I\n\nHello 😀 World."
         }
@@ -41,16 +41,16 @@ class LocalLibraryTest {
 
     @Test fun anInstalledEditionCanOpenFromAMinimalCatalogRecord() {
         val library = LocalLibrary(temp.newFolder())
-        val installed = library.add(entry) { "Text." }
+        val installed = library.addGutenberg(entry) { "Text." }
         val minimal = CatalogBook(Book.newBuilder().setId(entry.id).setTitle("Updated title").build())
-        assertEquals(installed, library.add(minimal) { error("Already installed") })
+        assertEquals(installed, library.addGutenberg(minimal) { error("Already installed") })
     }
 
     @Test fun damagedCopiesStaySeparateUntilRemovedOrRecovered() {
         val directory = temp.newFolder()
         val library = LocalLibrary(directory)
-        val bad = library.add(entry) { "Hello." }
-        val good = library.add(catalogBook(12, "Other", "", "")) { "Still playable." }
+        val bad = library.addGutenberg(entry) { "Hello." }
+        val good = library.addGutenberg(catalogBook(12, "Other", "", "")) { "Still playable." }
         val chapter = directory.resolve("${bad.id}/1.txt")
         assertTrue(chapter.delete())
         assertTrue(directory.resolve("pg-13").mkdir())
@@ -62,7 +62,9 @@ class LocalLibraryTest {
         assertEquals("Still playable.", reopened.loadChapterText(good.id, "1"))
         assertEquals(mapOf(bad.id to bad.title, "pg-13" to "pg-13", "pg-14" to "pg-14"),
             reopened.unavailableTitles.value)
-        assertFailsWith<IllegalStateException> { reopened.add(entry) { fail("Unexpected download") } }
+        assertFailsWith<java.io.IOException> { reopened.addGutenberg(entry) { throw java.io.IOException("Offline") } }
+        assertTrue(reopened.contains(bad.id))
+        assertEquals(bad.metadata, Book.parseFrom(directory.resolve("pg-11/book.pb").readBytes()))
         assertFailsWith<IllegalStateException> { reopened.delete(bad.id) { error("Room") } }
         assertTrue(reopened.contains(bad.id))
         chapter.writeText("Hello.")
@@ -74,15 +76,82 @@ class LocalLibraryTest {
         assertFalse(directory.resolve("pg-14").exists())
     }
 
+    @Test fun matchingTitlesKeepLegacyIdsAndReplaceDamagedFiles() {
+        val directory = temp.newFolder()
+        val old = LocalLibrary(directory).addGutenberg(entry) { "Hello." }
+        val folder = directory.resolve(old.id)
+        val legacy = old.metadata.toBuilder().clearChapters()
+            .addChapters(old.chapters.single().toBuilder().setId("01")).build()
+        folder.resolve("book.pb").writeBytes(legacy.toByteArray())
+        val actions = mutableListOf<Boolean>()
+        val library = LocalLibrary(directory, repairHistory = { _, reset -> actions += reset })
+        library.addGutenberg(entry) { "New." }
+        assertEquals(listOf(false), actions)
+        assertTrue(library.unavailableTitles.value.isEmpty())
+        assertEquals("New.", LocalLibrary(directory).loadChapterText(entry.id, "01"))
+    }
+
+    @Test fun unreadableMetadataAndReorderedTitlesNeedExplicitReset() {
+        val directory = temp.newFolder()
+        LocalLibrary(directory).addGutenberg(entry) { "Chapter I\n\nHello.\n\nChapter II\n\nGoodbye." }
+        val folder = directory.resolve(entry.id)
+        assertTrue(folder.resolve("1.txt").delete())
+        for (broken in listOf(false, true)) {
+            if (broken) folder.resolve("book.pb").writeText("invalid")
+            val library = LocalLibrary(directory, repairHistory = { _, _ -> fail("Unconfirmed reset") })
+            assertFailsWith<ResetRequired> {
+                library.addGutenberg(entry) { "Chapter II\n\nGoodbye.\n\nChapter I\n\nHello." }
+            }
+            assertTrue(library.books.value.isEmpty())
+            assertTrue(folder.resolve("2.txt").exists())
+        }
+    }
+
+    @Test fun interruptedRepairRetriesHistoryBeforePublishingAndDoesNotReplayAfterSuccess() {
+        val directory = temp.newFolder()
+        LocalLibrary(directory).addGutenberg(entry) { "Hello." }
+        assertTrue(directory.resolve("pg-11/1.txt").delete())
+        val library = LocalLibrary(directory, repairHistory = { _, _ -> error("Room unavailable") })
+        val replacement = GutenbergImporter { "Chapter I\n\nNew." }
+        assertFailsWith<RepairPending> { library.add(entry, importer = replacement, resetApproved = true) }
+        assertTrue(library.books.value.isEmpty())
+        val actions = mutableListOf<Boolean>()
+        val recovered = LocalLibrary(directory, repairHistory = { _, reset -> actions += reset })
+        assertEquals(listOf(true), actions)
+        assertEquals("New.", recovered.loadChapterText(entry.id, "1"))
+        assertEquals(recovered.books.value, LocalLibrary(directory).books.value)
+    }
+
+    @Test fun startupPublishesAfterOldFolderWasMovedWithoutClearingHistoryAgain() {
+        val directory = temp.newFolder()
+        LocalLibrary(directory).addGutenberg(entry) { "New." }
+        val replacement = directory.resolve(".repairs/${entry.id}")
+        assertTrue(directory.resolve(entry.id).renameTo(replacement))
+        assertTrue(replacement.resolve(".reset").createNewFile())
+        val library = LocalLibrary(directory, repairHistory = { _, _ -> fail("Already committed") })
+        assertEquals("New.", library.loadChapterText(entry.id, "1"))
+        assertFalse(replacement.exists())
+    }
+
+    @Test fun removingAStalledRepairDoesNotReinstallOnStartup() {
+        val directory = temp.newFolder()
+        LocalLibrary(directory).addGutenberg(entry) { "Old." }
+        assertTrue(directory.resolve("pg-11/1.txt").delete())
+        val library = LocalLibrary(directory, repairHistory = { _, _ -> error("Unavailable") })
+        assertFailsWith<RepairPending> { library.addGutenberg(entry) { "New." } }
+        library.delete(entry.id) {}
+        assertFalse(LocalLibrary(directory).contains(entry.id))
+    }
+
     @Test fun invalidOrInterruptedInstallationIsNeverPublished() {
         val directory = temp.newFolder()
         val library = LocalLibrary(directory)
         assertFailsWith<IllegalArgumentException> {
-            library.add(entry, Cover(CoverFormat.JPEG, byteArrayOf())) { "Hello." }
+            library.addGutenberg(entry, Cover(CoverFormat.JPEG, byteArrayOf())) { "Hello." }
         }
         assertTrue(library.books.value.isEmpty())
         assertFalse(directory.resolve("pending").exists())
-        val book = library.add(entry) { "Hello." }
+        val book = library.addGutenberg(entry) { "Hello." }
         val folder = directory.resolve(book.id)
         folder.copyRecursively(directory.resolve("pending"))
         val metadata = book.metadata.toBuilder().addChapters(book.chapters.single()).build()
@@ -96,11 +165,11 @@ class LocalLibraryTest {
     @Test fun importSurvivesReopeningAndCanBeRetriedWithoutDuplicates() {
         val directory = temp.newFolder()
         val library = LocalLibrary(directory)
-        assertFailsWith<IllegalArgumentException> { library.add(entry) { "..." } }
+        assertFailsWith<IllegalArgumentException> { library.addGutenberg(entry) { "..." } }
         assertTrue(library.books.value.isEmpty())
-        val book = library.add(entry) { "Chapter I\n\nHello.\n\nChapter II\n\nGoodbye." }
+        val book = library.addGutenberg(entry) { "Chapter I\n\nHello.\n\nChapter II\n\nGoodbye." }
         val restored = LocalLibrary(directory)
-        assertEquals(book, restored.add(entry) { error("duplicate download") })
+        assertEquals(book, restored.addGutenberg(entry) { error("duplicate download") })
         assertEquals(1, restored.books.value.count { it.id == book.id })
         val chapter = book.chapters.last()
         assertEquals("Goodbye.", restored.loadChapterText(book.id, chapter.id))
@@ -111,9 +180,9 @@ class LocalLibraryTest {
         val directory = temp.newFolder()
         val library = LocalLibrary(directory)
         val starter = catalogBook(215, "The Call of the Wild", "Jack London", "")
-        val imported = library.add(entry) { "Alice goes exploring." }
-        library.add(starter) { "The wild." }
-        val other = library.add(catalogBook(12, "Other", "", "")) { "Other book." }
+        val imported = library.addGutenberg(entry) { "Alice goes exploring." }
+        library.addGutenberg(starter) { "The wild." }
+        val other = library.addGutenberg(catalogBook(12, "Other", "", "")) { "Other book." }
         for (id in listOf(starter.id, imported.id)) {
             library.delete(id) {}
             assertFalse(directory.resolve(id).exists())
@@ -121,7 +190,7 @@ class LocalLibraryTest {
         val reopened = LocalLibrary(directory)
         assertEquals(listOf(other), reopened.books.value)
         for (edition in listOf(starter, entry)) {
-            val added = reopened.add(edition) { "Fresh chapter." }
+            val added = reopened.addGutenberg(edition) { "Fresh chapter." }
             assertEquals("Fresh chapter.", reopened.loadChapterText(added.id, added.chapters.single().id))
         }
     }
@@ -129,10 +198,10 @@ class LocalLibraryTest {
     @Test fun interruptedDeletionClearsHistoryBeforeTheEditionCanBeAddedAgain() {
         val directory = temp.newFolder()
         val library = LocalLibrary(directory)
-        val book = library.add(entry) { "First copy." }
+        val book = library.addGutenberg(entry) { "First copy." }
         assertTrue(directory.resolve(book.id).renameTo(directory.resolve(".deleting/${book.id}")))
         val reopened = LocalLibrary(directory)
-        assertFailsWith<IllegalStateException> { reopened.add(entry) { "Too soon." } }
+        assertFailsWith<IllegalStateException> { reopened.addGutenberg(entry) { "Too soon." } }
         assertEquals(mapOf(book.id to book.title), reopened.pendingDeletionTitles.value)
         assertFailsWith<IllegalStateException> { reopened.finishPendingDeletes { error("Room") } }
         assertTrue(book.id in reopened.pendingDeletionTitles.value)
@@ -140,7 +209,7 @@ class LocalLibraryTest {
         reopened.finishPendingDeletes { cleared += it }
         assertEquals(listOf(book.id), cleared)
         assertTrue(reopened.pendingDeletionTitles.value.isEmpty())
-        val fresh = reopened.add(entry) { "New copy." }
+        val fresh = reopened.addGutenberg(entry) { "New copy." }
         assertEquals("New copy.", reopened.loadChapterText(book.id, fresh.chapters.single().id))
     }
 
@@ -148,12 +217,12 @@ class LocalLibraryTest {
         val directory = temp.newFolder()
         var attempts = 0
         val library = LocalLibrary(directory) { attempts++; false }
-        val book = library.add(entry) { "First copy." }
+        val book = library.addGutenberg(entry) { "First copy." }
         var cleared = false
         library.delete(book.id) { cleared = true }
         assertTrue(cleared)
         assertFalse(library.books.value.contains(book))
-        library.add(entry) { "New copy." }
+        library.addGutenberg(entry) { "New copy." }
         assertEquals(2, attempts)
         val reopened = LocalLibrary(directory)
         reopened.finishPendingDeletes { error("New history must survive") }
@@ -180,7 +249,7 @@ class LocalLibraryTest {
     @Test fun failedHistoryClearRestoresBookUnlessRollbackAlsoFails() {
         val directory = temp.newFolder()
         val library = LocalLibrary(directory)
-        val book = library.add(entry) { "First copy." }
+        val book = library.addGutenberg(entry) { "First copy." }
         assertFailsWith<IllegalStateException> { library.delete(book.id) { error("Room") } }
         assertTrue(library.pendingDeletionTitles.value.isEmpty())
         assertEquals("First copy.", library.loadChapterText(book.id, "1"))
@@ -192,18 +261,18 @@ class LocalLibraryTest {
         }
         assertFalse(library.books.value.contains(book))
         assertEquals(mapOf(book.id to book.title), library.pendingDeletionTitles.value)
-        assertFailsWith<IllegalStateException> { library.add(entry) { "Too soon." } }
+        assertFailsWith<IllegalStateException> { library.addGutenberg(entry) { "Too soon." } }
     }
 
     @Test fun downloadAllowsConcurrentDeletionAndRechecksInstallation() {
         val library = LocalLibrary(temp.newFolder())
-        val starter = library.add(catalogBook(215, "Wild", "", "")) { "First." }
+        val starter = library.addGutenberg(catalogBook(215, "Wild", "", "")) { "First." }
         val worker = Executors.newSingleThreadExecutor()
         try {
-            val book = library.add(entry) {
+            val book = library.addGutenberg(entry) {
                 worker.submit {
                     library.delete(starter.id) {}
-                    library.add(entry) { "Other download." }
+                    library.addGutenberg(entry) { "Other download." }
                 }.get(5, TimeUnit.SECONDS)
                 "Late download."
             }
@@ -214,3 +283,6 @@ class LocalLibraryTest {
         }
     }
 }
+
+internal fun LocalLibrary.addGutenberg(entry: CatalogBook, cover: Cover? = null, download: (Int) -> String) =
+    add(entry, cover, ProviderImporter(GutenbergImporter(download)))

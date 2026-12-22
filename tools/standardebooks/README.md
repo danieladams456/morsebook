@@ -70,7 +70,7 @@ cmp /tmp/repeat.index ../../app/build/generated/offlineCatalog/catalog.index
 The original `catalog.py` commands below maintain a separate ignored snapshot
 in `data/` for #55 diagnostics. They require the individual OPFs to check
 translator roles. Skip this step for normal Android builds. Regenerate old
-local snapshots with `refresh --offline` after the schema change.
+local snapshots with `refresh --offline` after the schema or cover metadata changes.
 
 
 From this directory with the virtual environment active, run
@@ -131,14 +131,17 @@ URL order with no gzip timestamp. Each record contains
   SHA-256 digest, suitable for the app's filesystem-safe ID rules
 - the first Dublin Core title, ordered creators as authors, and subjects.
   Missing authors or subjects produce empty lists and are counted in the log
-- an `acquisition` field with the STANDARD_EBOOKS provider and canonical URL.
-  The separate `sources` list holds distinct Gutenberg citations in numeric
-  order. They are never used for downloading. Chapters and revision are unset.
+- a single source with the STANDARD_EBOOKS provider and canonical URL.
+  The publisher sets `Book.quality` to `KNOWN_COVER` when an OPF manifest
+  item declares the `cover-image` property. Missing declarations and Gutenberg
+  CSV records leave quality unset. No artwork is downloaded for ranking.
+  Chapters and revision are unset. Only the diagnostic analysis reads
+  Gutenberg citations from the raw OPFs. They do not determine membership.
 
 `cat` emits one protobuf JSON object per line, omitting unset fields.
 Both SE snapshots use this format. The combined Android stream additionally
 contains Gutenberg books with `pg-<number>` IDs and the decimal download
-number in `acquisition.external_id`.
+number in `source.external_id`.
 
 ## Access and redistribution
 

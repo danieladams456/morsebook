@@ -1,7 +1,7 @@
 appId: com.github.danieladams456.morsebook
 ---
-# The emulator is offline. The installed fixture and the packaged CSV-derived
-# entry have different title casing, and must match by Book.id.
+# The installed Gutenberg copy must not mark the preferred Standard Ebooks
+# edition as installed. Offline fallback should reopen that copy by ID.
 - runFlow: subflows/open-fresh-library.yaml
 - tapOn: Find Books
 - tapOn: Search by title or author
@@ -11,10 +11,15 @@ appId: com.github.danieladams456.morsebook
     visible: "(?is).*the call of the wild.*"
     timeout: 30000
 - tapOn: "(?is).*the call of the wild.*"
-- assertVisible: "Project Gutenberg · eBook #215"
+- assertVisible: Standard Ebooks
 - scrollUntilVisible:
-    element: Open in Library
+    element: Add to Library
     direction: DOWN
-- tapOn: Open in Library
+- tapOn: Add to Library
+- extendedWaitUntil:
+    visible: Using Project Gutenberg
+    timeout: 30000
+- assertVisible: "(?s).*eBook #215.*"
+- tapOn: Continue
 - tapOn: Chapter I. Into the Primitive
 - assertVisible: Play

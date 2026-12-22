@@ -14,8 +14,14 @@ fun Book.validateIdentity() {
     require(safeId.matches(id) && id != "pending" && title.isNotBlank()) { "Invalid book identity: $id" }
 }
 
-private fun Book.gutenbergNumber() = acquisition.takeIf { it.type == SourceType.PROJECT_GUTENBERG }
+fun Book.gutenbergNumber() = source.takeIf { it.type == SourceType.PROJECT_GUTENBERG }
     ?.externalId?.toIntOrNull()?.takeIf { it > 0 }
+
+private val standardUrl = Regex("https://standardebooks[.]org/ebooks/[a-z0-9_-]+(?:/[a-z0-9_-]+)+")
+
+fun Book.standardEbooksUrl() = source.externalId.takeIf {
+    source.type == SourceType.STANDARD_EBOOKS && standardUrl.matches(it)
+}
 
 data class CatalogBook(val metadata: Book, val editions: List<Book> = listOf(metadata)) {
     init { metadata.validateIdentity() }
@@ -28,6 +34,7 @@ data class CatalogBook(val metadata: Book, val editions: List<Book> = listOf(met
 }
 
 interface ContentSearch {
+    fun edition(id: String): CatalogBook? = null
     fun search(query: String, limit: Int = 100): List<CatalogBook>
 
     companion object {
@@ -36,22 +43,37 @@ interface ContentSearch {
 }
 
 private val marks = Regex("\\p{M}+")
-private fun fold(text: String) = Normalizer.normalize(text, Normalizer.Form.NFD)
-    .replace(marks, "").lowercase(Locale.ROOT)
+private fun fold(text: String): String {
+    val plain = if (text.all { it.code < 128 }) text
+        else Normalizer.normalize(text, Normalizer.Form.NFD).replace(marks, "")
+    return plain.lowercase(Locale.ROOT)
+}
 
 private class CatalogSearch(input: InputStream) : ContentSearch {
     private data class Entry(val book: CatalogBook, val terms: String)
+    private data class Ranked(val entry: Entry, val title: String)
 
     private val entries = GZIPInputStream(input.buffered()).buffered().use { stream ->
         generateSequence { CatalogEntry.parseDelimitedFrom(stream) }.mapNotNull { record ->
             val editions = record.editionsList
             require(editions.isNotEmpty()) { "Empty catalog entry" }
             editions.forEach { it.validateIdentity() }
-            val selected = editions.firstOrNull { it.gutenbergNumber() != null } ?: return@mapNotNull null
+            val selected = editions.firstOrNull {
+                it.gutenbergNumber() != null || it.standardEbooksUrl() != null
+            } ?: return@mapNotNull null
             val terms = editions.joinToString(" ") { "${it.title} ${it.authorsList.joinToString(" ")}" }
-            Entry(CatalogBook(selected, editions), fold(terms))
-        }.toList()
+            Ranked(Entry(CatalogBook(selected, editions), fold(terms)), fold(selected.title))
+        }.sortedWith(
+            // Matching is binary, so every query shares this order before truncation.
+            compareByDescending<Ranked> { it.entry.book.metadata.quality == Book.Quality.KNOWN_COVER }
+                .thenBy { it.title }.thenBy { it.entry.book.id }
+        ).map { it.entry }.toList()
     }
+
+    override fun edition(id: String): CatalogBook? = entries.asSequence()
+        .flatMap { it.book.editions.asSequence() }
+        .firstOrNull { it.id == id && (it.gutenbergNumber() != null || it.standardEbooksUrl() != null) }
+        ?.let { CatalogBook(it) }
 
     override fun search(query: String, limit: Int): List<CatalogBook> {
         if (query.isBlank()) return emptyList()
