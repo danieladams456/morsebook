@@ -86,9 +86,12 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
     var bookId by rememberSaveable { mutableStateOf(playbackState.selected?.book) }
     var chapterId by rememberSaveable { mutableStateOf(playbackState.selected?.chapter) }
     var findingBooks by rememberSaveable { mutableStateOf(false) }
-    if (findingBooks && catalogFactory != null) {
+    var repairId by rememberSaveable { mutableStateOf<String?>(null) }
+    if ((findingBooks || repairId != null) && catalogFactory != null) {
         val model = viewModel<CatalogBrowserModel>(rememberViewModelStoreOwner()) { catalogFactory() }
-        CatalogBrowser(model, close = { findingBooks = false }) { id ->
+        LaunchedEffect(model) { repairId?.let(model::repair) }
+        CatalogBrowser(model, close = { findingBooks = false; repairId = null }) { id ->
+            repairId = null
             bookId = id
             chapterId = null
             findingBooks = false
@@ -225,7 +228,8 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
                     }
                     unavailable.forEach { (id, title) ->
                         key(id) {
-                            if (deleteBook != null) DeleteBookAction(id, title, deleteBook, unavailable = true)
+                            if (deleteBook != null) DeleteBookAction(id, title, deleteBook, unavailable = true,
+                                repair = if (catalogFactory != null) ({ repairId = id }) else null)
                             HorizontalDivider()
                         }
                     }
@@ -241,7 +245,7 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
 
 @Composable
 private fun DeleteBookAction(id: String, title: String, deleteBook: suspend (String) -> Unit,
-                             unavailable: Boolean = false) {
+                             unavailable: Boolean = false, repair: (() -> Unit)? = null) {
     val scope = rememberCoroutineScope()
     var confirm by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -262,6 +266,10 @@ private fun DeleteBookAction(id: String, title: String, deleteBook: suspend (Str
             else if (unavailable) "Some book files may be missing or damaged. Removing this book also deletes its reading progress from this device."
             else "This removes the book and its reading progress from this device.") },
         confirmButton = {
+            if (repair != null) TextButton(enabled = !busy, onClick = {
+                confirm = false
+                repair()
+            }) { Text("Repair book") }
             TextButton(enabled = !busy, onClick = {
                 busy = true
                 scope.launch {

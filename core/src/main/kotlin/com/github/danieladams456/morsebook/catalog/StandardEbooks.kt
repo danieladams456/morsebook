@@ -5,6 +5,9 @@ import java.io.InputStream
 import java.io.StringReader
 import java.util.zip.ZipInputStream
 import javax.xml.parsers.DocumentBuilderFactory
+import javax.xml.parsers.SAXParserFactory
+import org.xml.sax.Attributes
+import org.xml.sax.helpers.DefaultHandler
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 import org.xml.sax.InputSource
@@ -51,11 +54,20 @@ private fun Element.elements(name: String): List<Element> {
 
 fun readStandardEbook(input: InputStream, canonicalUrl: String): StandardEdition {
     val files = documents(input)
+    val scanner = SAXParserFactory.newInstance().newSAXParser()
     val parser = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder()
     fun xml(path: String): Element {
         val text = files.getValue(path).decodeToString(throwOnInvalidSequence = true)
         // Parse the checked characters directly, without encoding sniffing or external DTDs.
         require("<!DOCTYPE" !in text && "<!ENTITY" !in text)
+        // Bound nesting before Android's recursive DOM builder sees any document.
+        scanner.parse(InputSource(StringReader(text)), object : DefaultHandler() {
+            private var depth = 0
+            override fun startElement(uri: String?, localName: String?, qName: String?, attributes: Attributes) {
+                require(++depth <= 96) { "EPUB XML nested too deeply" }
+            }
+            override fun endElement(uri: String?, localName: String?, qName: String?) { depth-- }
+        })
         return parser.parse(InputSource(StringReader(text))).documentElement
     }
     val path = xml("META-INF/container.xml").elements("rootfile").single().getAttribute("full-path")
@@ -89,8 +101,7 @@ private val spaces = Regex("\\s+")
 
 private fun chapter(html: Element): NormalizedChapter? {
     val text = StringBuilder()
-    fun visit(node: Node, depth: Int) {
-        require(depth < 128)
+    fun visit(node: Node) {
         if (node.nodeType == Node.TEXT_NODE) {
             text.append(node.nodeValue.replace(spaces, " "))
             return
@@ -104,12 +115,12 @@ private fun chapter(html: Element): NormalizedChapter? {
         if (tag == "td" || tag == "th") text.append(' ')
         var child = node.firstChild
         while (child != null) {
-            visit(child, depth + 1)
+            visit(child)
             child = child.nextSibling
         }
         if (tag in blocks) text.append("\n\n")
     }
-    visit(html.elements("body").single(), 0)
+    visit(html.elements("body").single())
     val body = normalizeMorseText(text.toString()).replace("\u00ad", "").replace("\u2060", "")
         .lines().joinToString("\n") { it.trim().replace(spaces, " ") }.trim().replace(Regex("\n{3,}"), "\n\n")
     if (!body.contains(Regex("[A-Za-z0-9]"))) return null

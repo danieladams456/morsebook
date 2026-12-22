@@ -53,7 +53,8 @@ Adding a Gutenberg edition needs a network connection. The app requests Gutenber
 The app follows the compatible EPUB link on the public book page and accepts
 one download-token refresh on the same path. Each request has a two-minute
 deadline. Limits are 64 MiB compressed, 128 MiB expanded including images,
-4,096 entries, 16 MiB of XML and 4 MiB per document. The reader matches the
+4,096 entries, 16 MiB of XML, 4 MiB per document and 96 levels of XML
+nesting. The reader matches the
 OPF identifier to the selected URL and saves the modification timestamp as
 the revision when present.
 
@@ -82,7 +83,11 @@ A full editorial review remains outside this sample.
 
 On startup, the Library checks each installed copy independently. Books with unreadable or invalid metadata or missing or empty chapter files appear as **Unable to load**. The row shows the title when it can be recovered safely and the folder ID otherwise. Startup continues without a prompt. Playback and reading history restoration skip these books.
 
-Tapping the row explains the problem and offers **Cancel** or **Remove book**. The app keeps the files and reading history until removal and checks the copy again on the next startup. Find Books requires removal before downloading the same edition again.
+Tapping the row offers **Repair book**, **Remove book** or **Cancel**. Repair looks up the exact edition in the offline catalog, including editions grouped behind another provider. Adding a damaged edition through Find Books or Gutenberg fallback also repairs it. Healthy copies open immediately. Pending deletions block repair.
+
+Repair downloads and validates a replacement before changing the old files or history. When chapter counts and ordered titles match and the old chapter IDs are usable, repair keeps those IDs, read status and Last Played. It clamps bookmarks to the new chapter lengths. Changes within a chapter can still shift the saved passage. If the chapter lists cannot be matched, the listener must confirm resetting that edition’s history. Canceling leaves the original copy untouched.
+
+Confirmed replacements wait in `books/.repairs/<id>` while Room updates history. The Library moves the old directory to trash and publishes the replacement by rename. Startup retries unfinished repairs before restoring playback. Repeating a reset or clamp is safe because the replacement cannot be played until publication.
 
 ## Deleting a book
 

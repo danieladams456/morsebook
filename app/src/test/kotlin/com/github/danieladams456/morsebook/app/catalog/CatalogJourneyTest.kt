@@ -31,6 +31,7 @@ import java.util.zip.GZIPOutputStream
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.job
 import morsebook.v1.CatalogEntry
 import morsebook.v1.SourceType
@@ -103,6 +104,89 @@ class CatalogJourneyTest {
         val stream = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
         assertEquals(offset, stream.seekToWord(reading.bookmarks.getValue(key))?.start)
         assertEquals(1, stream.read(SynthesisOptions(DEFAULT_WPM, DEFAULT_TONE_HZ), ShortArray(1)).framesWritten)
+    }
+
+    @Test fun repairRestoresProgressAndClampsSavedOffsets() = withDatabase { db ->
+        val entry = standardEntry()
+        val folder = temp.newFolder()
+        LocalLibrary(folder).add(entry, importer = fixtureImporter())
+        val key = ChapterKey(entry.id, "1")
+        val read = ChapterKey(entry.id, "2")
+        val dao = db.reading()
+        dao.started(key, 12)
+        dao.setRead(read, true)
+        assertTrue(folder.resolve("${entry.id}/1.txt").delete())
+        val library = LocalLibrary(folder, repairHistory = dao::repairBook)
+        library.add(entry, importer = fixtureImporter())
+        val history = loadReading(library.books.value, dao) { error("Offset should already be clamped") }
+        assertEquals(5, history.bookmarks[key])
+        assertEquals(setOf(read), history.readChapters)
+        assertEquals(key, history.lastPlayed)
+        val other = ChapterKey("pg-11", "1")
+        dao.checkpoint(other, 9)
+        dao.repairBook(library.books.value.single(), reset = true)
+        assertEquals(null, dao.lastPlayed())
+        assertEquals(listOf(other.book), dao.chapters().map { it.book })
+    }
+
+    @Test fun libraryRepairFindsTheExactGroupedEditionAndRestoresLiveHistory() {
+        val app = RuntimeEnvironment.getApplication() as MorseApplication
+        val entry = standardEntry()
+        val pg = CatalogBook(entry.editions.last())
+        val folder = app.filesDir.resolve("books")
+        LocalLibrary(folder).addGutenberg(pg) { "Chapter I\n\nOriginal." }
+        assertTrue(folder.resolve("${pg.id}/1.txt").delete())
+        val key = ChapterKey(pg.id, "1")
+        kotlinx.coroutines.runBlocking(Dispatchers.IO) { app.reading.started(key, 7) }
+        val index = temp.newFile()
+        GZIPOutputStream(index.outputStream()).use { entry.writeEntryTo(it) }
+        ui.setContent {
+            MaterialTheme {
+                LibraryBrowser(app.library.books.collectAsState().value, app.playback,
+                    catalogFactory = {
+                        CatalogBrowserModel(app.library, { ContentSearch.open(index.inputStream()) },
+                            GutenbergImporter { "Chapter I\n\nNew." })
+                    }, deleteBook = app.playback::deleteBook,
+                    unavailable = app.library.unavailableTitles.collectAsState().value)
+            }
+        }
+        waitFor("Unable to load")
+        ui.onNodeWithText(pg.title).performClick()
+        ui.onNodeWithText("Repair book").performClick()
+        waitFor("Chapter I")
+        waitFor { app.playback.state.value.bookmarks[key] == 3 }
+        assertEquals(key, app.playback.state.value.lastPlayed)
+        assertEquals(pg.id, app.library.books.value.single().id)
+    }
+
+    @Test fun fallbackAsksBeforeResetAndReusesTheConfirmedDownload() {
+        val folder = temp.newFolder()
+        val entry = standardEntry()
+        val pg = CatalogBook(entry.editions.last())
+        LocalLibrary(folder).addGutenberg(pg) { "Old." }
+        assertTrue(folder.resolve("${pg.id}/1.txt").delete())
+        val actions = mutableListOf<Boolean>()
+        val library = LocalLibrary(folder, repairHistory = { _, reset -> actions += reset })
+        val index = temp.newFile()
+        GZIPOutputStream(index.outputStream()).use { entry.writeEntryTo(it) }
+        val attempts = AtomicInteger()
+        val model = CatalogBrowserModel(library, { ContentSearch.open(index.inputStream()) },
+            ProviderImporter(GutenbergImporter { attempts.incrementAndGet(); "Chapter I\n\nNew." },
+                StandardEbooksImporter { throw IOException("Offline") }))
+        model.select(entry)
+        ui.setContent { MaterialTheme { CatalogBrowser(model, {}, {}) } }
+        ui.onNodeWithText("Add to Library").performClick()
+        waitFor("Reset and repair")
+        ui.onNodeWithText("Cancel").performClick()
+        assertTrue(actions.isEmpty())
+        assertTrue(library.books.value.isEmpty())
+        ui.onNodeWithText("Add to Library").performClick()
+        waitFor("Reset and repair")
+        ui.onNodeWithText("Reset and repair").performClick()
+        waitFor("Using Project Gutenberg")
+        assertEquals(2, attempts.get())
+        assertEquals(listOf(true), actions)
+        assertEquals("New.", library.loadChapterText(pg.id, "1"))
     }
 
     @Test fun fallbackDisclosesAndReusesOnlyTheGroupedGutenbergCopy() {

@@ -34,10 +34,17 @@ private fun validateBook(folder: File, expectedId: String, metadata: Metadata): 
 internal enum class CoverFormat(val filename: String) { JPEG("cover.jpg"), PNG("cover.png") }
 internal class Cover(val format: CoverFormat, val bytes: ByteArray)
 
+internal class ResetRequired(val entry: CatalogBook, val replacement: ImportedBook) : Exception()
+internal class RepairPending(val book: Book, cause: Exception) : IllegalStateException(cause)
+internal class DeletionPending(val entry: CatalogBook) : IllegalStateException()
+
 internal class LocalLibrary(
     private val directory: File,
+    private val repairHistory: (Book, Boolean) -> Unit = { _, _ -> error("History unavailable") },
     private val removeFiles: (File) -> Boolean = File::deleteRecursively
 ) {
+    var onRepaired: (Book) -> Unit = {}
+    private val repairs = directory.resolve(".repairs")
     private val staging = directory.resolve("pending")
     private val pendingDeletes = directory.resolve(".deleting")
     private val trash = directory.resolve(".trash")
@@ -63,10 +70,22 @@ internal class LocalLibrary(
             }
             folder.name to (title ?: folder.name)
         }
-        val installed = mutableListOf<Book>()
+        check(repairs.isDirectory || repairs.mkdir())
+        // Only confirmed, validated replacements enter this directory. History
+        // changes are idempotent until the final rename makes the book playable.
         val failed = mutableMapOf<String, String>()
+        for (folder in checkNotNull(repairs.listFiles())) {
+            try {
+                val book = validateBook(folder, folder.name, readMetadata(folder))
+                finishRepair(folder, book)
+            } catch (_: Exception) {
+                failed[folder.name] = folder.name
+            }
+        }
+        val installed = mutableListOf<Book>()
         for (folder in checkNotNull(directory.listFiles()).sortedBy { it.name }) {
-            if (!folder.isDirectory || folder == staging || folder == pendingDeletes || folder == trash) continue
+            if (!folder.isDirectory || folder == staging || folder == pendingDeletes ||
+                folder == trash || folder == repairs || folder.name in failed) continue
             // Only the directory name identifies the copy we can safely remove.
             val id = folder.name
             var title = id
@@ -91,34 +110,75 @@ internal class LocalLibrary(
         return directory.resolve("$bookId/$chapterId.txt").readText()
     }
 
-    fun add(entry: CatalogBook, cover: Cover? = null, importer: BookImporter): Book {
+    fun add(entry: CatalogBook, cover: Cover? = null, importer: BookImporter, resetApproved: Boolean = false): Book {
         val id = entry.id
-        synchronized(this) {
-            installedOrCheckPending(id)?.let { return it }
+        val repairing = synchronized(this) {
+            installedOrCheckPending(entry)?.let { return it }
             retryCleanup(id)
+            id in unavailable.value
         }
         val imported = importer.importBook(entry.metadata)
         return synchronized(this) {
-            installedOrCheckPending(id)?.let { return it }
+            installedOrCheckPending(entry)?.let { return it }
+            check(repairing == (id in unavailable.value)) { "Installation changed during download" }
+            val ids = if (repairing && !resetApproved) compatibleIds(id, imported.chapters) else null
+            if (repairing && !resetApproved && ids == null) {
+                throw ResetRequired(entry, imported)
+            }
             val metadata = imported.revision?.let { entry.metadata.toBuilder().setRevision(it).build() } ?: entry.metadata
-            val book = install(metadata, imported.chapters, cover)
-            localBooks.value = books.value + book
-            book
+            val book = install(metadata, imported.chapters, cover, repairing, ids)
+            publish(book, repairing)
         }
     }
 
-    private fun installedOrCheckPending(id: String): Book? {
-        check(id !in unavailable.value) { "Remove the unavailable copy of $id first" }
-        check(!pendingDeletes.resolve(id).exists()) { "Deletion is still pending for $id" }
-        return books.value.firstOrNull { it.id == id }
+    private fun publish(book: Book, repaired: Boolean): Book {
+        localBooks.value = books.value + book
+        if (repaired) {
+            unavailable.value = unavailable.value - book.id
+            onRepaired(book)
+        }
+        return book
     }
 
-    private fun install(entry: Metadata, chapters: List<NormalizedChapter>, cover: Cover?): Book {
+    private fun installedOrCheckPending(entry: CatalogBook): Book? {
+        if (pendingDeletes.resolve(entry.id).exists()) throw DeletionPending(entry)
+        books.value.firstOrNull { it.id == entry.id }?.let { return it }
+        val replacement = repairs.resolve(entry.id)
+        if (!replacement.exists()) return null
+        val book = validateBook(replacement, entry.id, readMetadata(replacement))
+        finishRepair(replacement, book)
+        return publish(book, repaired = true)
+    }
+
+    private fun compatibleIds(id: String, chapters: List<NormalizedChapter>): List<String>? {
+        val old = try { readMetadata(directory.resolve(id)) } catch (_: IOException) { return null }
+        if (old.id != id || old.chaptersList.map { it.title } != chapters.map { it.title }) return null
+        val ids = old.chaptersList.map { it.id }
+        return ids.takeIf { it.all(chapterIdPattern::matches) && it.distinct().size == it.size }
+    }
+
+    private fun finishRepair(folder: File, book: Book) {
+        try {
+            val target = directory.resolve(book.id)
+            if (target.exists()) {
+                repairHistory(book, folder.resolve(".reset").exists())
+                Files.move(target.toPath(), trash.resolve("${book.id}.${UUID.randomUUID()}").toPath(),
+                    StandardCopyOption.ATOMIC_MOVE)
+            }
+            Files.deleteIfExists(folder.resolve(".reset").toPath())
+            Files.move(folder.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        } catch (failure: Exception) {
+            throw RepairPending(book, failure)
+        }
+    }
+
+    private fun install(entry: Metadata, chapters: List<NormalizedChapter>, cover: Cover?,
+                        repairing: Boolean, ids: List<String>?): Book {
         check(staging.mkdir())
         try {
             val metadata = entry.toBuilder().clearChapters()
             chapters.forEachIndexed { index, chapter ->
-                val id = (index + 1).toString()
+                val id = ids?.get(index) ?: (index + 1).toString()
                 staging.resolve("$id.txt").writeText(chapter.text)
                 metadata.addChapters(Chapter.newBuilder().setId(id).setTitle(chapter.title)
                     .setTextLengthUtf16(chapter.text.length))
@@ -129,7 +189,14 @@ internal class LocalLibrary(
             }
             staging.resolve("book.pb").outputStream().use { metadata.build().writeTo(it) }
             val book = validateBook(staging, entry.id, readMetadata(staging))
-            Files.move(staging.toPath(), directory.resolve(entry.id).toPath(), StandardCopyOption.ATOMIC_MOVE)
+            if (repairing) {
+                if (ids == null) check(staging.resolve(".reset").createNewFile())
+                val replacement = repairs.resolve(entry.id)
+                Files.move(staging.toPath(), replacement.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                finishRepair(replacement, book)
+            } else {
+                Files.move(staging.toPath(), directory.resolve(entry.id).toPath(), StandardCopyOption.ATOMIC_MOVE)
+            }
             return book
         } finally {
             staging.deleteRecursively()
@@ -147,7 +214,12 @@ internal class LocalLibrary(
     fun delete(id: String, clearHistory: () -> Unit) {
         val title = unavailable.value[id] ?: books.value.firstOrNull { it.id == id }?.title ?: return
         val removed = pendingDeletes.resolve(id)
-        val source = directory.resolve(id).toPath()
+        // Removal supersedes a stalled repair. Leave no replacement that
+        // could reinstall the deleted edition on the next startup.
+        val target = directory.resolve(id)
+        val replacement = repairs.resolve(id)
+        if (target.exists() && replacement.exists()) discard(replacement)
+        val source = (if (target.exists()) target else replacement).toPath()
         Files.move(source, removed.toPath(), StandardCopyOption.ATOMIC_MOVE)
         try {
             clearHistory()

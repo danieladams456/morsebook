@@ -34,6 +34,7 @@ data class CatalogBook(val metadata: Book, val editions: List<Book> = listOf(met
 }
 
 interface ContentSearch {
+    fun edition(id: String): CatalogBook? = null
     fun search(query: String, limit: Int = 100): List<CatalogBook>
 
     companion object {
@@ -68,6 +69,11 @@ private class CatalogSearch(input: InputStream) : ContentSearch {
                 .thenBy { it.title }.thenBy { it.entry.book.id }
         ).map { it.entry }.toList()
     }
+
+    override fun edition(id: String): CatalogBook? = entries.asSequence()
+        .flatMap { it.book.editions.asSequence() }
+        .firstOrNull { it.id == id && (it.gutenbergNumber() != null || it.standardEbooksUrl() != null) }
+        ?.let { CatalogBook(it) }
 
     override fun search(query: String, limit: Int): List<CatalogBook> {
         if (query.isBlank()) return emptyList()

@@ -32,7 +32,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 open class MorseApplication : Application() {
-    internal val library by lazy { LocalLibrary(filesDir.resolve("books")) }
+    internal val reading by lazy { Room.databaseBuilder(this, ReadingDatabase::class.java, "reading.db").build().reading() }
+    internal val library by lazy { LocalLibrary(filesDir.resolve("books"), repairHistory = { book, reset ->
+        reading.repairBook(book, reset)
+    }) }
     val playback by lazy { PlaybackRuntime(this) }
 }
 
@@ -69,8 +72,7 @@ class PlaybackRuntime internal constructor(
     private val audio = AndroidAudio(context, ::focusLost)
     private val playbackDispatcher = worker.asCoroutineDispatcher()
     private val pendingSettings = Channel<SynthesisOptions>(Channel.CONFLATED)
-    private val database = Room.databaseBuilder(context, ReadingDatabase::class.java, "reading.db").build()
-    private val reading = database.reading()
+    private val reading = (context.applicationContext as MorseApplication).reading
     private val controller = PlaybackController({ catalog.loadChapterText(it.book, it.chapter) }, audioDevice ?: audio, reading,
         lookupBook = { id -> books.find { it.id == id } },
         onCommit = { kind, session, head, offset ->
@@ -85,6 +87,12 @@ class PlaybackRuntime internal constructor(
     private var nextSeekId = 0L
 
     init {
+        catalog.onRepaired = { book ->
+            worker.execute {
+                val history = loadReading(listOf(book), reading) { catalog.loadChapterText(it.book, it.chapter) }
+                controller.restoreRepaired(history)
+            }
+        }
         // The runtime belongs to the application, so service teardown cannot cancel a save.
         CoroutineScope(Dispatchers.IO).launch {
             for (pair in pendingSettings) {

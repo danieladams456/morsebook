@@ -90,6 +90,16 @@ class PlaybackController(
         state = history
     }
 
+    // Unavailable editions were excluded from startup restoration. Merge just
+    // this edition without interrupting playback or changing the current route.
+    fun restoreRepaired(history: PlaybackState) {
+        state = state.copy(
+            lastPlayed = history.lastPlayed ?: state.lastPlayed,
+            bookmarks = state.bookmarks + history.bookmarks,
+            readChapters = state.readChapters + history.readChapters
+        )
+    }
+
     fun select(chapter: ChapterKey) {
         if (chapter == state.selected) return
         pause()

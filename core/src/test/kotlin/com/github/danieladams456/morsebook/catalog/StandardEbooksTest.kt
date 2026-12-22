@@ -11,7 +11,7 @@ import kotlin.test.assertFailsWith
 class StandardEbooksTest {
     private val url = "https://standardebooks.org/ebooks/author/title"
 
-    private fun epub(extra: String = "") = ByteArrayOutputStream().apply {
+    private fun epub(extra: String = "", nested: String = "") = ByteArrayOutputStream().apply {
         ZipOutputStream(this).use { zip ->
             fun file(path: String, text: String) {
                 zip.putNextEntry(ZipEntry(path))
@@ -27,7 +27,7 @@ class StandardEbooksTest {
                 <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>
                 </manifest><spine><itemref idref="b"/><itemref idref="a"/></spine></package>
             """)
-            file("epub/a.xhtml", "<html><head><title>Letter</title></head><body><p>Dear Jane,</p></body></html>")
+            file("epub/a.xhtml", "<html><head>$nested<title>Letter</title></head><body><p>Dear Jane,</p></body></html>")
             file("epub/b.xhtml", """$extra<html xmlns:epub="http://www.idpf.org/2007/ops">
                 <head><title>A Poem</title></head><body><section epub:type="imprint">Publisher</section>
                 <section><h2>Verse</h2><section><p>Hé<em>llo</em><a epub:type="noteref">2</a><br/>
@@ -40,6 +40,11 @@ class StandardEbooksTest {
         assertEquals("2026-01-01T00:00:00Z", result.revision)
         assertEquals(listOf(NormalizedChapter("A Poem", "Verse\n\nHello\nWorld"),
             NormalizedChapter("Letter", "Dear Jane,")), result.chapters)
+    }
+
+    @Test fun rejectsDeepNestingEvenOutsideTheChapterBody() {
+        val nested = "<div>".repeat(10000) + "</div>".repeat(10000)
+        assertFailsWith<IllegalArgumentException> { readStandardEbook(epub(nested = nested), url) }
     }
 
     @Test fun rejectsOtherEditionsUnsafeXmlAndExcessiveExpansion() {

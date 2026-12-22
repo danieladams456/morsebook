@@ -62,7 +62,9 @@ class LocalLibraryTest {
         assertEquals("Still playable.", reopened.loadChapterText(good.id, "1"))
         assertEquals(mapOf(bad.id to bad.title, "pg-13" to "pg-13", "pg-14" to "pg-14"),
             reopened.unavailableTitles.value)
-        assertFailsWith<IllegalStateException> { reopened.addGutenberg(entry) { fail("Unexpected download") } }
+        assertFailsWith<java.io.IOException> { reopened.addGutenberg(entry) { throw java.io.IOException("Offline") } }
+        assertTrue(reopened.contains(bad.id))
+        assertEquals(bad.metadata, Book.parseFrom(directory.resolve("pg-11/book.pb").readBytes()))
         assertFailsWith<IllegalStateException> { reopened.delete(bad.id) { error("Room") } }
         assertTrue(reopened.contains(bad.id))
         chapter.writeText("Hello.")
@@ -72,6 +74,73 @@ class LocalLibraryTest {
         assertTrue(cleared)
         assertFalse(reopened.contains("pg-14"))
         assertFalse(directory.resolve("pg-14").exists())
+    }
+
+    @Test fun matchingTitlesKeepLegacyIdsAndReplaceDamagedFiles() {
+        val directory = temp.newFolder()
+        val old = LocalLibrary(directory).addGutenberg(entry) { "Hello." }
+        val folder = directory.resolve(old.id)
+        val legacy = old.metadata.toBuilder().clearChapters()
+            .addChapters(old.chapters.single().toBuilder().setId("01")).build()
+        folder.resolve("book.pb").writeBytes(legacy.toByteArray())
+        val actions = mutableListOf<Boolean>()
+        val library = LocalLibrary(directory, repairHistory = { _, reset -> actions += reset })
+        library.addGutenberg(entry) { "New." }
+        assertEquals(listOf(false), actions)
+        assertTrue(library.unavailableTitles.value.isEmpty())
+        assertEquals("New.", LocalLibrary(directory).loadChapterText(entry.id, "01"))
+    }
+
+    @Test fun unreadableMetadataAndReorderedTitlesNeedExplicitReset() {
+        val directory = temp.newFolder()
+        LocalLibrary(directory).addGutenberg(entry) { "Chapter I\n\nHello.\n\nChapter II\n\nGoodbye." }
+        val folder = directory.resolve(entry.id)
+        assertTrue(folder.resolve("1.txt").delete())
+        for (broken in listOf(false, true)) {
+            if (broken) folder.resolve("book.pb").writeText("invalid")
+            val library = LocalLibrary(directory, repairHistory = { _, _ -> fail("Unconfirmed reset") })
+            assertFailsWith<ResetRequired> {
+                library.addGutenberg(entry) { "Chapter II\n\nGoodbye.\n\nChapter I\n\nHello." }
+            }
+            assertTrue(library.books.value.isEmpty())
+            assertTrue(folder.resolve("2.txt").exists())
+        }
+    }
+
+    @Test fun interruptedRepairRetriesHistoryBeforePublishingAndDoesNotReplayAfterSuccess() {
+        val directory = temp.newFolder()
+        LocalLibrary(directory).addGutenberg(entry) { "Hello." }
+        assertTrue(directory.resolve("pg-11/1.txt").delete())
+        val library = LocalLibrary(directory, repairHistory = { _, _ -> error("Room unavailable") })
+        val replacement = GutenbergImporter { "Chapter I\n\nNew." }
+        assertFailsWith<RepairPending> { library.add(entry, importer = replacement, resetApproved = true) }
+        assertTrue(library.books.value.isEmpty())
+        val actions = mutableListOf<Boolean>()
+        val recovered = LocalLibrary(directory, repairHistory = { _, reset -> actions += reset })
+        assertEquals(listOf(true), actions)
+        assertEquals("New.", recovered.loadChapterText(entry.id, "1"))
+        assertEquals(recovered.books.value, LocalLibrary(directory).books.value)
+    }
+
+    @Test fun startupPublishesAfterOldFolderWasMovedWithoutClearingHistoryAgain() {
+        val directory = temp.newFolder()
+        LocalLibrary(directory).addGutenberg(entry) { "New." }
+        val replacement = directory.resolve(".repairs/${entry.id}")
+        assertTrue(directory.resolve(entry.id).renameTo(replacement))
+        assertTrue(replacement.resolve(".reset").createNewFile())
+        val library = LocalLibrary(directory, repairHistory = { _, _ -> fail("Already committed") })
+        assertEquals("New.", library.loadChapterText(entry.id, "1"))
+        assertFalse(replacement.exists())
+    }
+
+    @Test fun removingAStalledRepairDoesNotReinstallOnStartup() {
+        val directory = temp.newFolder()
+        LocalLibrary(directory).addGutenberg(entry) { "Old." }
+        assertTrue(directory.resolve("pg-11/1.txt").delete())
+        val library = LocalLibrary(directory, repairHistory = { _, _ -> error("Unavailable") })
+        assertFailsWith<RepairPending> { library.addGutenberg(entry) { "New." } }
+        library.delete(entry.id) {}
+        assertFalse(LocalLibrary(directory).contains(entry.id))
     }
 
     @Test fun invalidOrInterruptedInstallationIsNeverPublished() {
