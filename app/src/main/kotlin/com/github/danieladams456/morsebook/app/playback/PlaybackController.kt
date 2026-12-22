@@ -94,7 +94,8 @@ class PlaybackController(
     // this edition without interrupting playback or changing the current route.
     fun restoreRepaired(history: PlaybackState) {
         state = state.copy(
-            lastPlayed = history.lastPlayed ?: state.lastPlayed,
+            // Another book may have started since the repair read this snapshot.
+            lastPlayed = state.lastPlayed ?: history.lastPlayed,
             bookmarks = state.bookmarks + history.bookmarks,
             readChapters = state.readChapters + history.readChapters
         )

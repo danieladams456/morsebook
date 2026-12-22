@@ -43,7 +43,9 @@ internal class LocalLibrary(
     private val repairHistory: (Book, Boolean) -> Unit = { _, _ -> error("History unavailable") },
     private val removeFiles: (File) -> Boolean = File::deleteRecursively
 ) {
-    var onRepaired: (Book) -> Unit = {}
+    // Live repairs prepare history while the replacement is still retryable.
+    // The returned action queues it for playback only after the rename succeeds.
+    @Volatile var prepareRepair: ((Book, (String) -> String) -> () -> Unit)? = null
     private val repairs = directory.resolve(".repairs")
     private val staging = directory.resolve("pending")
     private val pendingDeletes = directory.resolve(".deleting")
@@ -133,10 +135,7 @@ internal class LocalLibrary(
 
     private fun publish(book: Book, repaired: Boolean): Book {
         localBooks.value = books.value + book
-        if (repaired) {
-            unavailable.value = unavailable.value - book.id
-            onRepaired(book)
-        }
+        if (repaired) unavailable.value = unavailable.value - book.id
         return book
     }
 
@@ -158,18 +157,24 @@ internal class LocalLibrary(
     }
 
     private fun finishRepair(folder: File, book: Book) {
-        try {
+        val publishHistory = try {
             val target = directory.resolve(book.id)
-            if (target.exists()) {
+            val replacing = target.exists()
+            if (replacing) {
                 repairHistory(book, folder.resolve(".reset").exists())
+            }
+            val publish = prepareRepair?.invoke(book) { chapter -> folder.resolve("$chapter.txt").readText() }
+            if (replacing) {
                 Files.move(target.toPath(), trash.resolve("${book.id}.${UUID.randomUUID()}").toPath(),
                     StandardCopyOption.ATOMIC_MOVE)
             }
             Files.deleteIfExists(folder.resolve(".reset").toPath())
             Files.move(folder.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            publish
         } catch (failure: Exception) {
             throw RepairPending(book, failure)
         }
+        publishHistory?.invoke()
     }
 
     private fun install(entry: Metadata, chapters: List<NormalizedChapter>, cover: Cover?,

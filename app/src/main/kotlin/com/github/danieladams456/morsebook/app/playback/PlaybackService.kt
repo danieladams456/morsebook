@@ -66,7 +66,7 @@ class PlaybackRuntime internal constructor(
     private val mutableState = MutableStateFlow(PlaybackState(historyStatus = HistoryStatus.Loading))
     override val state: StateFlow<PlaybackState> = mutableState
     internal val media by lazy { PlaybackMedia(context, this) }
-    private val catalog = (context.applicationContext as MorseApplication).library
+    private val catalog get() = (context.applicationContext as MorseApplication).library
     private val books get() = catalog.books.value
     private var tickSession = 0L
     private val audio = AndroidAudio(context, ::focusLost)
@@ -87,12 +87,6 @@ class PlaybackRuntime internal constructor(
     private var nextSeekId = 0L
 
     init {
-        catalog.onRepaired = { book ->
-            worker.execute {
-                val history = loadReading(listOf(book), reading) { catalog.loadChapterText(it.book, it.chapter) }
-                controller.restoreRepaired(history)
-            }
-        }
         // The runtime belongs to the application, so service teardown cannot cancel a save.
         CoroutineScope(Dispatchers.IO).launch {
             for (pair in pendingSettings) {
@@ -109,6 +103,12 @@ class PlaybackRuntime internal constructor(
             }
         }
         worker.execute {
+            // A service-first launch must also construct the library (including Room recovery) here.
+            catalog.prepareRepair = { book, text ->
+                val history = loadReading(listOf(book), reading) { text(it.chapter) }
+                check(history.historyStatus == HistoryStatus.Loaded) { "Reading history unavailable" }
+                fun() { worker.execute { controller.restoreRepaired(history) } }
+            }
             try {
                 catalog.finishPendingDeletes(reading::deleteBook)
             } catch (e: Exception) {
