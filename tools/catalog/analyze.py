@@ -9,9 +9,9 @@ import sys
 import xml.etree.ElementTree as ET
 
 import catalog
-from grouping import fold, group_key, gutenberg, key, preference
+from grouping import fold, group_key, gutenberg, key, preference, quality_score
 
-GUTENBERG = catalog.DATA.parents[2] / "app/build/gutenberg/pg_catalog.csv.gz"
+GUTENBERG = catalog.DATA.parent / "build/gutenberg/pg_catalog.csv.gz"
 RISKS = {
     "periodical": r"\b(periodicals?|magazine|weekly|monthly)\b",
     "volume": r"\b(vols?|volumes?|parts?|books?)\s+([0-9]+|[ivxlcdm]+)\b",
@@ -56,6 +56,7 @@ def analyze(data, csv_path):
         return edition(book, book.id in translations or any("[Translator]" in a for a in book.authors))
 
     for book in list(pg.values()) + [book for book, _, _ in se]:
+        book.quality_score = quality_score(book)
         if k := group_key(book):
             buckets[k].append(book)
 

@@ -44,10 +44,14 @@ def key(book):
     return fold(book.title), names
 
 
+def quality_score(book):
+    return 60 if book.quality == Book.KNOWN_COVER else 40
+
+
 def preference(book):
     if book.source.type == PROJECT_GUTENBERG:
-        return (1, -int(book.source.external_id))
-    return (0, book.source.external_id)
+        return (-book.quality_score, 1, -int(book.source.external_id))
+    return (-book.quality_score, 0, book.source.external_id)
 
 
 def group_key(book):

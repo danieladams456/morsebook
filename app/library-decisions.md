@@ -2,7 +2,7 @@
 
 ## Finding and adding a book
 
-**Find Books** opens from the plus button in **Library**. Typing searches title and author together. Every term must match, in any order, ignoring case and accents. A 150 ms pause between edits avoids scanning on every keystroke. Matching is binary. Sort the complete catalog by known cover on the displayed edition first, then accent- and case-folded title and edition ID. Return up to 100 matches and prompt for refinement if more exist. A hidden edition can match the query but cannot supply a cover bonus.
+**Find Books** opens from the plus button in **Library**. Typing searches title and author together. Every term must match, in any order, ignoring case and accents. A 150 ms pause between edits avoids scanning on every keystroke. Matching is binary. Sort the complete catalog by descending quality score of the displayed edition, then accent- and case-folded title and edition ID. Return up to 100 matches and prompt for refinement if more exist. The builder assigns `Book.quality_score`. Missing scores read as zero. A hidden edition can match the query but cannot change the displayed edition’s score.
 
 **Book Details** shows the catalog title, author, subjects, and provider details. Back returns to the same search. **Add to Library** shows progress while the book downloads and opens the local **Book** screen once the chapters are ready. Back from there returns to **Library**. The listener chooses when to play. Revisiting an installed edition offers **Open in Library**.
 
@@ -28,13 +28,13 @@ measurements under variable host load. Cold loading remains expensive.
 
 ## Catalog and storage
 
-The [standalone Python build](../tools/standardebooks/README.md#publish-the-android-catalog)
+The [standalone Python build](../tools/catalog/README.md#publish-the-android-catalog)
 combines the tracked Standard Ebooks snapshot and the cached English texts
 from the [Gutenberg catalog](https://www.gutenberg.org/ebooks/offline_catalogs.html).
 It applies the #55 rules below and keeps every edition in preference order.
 The cached run for #56 grouped 63,717 editions into 62,430 entries in
 4,285,600 compressed bytes. Android packages the gzip stream of
-length-delimited `CatalogEntry` messages as `catalog.index`. Core matches
+length-delimited `CatalogEntry` messages as `catalog.pb.gz`. Core matches
 titles and authors across editions and returns the first supported edition
 per entry. Entries without a supported edition are skipped before the result limit.
 
@@ -123,8 +123,9 @@ and never join groups. No manual decisions or per-book exceptions are needed.
   number of words, at least one initial expands and every other word agrees
   or expands from its initial. Keep the original credits for display.
   Preserve middle names and coauthors. Aliases can still prevent matches.
-- Prefer Standard Ebooks, breaking ties by ascending canonical URL. Then
-  order Gutenberg editions by descending numeric ID. This is deterministic
+- Order editions by non-increasing book quality score. For equal scores,
+  prefer Standard Ebooks in ascending canonical URL order, followed by
+  Gutenberg editions in descending numeric ID order. This is deterministic
   for a snapshot. A new ID can change the default, and the metadata gives
   no evidence that higher numbers mean better texts.
 - Flag possible translations, periodicals, collections and numbered parts
@@ -133,7 +134,7 @@ and never join groups. No manual decisions or per-book exceptions are needed.
 
 ### Local results
 
-The [offline report](../tools/standardebooks/README.md#offline-grouping-analysis-55)
+The [offline report](../tools/catalog/README.md#offline-grouping-analysis-55)
 used compressed snapshots with SHA-256 prefixes `f9bb7c0e5548` (Standard
 Ebooks) and `66847ed72335` (Gutenberg), plus the corresponding cached OPFs.
 
@@ -165,7 +166,7 @@ change in catalog size. Accuracy depends on the underlying metadata.
 | Chekhov | Short Fiction and The Duel both cite 13505, The Duel and Other Stories. All three stay separate. Merging on citations would conflate a story with collections. |
 | Gibbon | Volume 1 groups 890 and 731. Volume 2 groups 891 and 732 separately. |
 
-After generating the report, run from `tools/standardebooks` in the same
+After generating the report, run from `tools/catalog` in the same
 environment to inspect the original credits, group membership and citations.
 
 ```sh

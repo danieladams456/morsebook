@@ -4,7 +4,7 @@ This draft covers the three-screen, on-device MVP in the [functional requirement
 
 ## Modules and ownership
 
-Gradle builds the Android app and CLI against the shared Kotlin core and its generated Protobuf classes. The [standalone Python builder](../tools/standardebooks/README.md) uses the same schema to prepare the Android catalog. Keep Compose, Android audio APIs and persistence in `:app`, with packages for UI, data and playback. Use constructor injection and share repository instances between the activity and service through an application-scoped container. [Android architecture recommendations](https://developer.android.com/topic/architecture/recommendations)
+Gradle builds the Android app and CLI against the shared Kotlin core and its generated Protobuf classes. The [standalone Python builder](../tools/catalog/README.md) uses the same schema to prepare the Android catalog. Keep Compose, Android audio APIs and persistence in `:app`, with packages for UI, data and playback. Use constructor injection and share repository instances between the activity and service through an application-scoped container. [Android architecture recommendations](https://developer.android.com/topic/architecture/recommendations)
 
 | State | Owner | Lifetime |
 | --- | --- | --- |

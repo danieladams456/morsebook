@@ -13,21 +13,21 @@ import org.junit.rules.TemporaryFolder
 class GutenbergTest {
     @get:Rule val temp = TemporaryFolder()
 
-    @Test fun onlyTheDisplayedCoverChangesBinaryMatchOrderBeforeTheLimit() {
+    @Test fun onlyTheDisplayedScoreChangesBinaryMatchOrderBeforeTheLimit() {
         val file = temp.newFile()
         fun pg(id: Int, title: String) = Book.newBuilder().setTitle(title).setId("pg-$id")
             .setSource(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG)
                 .setExternalId(id.toString())).addAuthors("Marín").build()
-        val covered = Book.newBuilder().setTitle("Sea Voyage").setId("se-a")
+        val preferred = Book.newBuilder().setTitle("Sea Voyage").setId("se-a")
             .setSource(Source.newBuilder().setType(SourceType.STANDARD_EBOOKS)
                 .setExternalId("https://standardebooks.org/ebooks/author/voyage"))
-            .addAuthors("Marín").setQuality(Book.Quality.KNOWN_COVER).build()
+            .addAuthors("Marín").setQualityScore(75).build()
         GZIPOutputStream(file.outputStream()).use { output ->
             fun group(vararg editions: Book) = CatalogEntry.newBuilder()
                 .addAllEditions(editions.toList()).build().writeDelimitedTo(output)
             for (id in 110 downTo 10) group(pg(id, "Sea"))
-            group(pg(2, "Sea Waves"), covered.toBuilder().setId("se-b").addAuthors("Hidden").build())
-            group(covered, pg(1, "Old Name"))
+            group(pg(2, "Sea Waves"), preferred.toBuilder().setId("se-b").addAuthors("Hidden").build())
+            group(preferred, pg(1, "Old Name"))
         }
         val catalog = ContentSearch.open(file.inputStream())
         for (query in listOf("marin", "sea")) {

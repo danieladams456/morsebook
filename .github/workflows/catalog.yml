@@ -1,0 +1,99 @@
+name: Bootstrap catalog
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the tested release and open draft PR 2
+        type: boolean
+        default: false
+      allow_removals:
+        description: Accept reviewed provider removals
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-publication
+  cancel-in-progress: false
+
+env:
+  ALLOW_REMOVALS: ${{ inputs.allow_removals }}
+
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/main' && github.repository == 'danieladams456/morsebook'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      fingerprint: ${{ steps.files.outputs.fingerprint }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/catalog-setup
+      - name: Refresh both providers from main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          args=()
+          if [[ "$ALLOW_REMOVALS" == true ]]; then
+            echo "::warning::Provider removals approved"
+            args+=(--allow-removals)
+          fi
+          version=$(python tools/catalog/release.py version)
+          python tools/catalog/build.py --version "$version" "${args[@]}"
+      - id: files
+        run: |
+          fingerprint=$(python tools/catalog/release.py verify)
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+          echo "Removal override $ALLOW_REMOVALS" >> "$GITHUB_STEP_SUMMARY"
+          cat tools/catalog/build/manifest.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Validate catalog, host tests and debug APK
+        run: ./gradlew :core:validateCatalog :core:test --tests '*.catalog.*' :app:testDebugUnitTest --tests '*.catalog.*' :app:assembleDebug
+      - name: Boot offline emulator
+        timeout-minutes: 12
+        env:
+          ANDROID_AVD_HOME: ${{ runner.temp }}/avd
+          IMAGE: system-images;android-34;google_apis;x86_64
+        run: bash .github/scripts/emulator.sh
+      - name: Verify fixture APK and offline search
+        run: bash .github/scripts/maestro.sh .maestro/offline-catalog.yaml
+      - uses: actions/upload-artifact@v4
+        if: inputs.publish
+        with:
+          name: validated-catalog
+          if-no-files-found: error
+          path: |
+            tools/catalog/build/catalog.pb.gz
+            tools/catalog/build/manifest.json
+            tools/catalog/build/standardebooks.pb.gz
+
+  publish:
+    needs: validate
+    if: inputs.publish
+    runs-on: ubuntu-24.04
+    environment: catalog-publication
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: validated-catalog
+          path: tools/catalog/build
+      - uses: actions/create-github-app-token@v2
+        id: app
+        with:
+          app-id: ${{ vars.CATALOG_APP_ID }}
+          private-key: ${{ secrets.CATALOG_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Publish release and open bootstrap draft
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          FINGERPRINT: ${{ needs.validate.outputs.fingerprint }}
+        run: python3 tools/catalog/release.py publish

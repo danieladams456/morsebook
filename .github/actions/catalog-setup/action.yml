@@ -1,0 +1,29 @@
+name: Catalog validation setup
+description: Install Android and Python tools and run offline catalog tests
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '25'
+    - uses: gradle/actions/setup-gradle@v4
+    - uses: android-actions/setup-android@v3
+      id: sdk
+      with:
+        packages: platform-tools platforms;android-37.1
+
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Run offline catalog fixtures
+      working-directory: tools/catalog
+      shell: bash
+      run: |
+        python -m pip install -r requirements.txt
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/protoc" \
+          https://repo.maven.apache.org/maven2/com/google/protobuf/protoc/4.37.1/protoc-4.37.1-linux-x86_64.exe
+        echo "81ed849a47bbf00636edd51aa447f1d339a1683b61168fe6573abe163b3ce4dc  $RUNNER_TEMP/protoc" | sha256sum -c -
+        chmod +x "$RUNNER_TEMP/protoc"
+        "$RUNNER_TEMP/protoc" -I../../core/src/main/proto --python_out=. morsebook/v1/book.proto
+        python -m unittest

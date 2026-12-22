@@ -217,7 +217,6 @@ class CatalogJourneyTest {
         val catalog = openCatalog(app)
         val result = catalog.search("london wild call").single { it.editions.any { b -> b.id == "pg-215" } }
         assertEquals(result.editions.first(), result.metadata)
-        assertEquals(morsebook.v1.Book.Quality.KNOWN_COVER, result.metadata.quality)
         val book = CatalogBook(result.editions.first { it.id == "pg-215" }, result.editions)
         val preferred = book.editions.first()
         assertEquals(SourceType.STANDARD_EBOOKS, preferred.source.type)
