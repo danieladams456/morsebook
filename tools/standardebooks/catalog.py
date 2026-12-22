@@ -56,7 +56,8 @@ def edition_id(url):
 
 
 def parse_book(slug, xml):
-    metadata = ET.fromstring(xml).find("{http://www.idpf.org/2007/opf}metadata")
+    package = ET.fromstring(xml)
+    metadata = package.find("{http://www.idpf.org/2007/opf}metadata")
     if metadata is None:
         raise ValueError(f"Missing metadata for {slug}")
 
@@ -72,6 +73,9 @@ def parse_book(slug, xml):
                 title=titles[0], authors=values("creator"), subjects=values("subject"))
     book.source.type = STANDARD_EBOOKS
     book.source.external_id = url
+    items = package.findall("{http://www.idpf.org/2007/opf}manifest/{http://www.idpf.org/2007/opf}item")
+    if any("cover-image" in item.get("properties", "").split() for item in items):
+        book.quality = Book.KNOWN_COVER
     return book
 
 

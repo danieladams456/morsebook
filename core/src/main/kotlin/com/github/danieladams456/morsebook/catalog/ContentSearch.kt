@@ -42,21 +42,31 @@ interface ContentSearch {
 }
 
 private val marks = Regex("\\p{M}+")
-private fun fold(text: String) = Normalizer.normalize(text, Normalizer.Form.NFD)
-    .replace(marks, "").lowercase(Locale.ROOT)
+private fun fold(text: String): String {
+    val plain = if (text.all { it.code < 128 }) text
+        else Normalizer.normalize(text, Normalizer.Form.NFD).replace(marks, "")
+    return plain.lowercase(Locale.ROOT)
+}
 
 private class CatalogSearch(input: InputStream) : ContentSearch {
     private data class Entry(val book: CatalogBook, val terms: String)
+    private data class Ranked(val entry: Entry, val title: String)
 
     private val entries = GZIPInputStream(input.buffered()).buffered().use { stream ->
         generateSequence { CatalogEntry.parseDelimitedFrom(stream) }.mapNotNull { record ->
             val editions = record.editionsList
             require(editions.isNotEmpty()) { "Empty catalog entry" }
             editions.forEach { it.validateIdentity() }
-            val selected = editions.firstOrNull { it.gutenbergNumber() != null || it.standardEbooksUrl() != null } ?: return@mapNotNull null
+            val selected = editions.firstOrNull {
+                it.gutenbergNumber() != null || it.standardEbooksUrl() != null
+            } ?: return@mapNotNull null
             val terms = editions.joinToString(" ") { "${it.title} ${it.authorsList.joinToString(" ")}" }
-            Entry(CatalogBook(selected, editions), fold(terms))
-        }.toList()
+            Ranked(Entry(CatalogBook(selected, editions), fold(terms)), fold(selected.title))
+        }.sortedWith(
+            // Matching is binary, so every query shares this order before truncation.
+            compareByDescending<Ranked> { it.entry.book.metadata.quality == Book.Quality.KNOWN_COVER }
+                .thenBy { it.title }.thenBy { it.entry.book.id }
+        ).map { it.entry }.toList()
     }
 
     override fun search(query: String, limit: Int): List<CatalogBook> {

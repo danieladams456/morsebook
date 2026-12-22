@@ -174,6 +174,7 @@ internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open:
                 }
                 if (entry.subjects.isNotBlank()) Text(entry.subjects)
                 val installed = books.any { it.id == entry.id }
+                if (installed) Text("This edition is in your Library.")
                 val unavailable by model.unavailableTitles.collectAsState()
                 val pending by model.pendingDeletionTitles.collectAsState()
                 if (entry.id in pending) {

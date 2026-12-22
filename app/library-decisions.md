@@ -2,9 +2,29 @@
 
 ## Finding and adding a book
 
-**Find Books** opens from the plus button in **Library**. Typing searches title and author together. Every term must match, in any order, ignoring case and accents. A 150 ms pause between edits avoids scanning on every keystroke. Results show the first 100 matches in title order, with a prompt to refine broader searches. The CSV snapshot has no popularity field.
+**Find Books** opens from the plus button in **Library**. Typing searches title and author together. Every term must match, in any order, ignoring case and accents. A 150 ms pause between edits avoids scanning on every keystroke. Matching is binary. Sort the complete catalog by known cover on the displayed edition first, then accent- and case-folded title and edition ID. Return up to 100 matches and prompt for refinement if more exist. A hidden edition can match the query but cannot supply a cover bonus.
 
 **Book Details** shows the catalog title, author, subjects, and provider details. Back returns to the same search. **Add to Library** shows progress while the book downloads and opens the local **Book** screen once the chapters are ready. Back from there returns to **Library**. The listener chooses when to play. Revisiting an installed edition offers **Open in Library**.
+
+### Offline search measurements
+
+Pixel 6 API 34 emulator, three fresh Android runtime processes per catalog.
+The baseline used the #57 reader and the same 62,161 Gutenberg records,
+one edition per entry. The combined catalog held 63,717 editions across
+62,430 entries. Values are medians of three runs.
+
+| Catalog | Open and first search | Median query | 95th percentile query | Retained Java heap |
+| --- | ---: | ---: | ---: | ---: |
+| Gutenberg | 14.32 s | 60.0 ms | 81.3 ms | 64.6 MiB |
+| Combined | 14.58 s | 64.8 ms | 87.0 ms | 60.9 MiB |
+
+The harness ran the dexed core with Android's app_process. Open includes
+reading the index and searching for “pride prejudice”. The heap estimate
+is the change in used Java heap after requesting GC. Each process ran ten
+cycles of “a”, “pride prejudice”, “dickens”, “carroll alice” and “xxxxxx”
+with limit 101, excluding UI and debounce. Cold times varied from 12.9 to
+16.0 seconds and heap estimates overlapped. Treat these as emulator
+measurements under variable host load. Cold loading remains expensive.
 
 ## Catalog and storage
 

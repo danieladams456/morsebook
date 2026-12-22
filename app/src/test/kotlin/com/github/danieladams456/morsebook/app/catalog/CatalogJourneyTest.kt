@@ -48,6 +48,31 @@ class CatalogJourneyTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun searchAddStandardEditionAndReadSecondChapter() {
+        val app = RuntimeEnvironment.getApplication() as MorseApplication
+        val index = temp.newFile()
+        GZIPOutputStream(index.outputStream()).use { standardEntry().writeEntryTo(it) }
+        ui.setContent {
+            MaterialTheme {
+                LibraryBrowser(app.library.books.collectAsState().value, app.playback, catalogFactory = {
+                    CatalogBrowserModel(app.library, { ContentSearch.open(index.inputStream()) }, fixtureImporter())
+                })
+            }
+        }
+        waitFor("Library")
+        ui.onNodeWithContentDescription("Find Books").performClick()
+        ui.onNodeWithText("Search by title or author").performTextInput("author")
+        waitFor("Alice")
+        ui.onNodeWithText("Alice").performClick()
+        ui.onNodeWithText("Standard Ebooks").assertExists()
+        ui.onNodeWithText("Add to Library").performClick()
+        waitFor("Two")
+        ui.onNodeWithText("Two").performClick()
+        waitFor("Down the rabbit hole.")
+        ui.onNodeWithText("Play").assertExists()
+        assertEquals("se-alice", app.library.books.value.single().id)
+    }
+
     private fun <T> withDatabase(block: (ReadingDatabase) -> T): T {
         val app = RuntimeEnvironment.getApplication() as MorseApplication
         val db = Room.databaseBuilder(app, ReadingDatabase::class.java, "catalog-test.db")
@@ -93,6 +118,7 @@ class CatalogJourneyTest {
         model.select(entry)
         ui.setContent { MaterialTheme { CatalogBrowser(model, {}, {}) } }
         ui.onNodeWithText("Standard Ebooks").assertExists()
+        ui.onNodeWithText("This edition is in your Library.").assertDoesNotExist()
         ui.onNodeWithText("Add to Library").performClick()
         waitFor("Using Project Gutenberg")
         assertEquals(null, model.openedBook)
@@ -107,6 +133,7 @@ class CatalogJourneyTest {
         val catalog = openCatalog(app)
         val result = catalog.search("london wild call").single { it.editions.any { b -> b.id == "pg-215" } }
         assertEquals(result.editions.first(), result.metadata)
+        assertEquals(morsebook.v1.Book.Quality.KNOWN_COVER, result.metadata.quality)
         val book = CatalogBook(result.editions.first { it.id == "pg-215" }, result.editions)
         val preferred = book.editions.first()
         assertEquals(SourceType.STANDARD_EBOOKS, preferred.source.type)
@@ -243,6 +270,7 @@ class CatalogJourneyTest {
         ui.onNodeWithText("Search by title or author").performTextInput("215")
         waitFor("Title 215")
         ui.onNodeWithText("Title 215").performClick()
+        ui.onNodeWithText("This edition is in your Library.").assertExists()
         ui.onNodeWithText("Open in Library").performClick()
         waitFor { cleared.get() == 2 }
         assertEquals(2, loads.get())

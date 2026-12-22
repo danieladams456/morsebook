@@ -51,7 +51,7 @@ class BrowseTest {
     }
 
     @Config(application = DamagedLibraryApplication::class)
-    @Test fun failedRemovalShowsPendingDeletionInLibraryAndFindBooks() {
+    @Test fun pendingGutenbergDeletionDoesNotBlockTheStandardEdition() {
         val library = (ui.activity.application as MorseApplication).library
         val folder = ui.activity.filesDir.resolve("books/pg-215")
         ui.waitUntil(10000) { ui.onAllNodesWithText("Unable to load").fetchSemanticsNodes().isNotEmpty() }
@@ -70,8 +70,9 @@ class BrowseTest {
         val title = "The Call of the Wild"
         ui.waitUntil(10000) { ui.onAllNodesWithText(title, ignoreCase = true).fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText(title, ignoreCase = true).performClick()
-        ui.onNodeWithText(message).performScrollTo().assertIsDisplayed()
-        ui.onNodeWithText("Add to Library").assertDoesNotExist()
+        ui.onNodeWithText("Standard Ebooks").assertIsDisplayed()
+        ui.onNodeWithText(message).assertDoesNotExist()
+        ui.onNodeWithText("Add to Library").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun browseEveryChapterAndReturnThroughBookAndLibrary() {

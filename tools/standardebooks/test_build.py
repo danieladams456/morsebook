@@ -53,6 +53,7 @@ Waves","Marín, Alex; Doe, Jane",
         self.assertEqual(list(pg.authors), ["Marín, Alex", "Doe, Jane"])
         self.assertEqual(list(pg.subjects), ["Sea", "Adventure"])
         self.assertFalse(pg.HasField("revision"))
+        self.assertFalse(pg.HasField("quality"))
         catalog.write_records(self.snapshot, [unique, *reversed(books)])
         build.publish(self.snapshot, gutenberg(self.csv), self.output)
         self.assertEqual(self.output.read_bytes(), first)

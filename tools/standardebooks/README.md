@@ -70,7 +70,7 @@ cmp /tmp/repeat.index ../../app/build/generated/offlineCatalog/catalog.index
 The original `catalog.py` commands below maintain a separate ignored snapshot
 in `data/` for #55 diagnostics. They require the individual OPFs to check
 translator roles. Skip this step for normal Android builds. Regenerate old
-local snapshots with `refresh --offline` after the schema change.
+local snapshots with `refresh --offline` after the schema or cover metadata changes.
 
 
 From this directory with the virtual environment active, run
@@ -132,6 +132,9 @@ URL order with no gzip timestamp. Each record contains
 - the first Dublin Core title, ordered creators as authors, and subjects.
   Missing authors or subjects produce empty lists and are counted in the log
 - a single source with the STANDARD_EBOOKS provider and canonical URL.
+  The publisher sets `Book.quality` to `KNOWN_COVER` when an OPF manifest
+  item declares the `cover-image` property. Missing declarations and Gutenberg
+  CSV records leave quality unset. No artwork is downloaded for ranking.
   Chapters and revision are unset. Only the diagnostic analysis reads
   Gutenberg citations from the raw OPFs. They do not determine membership.
 

@@ -18,6 +18,12 @@ message Book {
   Source source = 7;
   // Absent when the provider's text revision is unknown.
   string revision = 8;
+  // Only the displayed edition contributes to offline ordering.
+  enum Quality {
+    QUALITY_UNSPECIFIED = 0;
+    KNOWN_COVER = 1;
+  }
+  Quality quality = 9;
 }
 
 message Source {
