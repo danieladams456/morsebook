@@ -22,10 +22,12 @@ internal class GutenbergImporter(private val download: (Int) -> String) : BookIm
 }
 
 internal class ProviderImporter(
-    private val gutenberg: BookImporter = GutenbergImporter(GutenbergDownloads::download)
+    private val gutenberg: BookImporter = GutenbergImporter(GutenbergDownloads::download),
+    private val standard: BookImporter = StandardEbooksImporter()
 ) : BookImporter {
     override fun importBook(book: Book) = when (book.source.type) {
         SourceType.PROJECT_GUTENBERG -> gutenberg.importBook(book)
+        SourceType.STANDARD_EBOOKS -> standard.importBook(book)
         else -> throw IllegalArgumentException("Unsupported source for ${book.id}")
     }
 }

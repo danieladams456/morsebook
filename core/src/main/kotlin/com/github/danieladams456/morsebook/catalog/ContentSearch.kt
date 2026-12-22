@@ -17,6 +17,12 @@ fun Book.validateIdentity() {
 fun Book.gutenbergNumber() = source.takeIf { it.type == SourceType.PROJECT_GUTENBERG }
     ?.externalId?.toIntOrNull()?.takeIf { it > 0 }
 
+private val standardUrl = Regex("https://standardebooks[.]org/ebooks/[a-z0-9_-]+(?:/[a-z0-9_-]+)+")
+
+fun Book.standardEbooksUrl() = source.externalId.takeIf {
+    source.type == SourceType.STANDARD_EBOOKS && standardUrl.matches(it)
+}
+
 data class CatalogBook(val metadata: Book, val editions: List<Book> = listOf(metadata)) {
     init { metadata.validateIdentity() }
 
@@ -47,7 +53,7 @@ private class CatalogSearch(input: InputStream) : ContentSearch {
             val editions = record.editionsList
             require(editions.isNotEmpty()) { "Empty catalog entry" }
             editions.forEach { it.validateIdentity() }
-            val selected = editions.firstOrNull { it.gutenbergNumber() != null } ?: return@mapNotNull null
+            val selected = editions.firstOrNull { it.gutenbergNumber() != null || it.standardEbooksUrl() != null } ?: return@mapNotNull null
             val terms = editions.joinToString(" ") { "${it.title} ${it.authorsList.joinToString(" ")}" }
             Entry(CatalogBook(selected, editions), fold(terms))
         }.toList()

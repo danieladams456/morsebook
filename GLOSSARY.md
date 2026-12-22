@@ -25,7 +25,7 @@ The books the listener has installed on this device.
 
 **Find Books**
 
-The screen for searching Project Gutenberg and choosing a title to inspect.
+The screen for searching Standard Ebooks and Project Gutenberg offline and choosing a title to inspect.
 
 **Book Details**
 

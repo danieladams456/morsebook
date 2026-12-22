@@ -16,9 +16,7 @@ The cached run for #56 grouped 63,717 editions into 62,430 entries in
 4,285,600 compressed bytes. Android packages the gzip stream of
 length-delimited `CatalogEntry` messages as `catalog.index`. Core matches
 titles and authors across editions and returns the first supported edition
-per entry. Until #58, only Gutenberg editions can be installed. Entries
-without a supported edition are skipped before the result limit. Alternative
-edition selection is planned for #59.
+per entry. Entries without a supported edition are skipped before the result limit.
 
 The source identifies the provider and its download identifier.
 Only the offline study reads Gutenberg citations. Standard Ebooks
@@ -29,6 +27,36 @@ can become preferred on refresh. Installed metadata, bookmarks and Last
 Played stay under the original edition ID even if it leaves Find Books.
 
 Adding a Gutenberg edition needs a network connection. The app requests Gutenberg’s UTF-8 plain text, with a two-minute download deadline and an 8 MiB input limit for in-memory normalization. Downloads and normalization run outside the library lock so playback can continue. Imported chapters and their manifest become visible together through one directory rename. The catalog assigns `pg-<number>` as the Library ID and directory name. The source’s external ID supplies the Gutenberg download number. Playback, chapter browsing, and system media controls share the same local library.
+
+## Standard Ebooks
+
+The app follows the compatible EPUB link on the public book page and accepts
+one download-token refresh on the same path. Each request has a two-minute
+deadline. Limits are 64 MiB compressed, 128 MiB expanded including images,
+4,096 entries, 16 MiB of XML and 4 MiB per document. The reader matches the
+OPF identifier to the selected URL and saves the modification timestamp as
+the revision when present.
+
+Each playable linear spine document becomes one chapter. Its XHTML title
+labels the chapter. Nested headings, literary introductions, letters,
+paragraphs and verse stay in the text. Navigation, publisher pages, notes,
+note references and images are excluded. Both providers share Morse
+character normalization.
+
+If download or conversion fails, try the first grouped Gutenberg edition
+and disclose the switch before opening it. Its own ID, installed text and
+progress apply. Storage failures do not trigger fallback. With no usable
+alternative the listener can retry.
+
+### Conversion checks
+
+The ten comparison books below yielded 14, 33, 50, 61, 12, 140, 31, 38,
+46 and 43 playable chapters respectively. Further checks covered Whitman’s
+*Leaves of Grass* (39), Shakespeare’s *Hamlet* (7), Chekhov’s *Short Fiction*
+translated by Constance Garnett (192), and Homer’s *Odyssey* translated by
+William Cullen Bryant (26). All 14 compatible EPUBs yielded text. Checks
+covered extraction, chapter counts and opening and closing chapter titles.
+A full editorial review remains outside this sample.
 
 ## Unavailable books
 

@@ -19,6 +19,7 @@ import com.github.danieladams456.morsebook.catalog.CatalogBook
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -46,6 +47,14 @@ internal class CatalogBrowserModel(
         private set
     var openedBook by mutableStateOf<String?>(null)
         private set
+
+    var fallback by mutableStateOf<CatalogBook?>(null)
+        private set
+
+    fun acknowledgeFallback() {
+        openedBook = fallback?.id
+        fallback = null
+    }
 
     private fun startLoad() = viewModelScope.async(Dispatchers.IO) { loadIndex() }
     private var index = startLoad()
@@ -84,7 +93,19 @@ internal class CatalogBrowserModel(
         error = null
         viewModelScope.launch {
             try {
-                openedBook = withContext(Dispatchers.IO) { library.add(entry, importer = importer).id }
+                val installed = withContext(Dispatchers.IO) {
+                    try {
+                        library.add(entry, importer = importer)
+                        entry
+                    } catch (e: StandardImportFailure) {
+                        ensureActive()
+                        val alternative = entry.editions.asSequence().map { CatalogBook(it) }
+                            .firstOrNull { it.number != null } ?: throw e
+                        library.add(alternative, importer = importer)
+                        alternative
+                    }
+                }
+                if (installed.id == entry.id) openedBook = installed.id else fallback = installed
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -110,6 +131,14 @@ internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open:
     LaunchedEffect(model.openedBook) {
         model.openedBook?.let(open)
     }
+    model.fallback?.let { other ->
+        AlertDialog(
+            onDismissRequest = model::acknowledgeFallback,
+            title = { Text("Using Project Gutenberg") },
+            text = { Text("Standard Ebooks was unavailable. Opening ${other.title} (eBook #${other.number}) with its own reading progress.") },
+            confirmButton = { TextButton(onClick = model::acknowledgeFallback) { Text("Continue") } }
+        )
+    }
     Scaffold { padding ->
         Column(Modifier.padding(padding).fillMaxSize().padding(horizontal = 20.dp)) {
             TextButton(onClick = back, enabled = !model.adding) { Text("Back") }
@@ -119,7 +148,7 @@ internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open:
                 OutlinedTextField(model.query, model::search, Modifier.fillMaxWidth(), singleLine = true,
                     label = { Text("Search by title or author") })
                 when {
-                    model.query.isBlank() -> Text("Search Project Gutenberg’s English-language books.")
+                    model.query.isBlank() -> Text("Search Standard Ebooks and Project Gutenberg.")
                     model.searching -> LinearProgressIndicator(Modifier.fillMaxWidth())
                     model.error != null -> {
                         Text(model.error.orEmpty())
@@ -151,11 +180,10 @@ internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open:
                     Text("Deletion pending. Will retry at startup.")
                 } else if (entry.id in unavailable) {
                     Text("Remove the unavailable copy from your Library before adding this book again.")
-                } else Button(enabled = !model.adding && (installed || entry.number != null), onClick = { model.openOrAdd(entry) }) {
+                } else Button(enabled = !model.adding, onClick = { model.openOrAdd(entry) }) {
                     Text(when {
                         model.adding -> "Adding…"
                         installed -> "Open in Library"
-                        entry.number == null -> "Download unavailable"
                         else -> "Add to Library"
                     })
                 }
