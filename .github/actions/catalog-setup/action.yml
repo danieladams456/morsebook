@@ -7,6 +7,10 @@ runs:
       with:
         distribution: temurin
         java-version: '25'
+    # Start Gradle with the same Python on PATH that installs the validator dependencies.
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
     - uses: gradle/actions/setup-gradle@v4
     - uses: android-actions/setup-android@v3
       id: sdk
@@ -16,9 +20,6 @@ runs:
     - name: Test catalog resolution with local fixtures
       shell: bash
       run: ./gradlew :buildSrc:test
-    - uses: actions/setup-python@v5
-      with:
-        python-version: '3.12'
     - name: Run offline catalog fixtures
       working-directory: tools/catalog
       shell: bash
