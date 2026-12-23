@@ -1,4 +1,4 @@
-"""Manual bootstrap of #61. Never update an existing promotion branch."""
+"""Manual catalog publication. Never update an existing promotion branch."""
 
 import argparse
 import base64
@@ -74,7 +74,7 @@ def check_main(sha):
     if api("git/ref/heads/main")["object"]["sha"] != sha:
         raise RuntimeError("main changed. Rebuild from the new commit")
     if any(ref["ref"] == f"refs/heads/{BRANCH}" for ref in api(f"git/matching-refs/heads/{BRANCH}")):
-        raise RuntimeError("Bootstrap branch already exists. Preserve PR 2 implementation edits")
+        raise RuntimeError("Promotion branch already exists. Review it before publishing")
 
 
 def publish(directory, sha, run, override, expected):
@@ -118,8 +118,7 @@ def publish(directory, sha, run, override, expected):
     commit = api("git/commits", "POST", message=title, tree=updated["sha"], parents=[sha])
     check_main(sha)
     api("git/refs", "POST", ref=f"refs/heads/{BRANCH}", sha=commit["sha"])
-    body = (f"[First catalog release]({release['html_url']}) for #61. "
-            "Add the resolver and complete PR 2 before review.\n\n" + notes)
+    body = f"[Catalog release]({release['html_url']}). Review the pin and snapshot after CI passes.\n\n" + notes
     print(api("pulls", "POST", title=title, base="main", head=BRANCH, draft=True, body=body)["html_url"])
 
 

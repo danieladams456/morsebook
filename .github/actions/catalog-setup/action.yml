@@ -13,6 +13,9 @@ runs:
       with:
         packages: platform-tools platforms;android-37.1
 
+    - name: Test catalog resolution with local fixtures
+      shell: bash
+      run: ./gradlew :buildSrc:test
     - uses: actions/setup-python@v5
       with:
         python-version: '3.12'

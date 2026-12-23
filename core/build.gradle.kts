@@ -6,7 +6,12 @@ plugins {
     alias(libs.plugins.protobuf)
 }
 
+val catalog = configurations.create("catalog") {
+    isCanBeConsumed = false
+}
+
 dependencies {
+    add(catalog.name, project(path = ":app", configuration = "resolvedCatalog"))
     api(libs.protobuf.lite)
     testImplementation(libs.kotlin.test.junit)
 }
@@ -21,14 +26,14 @@ protobuf {
 }
 
 tasks.register<JavaExec>("validateCatalog") {
-    val candidate = rootProject.file("tools/catalog/build")
-    val manifest = candidate.resolve("manifest.json")
-    val asset = candidate.resolve("catalog.pb.gz")
-    inputs.files(manifest, asset)
+    val manifest = rootProject.file("catalog/manifest.json")
+    inputs.file(manifest)
+    inputs.files(catalog)
     classpath = sourceSets.test.get().runtimeClasspath
     mainClass.set("com.github.danieladams456.morsebook.catalog.ValidateCatalogKt")
     maxHeapSize = "1g"
     doFirst {
+        val asset = catalog.singleFile
         val pin = CatalogManifest.read(manifest)
         asset.inputStream().use { pin.verify(it) }
         args(asset, pin.entries, pin.editions, pin.gutenberg, pin.standardEbooks)

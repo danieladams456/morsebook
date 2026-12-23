@@ -31,7 +31,7 @@ Run from this directory after setup. Choose one command.
 
 ```sh
 python build.py                    # maintainer refresh
-python build.py --skip-se-refresh  # clean checkout or CI, only download Gutenberg
+python build.py --skip-se-refresh  # refresh only Gutenberg
 python build.py --offline          # replay the two snapshots without network access
 ```
 
@@ -66,7 +66,7 @@ Only publication creates that URL. Offline replay uses the last generated SE
 snapshot when available. Use `--snapshot FILE` to choose a baseline explicitly.
 An alternate `--output FILE` writes only the combined stream.
 
-Gradle stages the stream under `app/build/generated/offlineCatalog/` and adds
+Gradle ignores builder outputs during ordinary builds. It stages the pinned release under `app/build/generated/offlineCatalog/` and adds
 it after Android asset merging, which would otherwise expand gzip files.
 Only the combined catalog enters the app. APK assembly verifies its stored
 ZIP entry against the manifest. To check reproducibility with the same
@@ -78,13 +78,11 @@ python build.py --offline --output /tmp/repeat.pb.gz
 cmp /tmp/repeat.pb.gz build/catalog.pb.gz
 ```
 
-## First catalog release
+## Manual catalog publication
 
-This is the manual bootstrap for [#61](https://github.com/danieladams456/morsebook/issues/61).
-Ordinary CI temporarily runs `build.py --skip-se-refresh`. Its offline fixtures
-need no network after setup. The first PR with `buf.yaml` establishes the v1
-schema baseline. Subsequent PRs that change the proto directory, Buf configuration
-or CI workflow download the pinned Buf CLI and run `buf breaking` against the
+Ordinary CI uses the committed pin and runs offline Python fixtures after setup.
+PRs that change the proto directory, Buf configuration or CI workflow download
+the pinned Buf CLI and run `buf breaking` against the
 PR base. The rules protect field names, numbers, types, cardinality, oneof
 membership, enum values and reservations. Retiring a field requires reserving
 its number.
@@ -96,7 +94,7 @@ its number.
    Set environment secret `CATALOG_APP_PRIVATE_KEY` to the PEM. Enable release
    immutability where available. The installation token lets the promotion
    trigger ordinary PR CI. Never supply it to the validation job.
-2. After merge, dispatch **Bootstrap catalog** on `main` with both inputs off.
+2. Dispatch **Publish catalog** on `main` with both inputs off.
    The refresh uses the job's read-only GitHub token for `gh api graphql`
    access to public Standard Ebooks OPFs. It fetches both providers, compares
    all Standard Ebooks records in the two assets, runs the production reader
@@ -107,12 +105,24 @@ its number.
 3. Dispatch with **publish** enabled to rebuild and repeat all gates. The
    publisher checks the tested commit, artifact fingerprints and draft asset
    digests, then publishes `catalog-YYYY.MM.DD.N` without selecting Latest.
-   The first release has no committed counts to compare. Keep its assets
-   indefinitely. Publication alone leaves Android builds unchanged.
-4. The draft on `automation/catalog-update` is PR 2. Add the permanent resolver,
-   remove the temporary refresh and enable scheduled updates there. The
-   bootstrap workflow stops on an existing branch and never force pushes.
-   Only PR 2 should close #61.
+   Keep published assets indefinitely. Publication alone leaves Android builds unchanged.
+4. Review the draft on `automation/catalog-update`, verify only the pin and
+   snapshot changed, and squash-merge after full CI passes. Delete the merged
+   branch before the next manual publication. The workflow stops on an existing
+   branch. Scheduling and rolling updates are deferred to PR 4 of
+   [#61](https://github.com/danieladams456/morsebook/issues/61).
+
+Before validation, the workflow compares the candidate to the committed baseline.
+It then runs the following from the root of a **disposable checkout** with a
+job-local Gradle home. The future URL need not exist. Seeding verifies the exact
+candidate before the regular resolver runs. Publication uses a clean checkout
+of the tested commit and rechecks the original baseline.
+
+```sh
+cp tools/catalog/build/manifest.json catalog/manifest.json
+./gradlew :app:seedCatalogCache -PcatalogFile=tools/catalog/build/catalog.pb.gz
+./gradlew :core:validateCatalog :app:assembleDebug
+```
 
 If publication succeeds but promotion fails, use the release URL printed
 in Actions. Check for a partially created branch before making any edits.

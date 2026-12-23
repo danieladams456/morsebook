@@ -15,18 +15,34 @@ Provide the user experience of top-tier audiobook apps with the advantage of a r
 ## Validator
 Python scripts used by the agentic loop to validate the produced audio files.
 
-## Build the Android catalog
+## Build Android with the offline catalog
 
-Follow the [Python setup](tools/catalog/README.md#setup) once.
-During [the catalog migration](https://github.com/danieladams456/morsebook/issues/61), run this before the first Android build.
+With JDK 25 and the Android SDK installed, run
 
 ```sh
-tools/catalog/.venv/bin/python tools/catalog/build.py --skip-se-refresh
 ./gradlew :core:validateCatalog :app:assembleDebug
 ```
 
-This downloads Gutenberg’s CSV and combines it with the tracked Standard Ebooks
-snapshot. Gradle verifies the compressed bytes before staging and again inside the APK.
-The inputs survive Gradle clean. With the CSV cached, use `--offline` on the Python command. Maintainers can
-[refresh both inputs](tools/catalog/README.md#publish-the-android-catalog)
-by running the same Python command without flags.
+[The committed manifest](catalog/manifest.json) selects the exact GitHub Release
+asset. Gradle downloads it on the first build and verifies its compressed length
+and SHA-256 on every build. Android builds require no Python, provider feeds or
+GitHub credentials. The reader check validates the catalog contents and search
+results. APK and bundle builds check the embedded bytes.
+
+The cache at `$GRADLE_USER_HOME/caches/morsebook/catalog/<sha256>/catalog.pb.gz`
+(default Gradle home `~/.gradle`) survives clean and is shared across checkouts.
+After warming dependencies and the catalog, try
+
+```sh
+./gradlew clean :app:assembleDebug --offline
+```
+
+For a missing or damaged catalog, run `./gradlew :app:resolveCatalog` online.
+If you already have the pinned release asset, seed the cache offline instead.
+
+```sh
+./gradlew --offline :app:seedCatalogCache -PcatalogFile=/path/to/catalog.pb.gz
+```
+
+The file must match the committed pin. See [manual publication](tools/catalog/README.md#manual-catalog-publication)
+for refreshing and testing a new catalog.
