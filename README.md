@@ -44,5 +44,5 @@ If you already have the pinned release asset, seed the cache offline instead.
 ./gradlew --offline :app:seedCatalogCache -PcatalogFile=/path/to/catalog.pb.gz
 ```
 
-The file must match the committed pin. See [manual publication](tools/catalog/README.md#manual-catalog-publication)
+The file must match the committed pin. See [catalog publication](tools/catalog/README.md#catalog-publication)
 for refreshing and testing a new catalog.

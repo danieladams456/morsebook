@@ -1,10 +1,12 @@
 name: Publish catalog
 
 on:
+  schedule:
+    - cron: "17 9 * * 1"
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the tested release and open a draft promotion PR
+        description: Publish the tested release and open or update the promotion PR
         type: boolean
         default: false
       allow_removals:
@@ -14,21 +16,37 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: catalog-publication
   cancel-in-progress: false
 
 env:
-  ALLOW_REMOVALS: ${{ inputs.allow_removals }}
+  ALLOW_REMOVALS: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_removals }}
 
 jobs:
-  validate:
+  calendar:
     if: github.ref == 'refs/heads/main' && github.repository == 'danieladams456/morsebook'
+    runs-on: ubuntu-24.04
+    outputs:
+      due: ${{ steps.calendar.outputs.due }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: calendar
+        run: echo "due=$(python3 tools/catalog/release.py due)" >> "$GITHUB_OUTPUT"
+
+  validate:
+    needs: calendar
+    if: needs.calendar.outputs.due == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
       fingerprint: ${{ steps.files.outputs.fingerprint }}
+      state: ${{ steps.files.outputs.state }}
+      action: ${{ steps.files.outputs.action }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,27 +66,33 @@ jobs:
           version=$(python tools/catalog/release.py version)
           python tools/catalog/build.py --version "$version" "${args[@]}"
       - id: files
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          fingerprint=$(python tools/catalog/release.py verify)
-          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+          python tools/catalog/release.py verify | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
           echo "Removal override $ALLOW_REMOVALS" >> "$GITHUB_STEP_SUMMARY"
           cat tools/catalog/build/manifest.json >> "$GITHUB_STEP_SUMMARY"
       - name: Stage the candidate pin in this disposable checkout
+        if: steps.files.outputs.action == 'publish'
         run: |
           cp tools/catalog/build/manifest.json catalog/manifest.json
           ./gradlew :app:seedCatalogCache -PcatalogFile=tools/catalog/build/catalog.pb.gz
       - name: Validate catalog, host tests and debug APK
+        if: steps.files.outputs.action == 'publish'
         run: ./gradlew :core:validateCatalog :core:test --tests '*.catalog.*' :app:testDebugUnitTest --tests '*.catalog.*' :app:assembleDebug
       - name: Boot offline emulator
+        if: steps.files.outputs.action == 'publish'
         timeout-minutes: 12
         env:
           ANDROID_AVD_HOME: ${{ runner.temp }}/avd
           IMAGE: system-images;android-34;google_apis;x86_64
         run: bash .github/scripts/emulator.sh
       - name: Verify fixture APK and offline search
+        if: steps.files.outputs.action == 'publish'
         run: bash .github/scripts/maestro.sh .maestro/offline-catalog.yaml
       - uses: actions/upload-artifact@v4
-        if: inputs.publish
+        if: (github.event_name == 'schedule' || inputs.publish) && (steps.files.outputs.action == 'publish' || steps.files.outputs.action == 'obsolete')
         with:
           name: validated-catalog
           if-no-files-found: error
@@ -79,7 +103,9 @@ jobs:
 
   publish:
     needs: validate
-    if: inputs.publish
+    if: >-
+      (github.event_name == 'schedule' || inputs.publish) &&
+      (needs.validate.outputs.action == 'publish' || needs.validate.outputs.action == 'obsolete')
     runs-on: ubuntu-24.04
     environment: catalog-publication
     steps:
@@ -98,8 +124,9 @@ jobs:
           private-key: ${{ secrets.CATALOG_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
-      - name: Publish release and open promotion draft
+      - name: Publish and reconcile promotion
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          PROPOSAL_STATE: ${{ needs.validate.outputs.state }}
           FINGERPRINT: ${{ needs.validate.outputs.fingerprint }}
         run: python3 tools/catalog/release.py publish
