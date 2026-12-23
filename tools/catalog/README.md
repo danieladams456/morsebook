@@ -31,7 +31,7 @@ Run from this directory after setup. Choose one command.
 
 ```sh
 python build.py                    # maintainer refresh
-python build.py --skip-se-refresh  # clean checkout or CI, only download Gutenberg
+python build.py --skip-se-refresh  # refresh only Gutenberg
 python build.py --offline          # replay the two snapshots without network access
 ```
 
@@ -66,7 +66,7 @@ Only publication creates that URL. Offline replay uses the last generated SE
 snapshot when available. Use `--snapshot FILE` to choose a baseline explicitly.
 An alternate `--output FILE` writes only the combined stream.
 
-Gradle stages the stream under `app/build/generated/offlineCatalog/` and adds
+Gradle ignores builder outputs during ordinary builds. It stages the pinned release under `app/build/generated/offlineCatalog/` and adds
 it after Android asset merging, which would otherwise expand gzip files.
 Only the combined catalog enters the app. APK assembly verifies its stored
 ZIP entry against the manifest. To check reproducibility with the same
@@ -78,28 +78,35 @@ python build.py --offline --output /tmp/repeat.pb.gz
 cmp /tmp/repeat.pb.gz build/catalog.pb.gz
 ```
 
-## First catalog release
+## Catalog publication
 
-This is the manual bootstrap for [#61](https://github.com/danieladams456/morsebook/issues/61).
-Ordinary CI temporarily runs `build.py --skip-se-refresh`. Its offline fixtures
-need no network after setup. The first PR with `buf.yaml` establishes the v1
-schema baseline. Subsequent PRs that change the proto directory, Buf configuration
-or CI workflow download the pinned Buf CLI and run `buf breaking` against the
+**Publish catalog** runs at 09:17 UTC on alternate Mondays, counting whole
+weeks from 2026-12-21. Off weeks stop before setup. Manual runs bypass the
+calendar. Only a manual run can approve removals. Both modes refresh from
+the tracked snapshot and compare each provider with the pin on main. A
+decline over 1% or any missing Standard Ebooks URL requires approval.
+Scheduled runs publish eligible changes. Manual runs default to a dry run.
+
+Ordinary CI uses the committed pin and runs offline Python fixtures after setup.
+PRs that change the proto directory, Buf configuration or CI workflow download
+the pinned Buf CLI and run `buf breaking` against the
 PR base. The rules protect field names, numbers, types, cardinality, oneof
 membership, enum values and reservations. Retiring a field requires reserving
 its number.
 
-1. Install a GitHub App only on this repository with Contents and Pull requests
+1. Install the `morsebook-catalog-publication` GitHub App only on this repository
+   with Contents and Pull requests
    read/write permissions. Create the `catalog-publication` Actions environment,
    restrict deployment to `main`, and set environment variable
    `CATALOG_APP_CLIENT_ID` to the app's **Client ID** from its General settings.
    Set environment secret `CATALOG_APP_PRIVATE_KEY` to the PEM. Enable release
    immutability where available. The installation token lets the promotion
    trigger ordinary PR CI. Never supply it to the validation job.
-2. After merge, dispatch **Bootstrap catalog** on `main` with both inputs off.
+2. Dispatch **Publish catalog** on `main` with both inputs off.
    The refresh uses the job's read-only GitHub token for `gh api graphql`
    access to public Standard Ebooks OPFs. It fetches both providers, compares
-   all Standard Ebooks records in the two assets, runs the production reader
+   all Standard Ebooks records in the two assets and checks for duplicates.
+   For a new candidate it runs the production reader
    and eight searches, checks the normal and fixture
    APKs, and runs `.maestro/offline-catalog.yaml` alone on an offline Pixel 6.
    Review any missing URLs before explicitly allowing removals. The override
@@ -107,21 +114,62 @@ its number.
 3. Dispatch with **publish** enabled to rebuild and repeat all gates. The
    publisher checks the tested commit, artifact fingerprints and draft asset
    digests, then publishes `catalog-YYYY.MM.DD.N` without selecting Latest.
-   The first release has no committed counts to compare. Keep its assets
-   indefinitely. Publication alone leaves Android builds unchanged.
-4. The draft on `automation/catalog-update` is PR 2. Add the permanent resolver,
-   remove the temporary refresh and enable scheduled updates there. The
-   bootstrap workflow stops on an existing branch and never force pushes.
-   Only PR 2 should close #61.
+   Keep published assets indefinitely. Publication alone leaves Android builds unchanged.
+4. Review the latest commit on `automation/catalog-update`. Check the release
+   link, digest, removal override and count changes against main. Only
+   `catalog/manifest.json` and, when changed, `tools/catalog/standardebooks.pb.gz`
+   should appear. Squash-merge after full CI passes. There is no automatic merge.
+
+Only the catalog digest on the tested main commit determines whether to publish.
+If it matches, the publisher removes the automation branch if present and
+publishes nothing. Otherwise it publishes a new version, even if an identical
+catalog is pending or a maintainer closed an earlier proposal. Dry runs leave
+releases, branches and PRs untouched.
+
+Reserve `automation/catalog-update` for the publication App and allow it to
+force-push and delete that branch. Each promotion replaces the branch with
+one signed data commit based on the tested main, then updates the open PR or
+creates one. The publisher checks the existing commit and paths and uses
+an explicit Git lease to guard against concurrent edits. If main changes
+during publication or a branch check fails, inspect the run before retrying.
+Keep manual recovery changes on a separate branch.
+
+Before validation, the workflow compares the candidate to the committed baseline.
+It then runs the following from the root of a **disposable checkout** with a
+job-local Gradle home. The future URL need not exist. Seeding verifies the exact
+candidate before the regular resolver runs. Publication uses a clean checkout
+of the tested commit and rechecks the original baseline.
+
+```sh
+cp tools/catalog/build/manifest.json catalog/manifest.json
+./gradlew :app:seedCatalogCache -PcatalogFile=tools/catalog/build/catalog.pb.gz
+./gradlew :core:validateCatalog :app:assembleDebug
+```
 
 If publication succeeds but promotion fails, use the release URL printed
 in Actions. Check for a partially created branch before making any edits.
 Download all three assets into an empty directory, compare the catalog's
 `sha256sum` and byte count with the manifest and check the release asset
 digests. Restore only `catalog/manifest.json` and
-`tools/catalog/standardebooks.pb.gz` on the promotion branch and open the draft
-against main. Preserve any implementation edits. Leave failed drafts and
-occupied tags for maintainer review.
+`tools/catalog/standardebooks.pb.gz` on a recovery branch from main and open
+a PR linking the release and validation run. Resolve any stale proposal before
+the next refresh. Leave failed drafts and occupied tags for maintainer review.
+
+### Roll back a promotion
+
+On a branch from main, revert the data-only squash commit and verify the old
+catalog in the rebuilt APK. Use the actual promotion commit in place of `SHA`.
+
+```sh
+git revert SHA
+./gradlew :core:validateCatalog :app:assembleDebug
+unzip -p app/build/outputs/apk/debug/app-debug.apk assets/catalog.pb.gz | sha256sum
+```
+
+Compare with the restored manifest, then submit the rollback for full CI and
+review. If the commit includes implementation changes, restore just the pin
+and snapshot from the last known good commit instead. Keep both releases.
+Installed apps retain their bundled catalog until the app is updated.
 
 ## Full OPF cache for analysis
 

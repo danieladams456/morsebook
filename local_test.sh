@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -eu
 
-./gradlew check :core:validateCatalog :app:assembleDebug --continue
+./gradlew :buildSrc:test check :core:validateCatalog :app:assembleDebug --continue
 ./gradlew :app:testDebugScreenshotTestDefaultTestSuite
 if [[ $(maestro --version) != 2.13.0 ]]; then
     printf 'Use Maestro 2.13.0 for the installed-app journeys.\n' >&2

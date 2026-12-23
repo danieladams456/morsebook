@@ -41,8 +41,6 @@ jobs:
           fi
       - name: Install validator dependencies
         run: python -m pip install -r validator/requirements-dev.txt
-      - name: Build offline catalog from the tracked Standard Ebooks snapshot
-        run: python tools/catalog/build.py --skip-se-refresh
       - name: Run host checks
         run: ./gradlew check :core:validateCatalog :app:assembleDebug --continue
 
