@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.schedule
 
 internal fun openCatalog(context: Context): ContentSearch =
-    ContentSearch.open(context.assets.open("catalog.index"))
+    ContentSearch.open(context.assets.open("catalog.pb.gz"))
 
 internal object GutenbergDownloads {
     fun download(number: Int): String {

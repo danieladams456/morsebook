@@ -1,5 +1,6 @@
 import gzip
 import io
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -14,9 +15,11 @@ from test_catalog import A, B, opf, sitemap
 class BuildTest(unittest.TestCase):
     def setUp(self):
         self.data = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch("build.BUILD", self.data / "build"))
+        self.enterContext(patch("build.ASSET", build.BUILD / "catalog.pb.gz"))
         self.snapshot = self.data / catalog.SNAPSHOT
         self.csv = self.data / "pg.csv.gz"
-        self.output = self.data / "catalog.index"
+        self.output = build.ASSET
         with gzip.open(self.csv, "wt", encoding="utf-8-sig", newline="") as stream:
             stream.write('''Text#,Type,Language,Title,Authors,Subjects
 10,Text,en,Wild Waves,"Marín, Alex; Doe, Jane",Sea; Adventure
@@ -43,9 +46,9 @@ Waves","Marín, Alex; Doe, Jane",
         self.assertEqual(len(entries), 5)
         self.assertEqual(sum(len(e.editions) for e in entries), 8)
         mixed = next(e for e in entries if len(e.editions) == 3)
-        self.assertEqual(list(mixed.editions[:2]), [books[1], books[0]])
+        self.assertEqual([b.id for b in mixed.editions[:2]], [books[1].id, books[0].id])
         self.assertEqual(mixed.editions[2].id, "pg-4")
-        self.assertIn([unique], [list(e.editions) for e in entries[:2]])
+        self.assertIn([unique.id], [[b.id for b in e.editions] for e in entries[:2]])
         self.assertEqual([[b.id for b in e.editions] for e in entries[2:]],
                          [["pg-5"], ["pg-6"], ["pg-10", "pg-2"]])
         pg = entries[-1].editions[0]
@@ -53,12 +56,54 @@ Waves","Marín, Alex; Doe, Jane",
         self.assertEqual(list(pg.authors), ["Marín, Alex", "Doe, Jane"])
         self.assertEqual(list(pg.subjects), ["Sea", "Adventure"])
         self.assertFalse(pg.HasField("revision"))
-        self.assertFalse(pg.HasField("quality"))
         catalog.write_records(self.snapshot, [unique, *reversed(books)])
         build.publish(self.snapshot, gutenberg(self.csv), self.output)
         self.assertEqual(self.output.read_bytes(), first)
 
+    def test_editions_are_non_increasing_by_score_before_tie_breaks(self):
+        books = [catalog.parse_book(slug, opf(slug, "<dc:creator>Writer</dc:creator>")) for slug in (A, B)]
+        books[0].quality, books[1].quality = 10, 20
+        catalog.write_records(self.snapshot, books)
+        inputs = gutenberg(self.csv)
+        inputs[0][4].quality = 30
+        build.publish(self.snapshot, inputs, self.output)
+        entries = catalog.read_records(self.output, build.CatalogEntry)
+        mixed = next(e for e in entries if len(e.editions) == 3)
+        self.assertEqual([b.quality for b in mixed.editions], [30, 20, 10])
+
+    def test_results_ordered_by_quality_folded_title_and_id(self):
+        book = catalog.parse_book(A, opf(A))
+        book.quality = 0
+        catalog.write_records(self.snapshot, [book])
+        inputs = gutenberg(self.csv)
+        for n, title, score in [(2, "Zulu", 90), (4, "Éclair", 50), (5, "Zoo", 50),
+                                (6, "ECLAIR", 50), (10, "Alpha", 1)]:
+            inputs[0][n].title = title
+            inputs[0][n].quality = score
+        build.publish(self.snapshot, inputs, self.output)
+        entries = catalog.read_records(self.output, build.CatalogEntry)
+        self.assertEqual([e.editions[0].id for e in entries],
+                         ["pg-2", "pg-4", "pg-6", "pg-5", "pg-10", book.id])
+
+    def test_snapshot_must_match_every_standard_edition_including_metadata(self):
+        a, b = [catalog.parse_book(slug, opf(slug)) for slug in (A, B)]
+        catalog.write_records(self.snapshot, [a, b])
+        build.publish(self.snapshot, gutenberg(self.csv), self.output)
+        build.verify_snapshot(self.snapshot, self.output)
+        catalog.write_records(self.snapshot, [a])
+        with self.assertRaisesRegex(ValueError, "snapshot mismatch"):
+            build.verify_snapshot(self.snapshot, self.output)
+        build.publish(self.snapshot, gutenberg(self.csv), self.output)
+        catalog.write_records(self.snapshot, [a, b])
+        with self.assertRaisesRegex(ValueError, "Missing snapshot"):
+            build.verify_snapshot(self.snapshot, self.output)
+        a.quality += 1
+        catalog.write_records(self.snapshot, [a])
+        with self.assertRaisesRegex(ValueError, "snapshot mismatch"):
+            build.verify_snapshot(self.snapshot, self.output)
+
     def test_collision_keeps_previous_asset(self):
+        self.output.parent.mkdir()
         self.output.write_bytes(b"previous")
         book = catalog.parse_book(A, opf(A))
         catalog.write_records(self.snapshot, [book, book])
@@ -83,6 +128,7 @@ Waves","Marín, Alex; Doe, Jane",
               patch("github.fetch", return_value=[(A, opf(A))])):
             catalog.refresh(diagnostic)
             before = (diagnostic / catalog.SNAPSHOT).read_bytes()
+            self.snapshot.write_bytes(before)
             changed = opf(A, "<dc:creator>New</dc:creator>")
             with (patch("sys.argv", ["build.py", "--force", "--gutenberg", str(self.csv),
                                      "--output", str(self.output)]),
@@ -90,9 +136,24 @@ Waves","Marín, Alex; Doe, Jane",
                   patch("github.fetch", return_value=[(A, changed), (B, opf(B))]),
                   patch("build.urlopen", return_value=io.BytesIO(self.csv.read_bytes()))):
                 build.main()
-            self.assertEqual(list(catalog.snapshot_books(self.snapshot))[0].authors[0], "New")
+            self.assertEqual(list(catalog.snapshot_books(build.BUILD / catalog.SNAPSHOT))[0].authors[0], "New")
+            self.assertEqual(self.snapshot.read_bytes(), before)
             catalog.refresh(diagnostic, offline=True)
             self.assertEqual((diagnostic / catalog.SNAPSHOT).read_bytes(), before)
+
+    def test_failed_second_refresh_keeps_last_candidate(self):
+        catalog.write_records(self.snapshot, [catalog.parse_book(A, opf(A))])
+        args = ["build.py", "--gutenberg", str(self.csv)]
+        with (patch("build.SNAPSHOT", self.snapshot), patch("build.PUBLISH_CACHE", self.data / "opf"),
+              patch("builtins.print"), patch("catalog.urlopen", return_value=io.BytesIO(sitemap(A, B))),
+              patch("github.fetch", return_value=[(B, opf(B))]),
+              patch("build.urlopen", return_value=io.BytesIO(b"invalid feed"))):
+            with patch("sys.argv", [*args, "--offline"]):
+                build.main()
+            previous = {p: p.read_bytes() for p in build.BUILD.iterdir()}
+            with patch("sys.argv", args), self.assertRaises(gzip.BadGzipFile):
+                build.main()
+            self.assertEqual(previous, {p: p.read_bytes() for p in build.BUILD.iterdir()})
 
     def test_ci_download_and_offline_replay_without_opfs(self):
         catalog.write_records(self.snapshot, [catalog.parse_book(A, opf(A))])
@@ -104,6 +165,14 @@ Waves","Marín, Alex; Doe, Jane",
             with patch("sys.argv", [*args, "--skip-se-refresh"]):
                 build.main()
             first = self.output.read_bytes()
+            pin = json.loads((build.BUILD / "manifest.json").read_text())
+            self.assertEqual(pin["entries"], 5)
+            self.assertEqual(pin["providers"], {"gutenberg": 5, "standardEbooks": 1})
+            self.assertEqual(pin["compressedBytes"], len(first))
+            entries = catalog.read_records(self.output, build.CatalogEntry)
+            self.assertTrue(all(b.HasField("quality") for e in entries for b in e.editions))
+            snapshot = list(catalog.snapshot_books(build.BUILD / catalog.SNAPSHOT))
+            self.assertTrue(all(b.HasField("quality") for b in snapshot))
             with patch("sys.argv", [*args, "--offline"]):
                 build.main()
             mirror.assert_called_once_with(build.MIRROR, timeout=60)

@@ -17,15 +17,16 @@ Python scripts used by the agentic loop to validate the produced audio files.
 
 ## Build the Android catalog
 
-Follow the [Python setup](tools/standardebooks/README.md#setup) once.
-Before the first Android build and after cleaning `app/build`, run
+Follow the [Python setup](tools/catalog/README.md#setup) once.
+During [the catalog migration](https://github.com/danieladams456/morsebook/issues/61), run this before the first Android build.
 
 ```sh
-tools/standardebooks/.venv/bin/python tools/standardebooks/build.py --skip-se-refresh
-./gradlew :app:assembleDebug
+tools/catalog/.venv/bin/python tools/catalog/build.py --skip-se-refresh
+./gradlew :core:validateCatalog :app:assembleDebug
 ```
 
 This downloads Gutenberg’s CSV and combines it with the tracked Standard Ebooks
-snapshot. With the CSV cached, use `--offline`. Maintainers can
-[refresh both inputs](tools/standardebooks/README.md#publish-the-android-catalog)
+snapshot. Gradle verifies the compressed bytes before staging and again inside the APK.
+The inputs survive Gradle clean. With the CSV cached, use `--offline` on the Python command. Maintainers can
+[refresh both inputs](tools/catalog/README.md#publish-the-android-catalog)
 by running the same Python command without flags.

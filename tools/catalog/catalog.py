@@ -21,6 +21,7 @@ from google.protobuf.proto import parse_length_prefixed, serialize_length_prefix
 from google.protobuf.message import DecodeError
 
 import github
+from grouping import book_quality
 from morsebook.v1.book_pb2 import Book, STANDARD_EBOOKS
 
 SOURCE = re.compile(r"https?://(?:www\.)?gutenberg\.org/ebooks/([0-9]+)/?")
@@ -74,8 +75,7 @@ def parse_book(slug, xml):
     book.source.type = STANDARD_EBOOKS
     book.source.external_id = url
     items = package.findall("{http://www.idpf.org/2007/opf}manifest/{http://www.idpf.org/2007/opf}item")
-    if any("cover-image" in item.get("properties", "").split() for item in items):
-        book.quality = Book.KNOWN_COVER
+    book.quality = book_quality(has_cover=any("cover-image" in item.get("properties", "").split() for item in items))
     return book
 
 

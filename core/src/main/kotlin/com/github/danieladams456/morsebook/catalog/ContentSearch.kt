@@ -1,5 +1,6 @@
 package com.github.danieladams456.morsebook.catalog
 
+import com.google.protobuf.CodedInputStream
 import java.io.InputStream
 import java.text.Normalizer
 import java.util.Locale
@@ -23,6 +24,8 @@ fun Book.standardEbooksUrl() = source.externalId.takeIf {
     source.type == SourceType.STANDARD_EBOOKS && standardUrl.matches(it)
 }
 
+fun Book.isSupportedEdition() = gutenbergNumber() != null || standardEbooksUrl() != null
+
 data class CatalogBook(val metadata: Book, val editions: List<Book> = listOf(metadata)) {
     init { metadata.validateIdentity() }
 
@@ -38,7 +41,10 @@ interface ContentSearch {
     fun search(query: String, limit: Int = 100): List<CatalogBook>
 
     companion object {
-        fun open(input: InputStream): ContentSearch = input.use { CatalogSearch(it) }
+        fun open(input: InputStream): ContentSearch = open(input) {}
+
+        internal fun open(input: InputStream, inspect: (List<Book>) -> Unit): ContentSearch =
+            input.use { CatalogSearch(it, inspect) }
     }
 }
 
@@ -49,30 +55,28 @@ private fun fold(text: String): String {
     return plain.lowercase(Locale.ROOT)
 }
 
-private class CatalogSearch(input: InputStream) : ContentSearch {
+private class CatalogSearch(input: InputStream, inspect: (List<Book>) -> Unit) : ContentSearch {
     private data class Entry(val book: CatalogBook, val terms: String)
-    private data class Ranked(val entry: Entry, val title: String)
 
     private val entries = GZIPInputStream(input.buffered()).buffered().use { stream ->
-        generateSequence { CatalogEntry.parseDelimitedFrom(stream) }.mapNotNull { record ->
+        val frames = CodedInputStream.newInstance(stream)
+        generateSequence {
+            // Require the entire declared frame, even if a shorter prefix is valid protobuf.
+            if (frames.isAtEnd) null else CatalogEntry.parseFrom(frames.readByteArray())
+        }.mapNotNull { record ->
             val editions = record.editionsList
             require(editions.isNotEmpty()) { "Empty catalog entry" }
             editions.forEach { it.validateIdentity() }
-            val selected = editions.firstOrNull {
-                it.gutenbergNumber() != null || it.standardEbooksUrl() != null
-            } ?: return@mapNotNull null
-            val terms = editions.joinToString(" ") { "${it.title} ${it.authorsList.joinToString(" ")}" }
-            Ranked(Entry(CatalogBook(selected, editions), fold(terms)), fold(selected.title))
-        }.sortedWith(
-            // Matching is binary, so every query shares this order before truncation.
-            compareByDescending<Ranked> { it.entry.book.metadata.quality == Book.Quality.KNOWN_COVER }
-                .thenBy { it.title }.thenBy { it.entry.book.id }
-        ).map { it.entry }.toList()
+            inspect(editions)
+            val selected = editions.firstOrNull { it.isSupportedEdition() } ?: return@mapNotNull null
+            val terms = "${selected.title} ${selected.authorsList.joinToString(" ")}"
+            Entry(CatalogBook(selected, editions), fold(terms))
+        }.toList()
     }
 
     override fun edition(id: String): CatalogBook? = entries.asSequence()
         .flatMap { it.book.editions.asSequence() }
-        .firstOrNull { it.id == id && (it.gutenbergNumber() != null || it.standardEbooksUrl() != null) }
+        .firstOrNull { it.id == id && it.isSupportedEdition() }
         ?.let { CatalogBook(it) }
 
     override fun search(query: String, limit: Int): List<CatalogBook> {

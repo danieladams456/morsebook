@@ -44,10 +44,21 @@ def key(book):
     return fold(book.title), names
 
 
+def book_quality(*, has_cover):
+    return 60 if has_cover else 40
+
+
+def result_order(group):
+    book = group[0]
+    title = unicodedata.normalize("NFD", book.title)
+    title = "".join(c for c in title if not unicodedata.category(c).startswith("M"))
+    return -book.quality, title.lower(), book.id
+
+
 def preference(book):
     if book.source.type == PROJECT_GUTENBERG:
-        return (1, -int(book.source.external_id))
-    return (0, book.source.external_id)
+        return (-book.quality, 1, -int(book.source.external_id))
+    return (-book.quality, 0, book.source.external_id)
 
 
 def group_key(book):
@@ -77,6 +88,7 @@ def gutenberg(path):
                 raise ValueError(f"Invalid Gutenberg record {number}")
             book = Book(id=f"pg-{number}", title=title, authors=credits(row["Authors"]),
                         subjects=credits(row["Subjects"]))
+            book.quality = book_quality(has_cover=False)
             book.source.type = PROJECT_GUTENBERG
             book.source.external_id = str(number)
             books[number] = book

@@ -19,7 +19,6 @@ import com.github.danieladams456.morsebook.catalog.CatalogBook
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -131,16 +130,16 @@ internal class CatalogBrowserModel(
         viewModelScope.launch {
             try {
                 val installed = withContext(Dispatchers.IO) {
-                    try {
-                        if (approved == null) library.add(entry, importer = importer)
-                        else library.add(entry, importer = BookImporter { approved.replacement }, resetApproved = true)
-                        entry
-                    } catch (e: StandardImportFailure) {
-                        ensureActive()
-                        val alternative = entry.editions.asSequence().map { CatalogBook(it) }
-                            .firstOrNull { it.number != null } ?: throw e
-                        library.add(alternative, importer = importer)
-                        alternative
+                    when {
+                        approved != null -> {
+                            library.add(entry, importer = BookImporter { approved.replacement }, resetApproved = true)
+                            entry
+                        }
+                        repairId != null || entry.id in unavailableTitles.value -> {
+                            library.add(entry, importer = importer)
+                            entry
+                        }
+                        else -> library.addFirstAvailable(entry, importer)
                     }
                 }
                 if (installed.id == (selected ?: entry).id) openedBook = installed.id else fallback = installed
@@ -188,10 +187,12 @@ internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open:
         )
     }
     model.fallback?.let { other ->
+        val provider = if (other.number != null) "Project Gutenberg" else "Standard Ebooks"
+        val edition = other.number?.let { "eBook #$it" } ?: other.metadata.source.externalId
         AlertDialog(
             onDismissRequest = model::acknowledgeFallback,
-            title = { Text("Using Project Gutenberg") },
-            text = { Text("Standard Ebooks was unavailable. Opening ${other.title} (eBook #${other.number}) with its own reading progress.") },
+            title = { Text("Using $provider") },
+            text = { Text("The preferred edition was unavailable. Opening ${other.title} ($edition) with its own reading progress.") },
             confirmButton = { TextButton(onClick = model::acknowledgeFallback) { Text("Continue") } }
         )
     }

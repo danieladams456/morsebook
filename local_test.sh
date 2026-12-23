@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -eu
 
-./gradlew check --continue
+./gradlew check :core:validateCatalog :app:assembleDebug --continue
 ./gradlew :app:testDebugScreenshotTestDefaultTestSuite
 if [[ $(maestro --version) != 2.13.0 ]]; then
     printf 'Use Maestro 2.13.0 for the installed-app journeys.\n' >&2
@@ -91,7 +91,7 @@ reset_app clear
 python3 app/tools/verify_audio_fixture.py build/device-evidence/ae-t.wav \
     > build/device-evidence/audio.txt
 reset_app uninstall
-./gradlew -PdeviceFixtures :app:installDebug
+./gradlew -PdeviceFixtures :app:installDebug :app:verifyDebugCatalog
 python3 app/src/deviceTest/process_loss.py adb "$ANDROID_SERIAL" > build/device-evidence/process-loss.txt
 maestro --device "$ANDROID_SERIAL" test --format junit --output build/maestro.xml \
     --test-output-dir build/maestro-results .maestro/

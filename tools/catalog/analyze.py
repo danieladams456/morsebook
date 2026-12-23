@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 import catalog
 from grouping import fold, group_key, gutenberg, key, preference
 
-GUTENBERG = catalog.DATA.parents[2] / "app/build/gutenberg/pg_catalog.csv.gz"
+GUTENBERG = catalog.DATA.parent / "build/gutenberg/pg_catalog.csv.gz"
 RISKS = {
     "periodical": r"\b(periodicals?|magazine|weekly|monthly)\b",
     "volume": r"\b(vols?|volumes?|parts?|books?)\s+([0-9]+|[ivxlcdm]+)\b",
@@ -66,12 +66,13 @@ def analyze(data, csv_path):
         if len(members) < 2:
             continue
         members.sort(key=preference)
-        if members[0].id.startswith("pg-"):
-            origins["pg_only"] += 1
-        elif members[-1].id.startswith("pg-"):
+        providers = {book.source.type for book in members}
+        if len(providers) > 1:
             origins["mixed"] += 1
-        else:
+        elif catalog.STANDARD_EBOOKS in providers:
             origins["se_only"] += 1
+        else:
+            origins["pg_only"] += 1
         editions = [describe(book) for book in members]
         flags = sorted({flag for e in editions for flag in e["flags"]})
         savings["flagged" if flags else "unflagged"] += len(members) - 1

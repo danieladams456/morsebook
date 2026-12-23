@@ -6,7 +6,7 @@ Use Python 3.11+, [protoc 37.1](https://github.com/protocolbuffers/protobuf/rele
 and the official Python protobuf runtime. Only fetching new OPFs requires an authenticated [GitHub CLI](https://cli.github.com/). Run from the repository root.
 
 ```sh
-cd tools/standardebooks
+cd tools/catalog
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
@@ -37,33 +37,90 @@ python build.py --offline          # replay the two snapshots without network ac
 
 The maintainer command checks the sitemap and reuses records from the tracked
 `standardebooks.pb.gz`. Only new URLs need an OPF from the local cache or
-GitHub. The publisher caches OPFs under `../../app/build/standardebooks/`.
+GitHub. The publisher caches OPFs under `build/standardebooks/`.
 Only the diagnostic CLI writes the sitemap and OPFs in `data/`.
-Commit the updated snapshot with any catalog refresh. Use `--force`
+The tracked snapshot stays unchanged. Use `--force`
 to fetch corrections to existing OPFs and `--allow-removals` after reviewing
 disappearing URLs. CI needs no GitHub credentials.
 
 The online modes download the [Gutenberg CSV](https://www.gutenberg.org/cache/epub/feeds/pg_catalog.csv.gz)
-to `../../app/build/gutenberg/pg_catalog.csv.gz`. Use `--gutenberg FILE` to
+to `build/gutenberg/pg_catalog.csv.gz`. Use `--gutenberg FILE` to
 change that cache location. Offline mode reads it without updating it.
 Only English Text records qualify. Python splits author and subject credits
 on semicolons, collapses whitespace, applies the [#55 rules](../../app/library-decisions.md#edition-grouping-study-55)
 and emits a gzip stream of length-delimited `CatalogEntry` messages. Each
-entry contains every matching `Book` in preference order. Entries sort by
-the preferred title (case-insensitive), breaking ties by preferred edition
-ID. No text or chapters are bundled. Regenerate any older flat index with
-`python build.py --offline` after regenerating the Python bindings.
+entry contains every matching `Book` in non-increasing quality order.
+Provider, URL and numeric ID break ties. The builder sorts entries by the
+first edition’s descending quality, then by its accent- and case-folded title
+and ID. Android preserves that order. No text or chapters are bundled.
 
-The output is `../../app/build/generated/offlineCatalog/catalog.index`.
-Gradle packages this file unchanged. Android expands filenames ending in
-`.gz`, so keep the `.index` extension. Regenerate after cleaning the app.
-To verify repeatability with the same Python, protobuf and zlib versions, run
+After the pre-release field renumbering, regenerate the Python bindings and
+run `python build.py --offline --snapshot standardebooks.pb.gz` to replace
+any older generated snapshot. Rebuild the diagnostic snapshot from the cached
+OPFs in a directory without the old snapshot.
+
+The default build writes `build/catalog.pb.gz`, `build/standardebooks.pb.gz` and
+`build/manifest.json`. The manifest records the SHA-256 and size of the compressed
+catalog, work and edition counts, and a prospective versioned release URL.
+Only publication creates that URL. Offline replay uses the last generated SE
+snapshot when available. Use `--snapshot FILE` to choose a baseline explicitly.
+An alternate `--output FILE` writes only the combined stream.
+
+Gradle stages the stream under `app/build/generated/offlineCatalog/` and adds
+it after Android asset merging, which would otherwise expand gzip files.
+Only the combined catalog enters the app. APK assembly verifies its stored
+ZIP entry against the manifest. To check reproducibility with the same
+Python, protobuf and zlib versions, run
 
 ```sh
 python build.py --offline
-python build.py --offline --output /tmp/repeat.index
-cmp /tmp/repeat.index ../../app/build/generated/offlineCatalog/catalog.index
+python build.py --offline --output /tmp/repeat.pb.gz
+cmp /tmp/repeat.pb.gz build/catalog.pb.gz
 ```
+
+## First catalog release
+
+This is the manual bootstrap for [#61](https://github.com/danieladams456/morsebook/issues/61).
+Ordinary CI temporarily runs `build.py --skip-se-refresh`. Its offline fixtures
+need no network after setup. The first PR with `buf.yaml` establishes the v1
+schema baseline. Subsequent PRs that change the proto directory, Buf configuration
+or CI workflow download the pinned Buf CLI and run `buf breaking` against the
+PR base. The rules protect field names, numbers, types, cardinality, oneof
+membership, enum values and reservations. Retiring a field requires reserving
+its number.
+
+1. Install a GitHub App only on this repository with Contents and Pull requests
+   read/write permissions. Create the `catalog-publication` Actions environment,
+   restrict deployment to `main`, and set environment variable `CATALOG_APP_ID`
+   and environment secret `CATALOG_APP_PRIVATE_KEY` (PEM). Enable release
+   immutability where available. The installation token lets the promotion
+   trigger ordinary PR CI. Never supply it to the validation job.
+2. After merge, dispatch **Bootstrap catalog** on `main` with both inputs off.
+   The refresh uses the job's read-only GitHub token for `gh api graphql`
+   access to public Standard Ebooks OPFs. It fetches both providers, compares
+   all Standard Ebooks records in the two assets, runs the production reader
+   and eight searches, checks the normal and fixture
+   APKs, and runs `.maestro/offline-catalog.yaml` alone on an offline Pixel 6.
+   Review any missing URLs before explicitly allowing removals. The override
+   cannot waive empty inputs or integrity checks.
+3. Dispatch with **publish** enabled to rebuild and repeat all gates. The
+   publisher checks the tested commit, artifact fingerprints and draft asset
+   digests, then publishes `catalog-YYYY.MM.DD.N` without selecting Latest.
+   The first release has no committed counts to compare. Keep its assets
+   indefinitely. Publication alone leaves Android builds unchanged.
+4. The draft on `automation/catalog-update` is PR 2. Add the permanent resolver,
+   remove the temporary refresh and enable scheduled updates there. The
+   bootstrap workflow stops on an existing branch and never force pushes.
+   Only PR 2 should close #61.
+
+If publication succeeds but promotion fails, use the release URL printed
+in Actions. Check for a partially created branch before making any edits.
+Download all three assets into an empty directory, compare the catalog's
+`sha256sum` and byte count with the manifest and check the release asset
+digests. Restore only `catalog/manifest.json` and
+`tools/catalog/standardebooks.pb.gz` on the promotion branch and open the draft
+against main. Preserve any implementation edits. Leave failed drafts and
+occupied tags for maintainer review.
 
 ## Full OPF cache for analysis
 
@@ -132,9 +189,11 @@ URL order with no gzip timestamp. Each record contains
 - the first Dublin Core title, ordered creators as authors, and subjects.
   Missing authors or subjects produce empty lists and are counted in the log
 - a single source with the STANDARD_EBOOKS provider and canonical URL.
-  The publisher sets `Book.quality` to `KNOWN_COVER` when an OPF manifest
-  item declares the `cover-image` property. Missing declarations and Gutenberg
-  CSV records leave quality unset. No artwork is downloaded for ranking.
+  The builder writes a single signed integer `Book.quality` at import.
+  An OPF manifest item declaring `cover-image` scores 60. Other editions,
+  including Gutenberg CSV records, score 40. No artwork is downloaded.
+  The app reads an absent score as zero. Incremental refresh retains existing
+  scores, so use `--force` to re-evaluate Standard Ebooks after scoring changes.
   Chapters and revision are unset. Only the diagnostic analysis reads
   Gutenberg citations from the raw OPFs. They do not determine membership.
 
@@ -158,9 +217,9 @@ rights for the relevant jurisdiction before distributing text or artwork.
 
 ## Offline grouping analysis (#55)
 
-After the Python setup above, run from `tools/standardebooks` with the
+After the Python setup above, run from `tools/catalog` with the
 virtual environment active. The default inputs are `data/standardebooks.pb.gz`,
-the matching `data/opf/` cache and `../../app/build/gutenberg/pg_catalog.csv.gz`.
+the matching `data/opf/` cache and `build/gutenberg/pg_catalog.csv.gz`.
 Use `--data DIR` and `--gutenberg FILE` for other snapshots.
 
 ```sh
