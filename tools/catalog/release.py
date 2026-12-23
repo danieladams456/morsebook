@@ -73,63 +73,26 @@ def verify(directory, allow_removals):
     return pin, hashes, fingerprint
 
 
-def proposal():
-    owner = manifest.REPO.split("/")[0]
-    pulls = api(f"pulls?base=main&head={owner}:{BRANCH}&state=all&sort=created&direction=desc&per_page=1")
-    branch = next((r["object"]["sha"] for r in api(f"git/matching-refs/heads/{BRANCH}")
-                   if r["ref"] == f"refs/heads/{BRANCH}"), None)
-    if not pulls:
-        if branch:
-            raise RuntimeError("Unrecognized promotion branch")
+def promotion_head(main):
+    refs = api(f"git/matching-refs/heads/{BRANCH}")
+    head = next((r["object"]["sha"] for r in refs if r["ref"] == f"refs/heads/{BRANCH}"), None)
+    if not head:
         return None
-    pr = pulls[0]
-    head = pr["head"]["sha"]
-    if (pr["user"]["login"] != BOT or pr["head"]["repo"]["full_name"] != manifest.REPO
-            or (branch != head and (branch or pr["state"] == "open"))):
-        raise RuntimeError("Unexpected promotion author or branch head")
-    number = pr["number"]
-    if branch:
-        commits = api(f"pulls/{number}/commits?per_page=100")
-        files = api(f"pulls/{number}/files?per_page=100")
-        if (not commits or commits[-1]["sha"] != head
-                or any((c["author"] or {}).get("login") != BOT or not c["commit"]["verification"]["verified"]
-                       for c in commits)
-                or not files or any(f["filename"] not in TRACKED or f["status"] not in ("modified", "added")
-                                    for f in files)):
-            raise RuntimeError("Unexpected promotion edits. Inspect the branch before retrying")
-    # Read the proposed pin as data only. Never use it as the refresh baseline.
-    content = api(f"contents/{PIN}?ref={head}")["content"]
-    digest = manifest.validate(json.loads(base64.b64decode(content)))["sha256"]
-    return dict(number=number, head=head, branch=branch, digest=digest,
-                body=pr["body"] or "", title=pr["title"],
-                open=pr["state"] == "open", merged=bool(pr["merged_at"]))
 
-
-def decision(digest, current, previous, scheduled):
-    pending = previous and previous["open"]
-    if digest == current:
-        return "obsolete" if pending and previous["digest"] != digest else "unchanged"
-    if previous and digest == previous["digest"]:
-        if pending:
-            return "pending"
-        if scheduled and not previous["merged"]:
-            return "rejected"
-    return "publish"
-
-
-def fingerprint_state(previous):
-    return hashlib.sha256(json.dumps(previous, sort_keys=True).encode()).hexdigest()
+    # Only replace a single signed data commit based on main (possibly already merged).
+    commit = api(f"commits/{head}")
+    if ((commit["author"] or {}).get("login") != BOT or not commit["commit"]["verification"]["verified"]
+            or len(commit["parents"]) != 1 or not commit["files"]
+            or any(f["filename"] not in TRACKED or f["status"] not in ("modified", "added")
+                   for f in commit["files"])
+            or api(f"compare/{main}...{head}")["ahead_by"] > 1):
+        raise RuntimeError("Unexpected promotion edits. Inspect the branch before retrying")
+    return head
 
 
 def check_main(sha):
     if api("git/ref/heads/main")["object"]["sha"] != sha:
         raise RuntimeError("main changed. Rebuild from the new commit")
-
-
-def check_state(sha, previous):
-    check_main(sha)
-    if previous != proposal():
-        raise RuntimeError("Promotion changed. Rebuild before writing")
 
 
 def comparison(current, pin):
@@ -143,35 +106,42 @@ def comparison(current, pin):
     return "\n".join(rows)
 
 
-def retire_branch(head):
-    # Only delete a completed PR's exact head. The REST delete-ref endpoint lacks a lease.
+def update_branch(main, expected, new=""):
     ref = f"refs/heads/{BRANCH}"
-    subprocess.run(["git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
-                    "push", f"--force-with-lease={ref}:{head}", f"https://github.com/{manifest.REPO}.git",
-                    f":{ref}"], check=True)
+    remote = f"https://github.com/{manifest.REPO}.git"
+    git = ["git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"]
+    if new:
+        # The signed commit was created by the App on GitHub.
+        subprocess.run([*git, "fetch", "--no-tags", remote, new], check=True)
+    check_main(main)
+    subprocess.run([*git, "push", f"--force-with-lease={ref}:{expected or ''}", remote, f"{new}:{ref}"],
+                   check=True)
 
 
-def publish(directory, sha, run, override, expected, expected_state, scheduled):
+def update_pr(head, title, body):
+    owner = manifest.REPO.split("/")[0]
+    pulls = api(f"pulls?base=main&head={owner}:{BRANCH}&state=open")
+    if not pulls:
+        return api("pulls", "POST", title=title, base="main", head=BRANCH, body=body)
+    pr = pulls[0]
+    if (pr["user"]["login"] != BOT or pr["head"]["repo"]["full_name"] != manifest.REPO
+            or pr["head"]["sha"] != head):
+        raise RuntimeError("Unexpected promotion PR. Review the published release")
+    return api(f"pulls/{pr['number']}", "PATCH", title=title, body=body)
+
+
+def publish(directory, sha, run, override, expected):
     pin, hashes, fingerprint = verify(directory, override)
     if fingerprint != expected:
         raise ValueError("Validated release files changed")
     current = json.loads(PIN.read_text())
-    previous = proposal()
-    if fingerprint_state(previous) != expected_state:
-        raise RuntimeError("Promotion changed during validation")
-    action = decision(pin["sha256"], current["sha256"], previous, scheduled)
     check_main(sha)
-    if action == "obsolete":
-        number = previous["number"]
-        message = f"Refresh returned to the main catalog in [this run]({run}). Do not merge this proposal."
-        print(message)
-        if not previous["title"].startswith("Obsolete catalog proposal"):
-            api(f"pulls/{number}", "PATCH", title="Obsolete catalog proposal — review before merging",
-                body=message + "\n\n" + previous["body"])
+    head = promotion_head(sha)
+    if pin["sha256"] == current["sha256"]:
+        if head:
+            update_branch(sha, head)
         return
-    if action != "publish":
-        return
-    pending = previous and previous["open"]
+
     tag = "catalog-" + pin["version"]
     if any(ref["ref"] == f"refs/tags/{tag}" for ref in api(f"git/matching-refs/tags/{tag}")):
         raise RuntimeError(f"Tag collision: {tag}")
@@ -191,36 +161,24 @@ def publish(directory, sha, run, override, expected, expected_state, scheduled):
     if len(assets) != len(FILES) or {a["name"]: a["digest"] for a in assets} != {
             name: "sha256:" + digest for name, digest in hashes.items()}:
         raise ValueError("Draft assets differ from tested files")
-    check_state(sha, previous)
+    check_main(sha)
     # Creating a ref fails atomically on collision. Never retarget an existing tag.
     api("git/refs", "POST", ref=f"refs/tags/{tag}", sha=sha)
     release = api(endpoint, "PATCH", draft=False, make_latest="false")
     print("Published", release["html_url"], flush=True)
-    check_state(sha, previous)
+    check_main(sha)
     tree = []
     for path in TRACKED:
         content = base64.b64encode((directory / Path(path).name).read_bytes()).decode()
         blob = api("git/blobs", "POST", encoding="base64", content=content)
         tree.append(dict(path=path, type="blob", mode="100644", sha=blob["sha"]))
-    parent = previous["head"] if pending else sha
-    base = api(f"git/commits/{parent}")["tree"]["sha"]
+    base = api(f"git/commits/{sha}")["tree"]["sha"]
     updated = api("git/trees", "POST", base_tree=base, tree=tree)
     title = f"Promote catalog {pin['version']}"
-    commit = api("git/commits", "POST", message=title, tree=updated["sha"], parents=[parent])
-    check_state(sha, previous)
+    commit = api("git/commits", "POST", message=title, tree=updated["sha"], parents=[sha])
+    update_branch(sha, head, commit["sha"])
     body = f"[Catalog release]({release['html_url']}) · {notes}\n\n{comparison(current, pin)}"
-    if pending:
-        api(f"git/refs/heads/{BRANCH}", "PATCH", sha=commit["sha"], force=False)
-        number = previous["number"]
-        pr = api(f"pulls/{number}")
-        if pr["state"] != "open" or pr["head"]["sha"] != commit["sha"]:
-            raise RuntimeError("Promotion changed during update. Review the published release")
-        result = api(f"pulls/{number}", "PATCH", title=title, body=body)
-    else:
-        if previous and previous["branch"]:
-            retire_branch(previous["branch"])
-        api("git/refs", "POST", ref=f"refs/heads/{BRANCH}", sha=commit["sha"])
-        result = api("pulls", "POST", title=title, base="main", head=BRANCH, body=body)
+    result = update_pr(commit["sha"], title, body)
     print(result["html_url"])
 
 
@@ -239,12 +197,9 @@ if __name__ == "__main__":
         from build import verify_snapshot
         verify_snapshot(BUILD / "standardebooks.pb.gz", BUILD / "catalog.pb.gz")
         pin, _, fingerprint = verify(BUILD, override)
-        previous = proposal()
-        action = decision(pin["sha256"], json.loads(PIN.read_text())["sha256"], previous, scheduled)
-        print(f"action={action}")
+        changed = pin["sha256"] != json.loads(PIN.read_text())["sha256"]
+        print("action=publish" if changed else "action=unchanged")
         print(f"fingerprint={fingerprint}")
-        print(f"state={fingerprint_state(previous)}")
     else:
         run = f"https://github.com/{manifest.REPO}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
-        publish(BUILD, os.environ["GITHUB_SHA"], run, override, os.environ["FINGERPRINT"],
-                os.environ["PROPOSAL_STATE"], scheduled)
+        publish(BUILD, os.environ["GITHUB_SHA"], run, override, os.environ["FINGERPRINT"])

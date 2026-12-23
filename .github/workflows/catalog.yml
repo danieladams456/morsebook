@@ -16,7 +16,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read
 
 concurrency:
   group: catalog-publication
@@ -45,8 +44,6 @@ jobs:
     timeout-minutes: 60
     outputs:
       fingerprint: ${{ steps.files.outputs.fingerprint }}
-      state: ${{ steps.files.outputs.state }}
-      action: ${{ steps.files.outputs.action }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -67,8 +64,6 @@ jobs:
           python tools/catalog/build.py --version "$version" "${args[@]}"
       - id: files
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           python tools/catalog/release.py verify | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
           echo "Removal override $ALLOW_REMOVALS" >> "$GITHUB_STEP_SUMMARY"
@@ -92,7 +87,7 @@ jobs:
         if: steps.files.outputs.action == 'publish'
         run: bash .github/scripts/maestro.sh .maestro/offline-catalog.yaml
       - uses: actions/upload-artifact@v4
-        if: (github.event_name == 'schedule' || inputs.publish) && (steps.files.outputs.action == 'publish' || steps.files.outputs.action == 'obsolete')
+        if: github.event_name == 'schedule' || inputs.publish
         with:
           name: validated-catalog
           if-no-files-found: error
@@ -103,9 +98,7 @@ jobs:
 
   publish:
     needs: validate
-    if: >-
-      (github.event_name == 'schedule' || inputs.publish) &&
-      (needs.validate.outputs.action == 'publish' || needs.validate.outputs.action == 'obsolete')
+    if: github.event_name == 'schedule' || inputs.publish
     runs-on: ubuntu-24.04
     environment: catalog-publication
     steps:
@@ -127,6 +120,5 @@ jobs:
       - name: Publish and reconcile promotion
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          PROPOSAL_STATE: ${{ needs.validate.outputs.state }}
           FINGERPRINT: ${{ needs.validate.outputs.fingerprint }}
         run: python3 tools/catalog/release.py publish

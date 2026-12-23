@@ -120,18 +120,19 @@ its number.
    `catalog/manifest.json` and, when changed, `tools/catalog/standardebooks.pb.gz`
    should appear. Squash-merge after full CI passes. There is no automatic merge.
 
-A new proposal starts at the tested main commit. While its PR is open, the
-publisher appends signed bot commits and updates the comparison in place.
-A digest already on main or pending needs no publication. If the refresh
-returns to main, review and close the obsolete proposal. Closing a PR without
-merging rejects that digest on subsequent scheduled runs. A manual publication
-can propose it again.
+Only the catalog digest on the tested main commit determines whether to publish.
+If it matches, the publisher removes the automation branch if present and
+publishes nothing. Otherwise it publishes a new version, even if an identical
+catalog is pending or a maintainer closed an earlier proposal. Dry runs leave
+releases, branches and PRs untouched.
 
-After merge or closure, the next promotion starts fresh. If the old branch
-still exists, the publisher verifies its bot commits and changed paths and
-deletes it only at the expected commit. A changed main, unexpected branch,
-human commit or branch race stops publication or promotion. Inspect the run
-and branch before retrying. Keep manual recovery changes on a separate branch.
+Reserve `automation/catalog-update` for the publication App and allow it to
+force-push and delete that branch. Each promotion replaces the branch with
+one signed data commit based on the tested main, then updates the open PR or
+creates one. The publisher checks the existing commit and paths and uses
+an explicit Git lease to guard against concurrent edits. If main changes
+during publication or a branch check fails, inspect the run before retrying.
+Keep manual recovery changes on a separate branch.
 
 Before validation, the workflow compares the candidate to the committed baseline.
 It then runs the following from the root of a **disposable checkout** with a

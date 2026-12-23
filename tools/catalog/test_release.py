@@ -1,4 +1,4 @@
-import base64
+import subprocess
 from datetime import date
 import gzip
 import json
@@ -24,7 +24,8 @@ class ReleaseTest(unittest.TestCase):
         self.enterContext(patch.object(release, "PIN", baseline))
         baseline.write_text(json.dumps(dict(self.pin, sha256="a" * 64)))
         self.previous = []
-        self.proposed = dict(self.pin, sha256="b" * 64)
+        self.ahead = 1
+        self.pr_queries = []
         self.author = release.BOT
         self.paths = release.TRACKED
         _, self.hashes, self.fingerprint = release.verify(self.directory, False)
@@ -32,21 +33,19 @@ class ReleaseTest(unittest.TestCase):
         self.refs = {}
         self.main = "tested"
         self.enterContext(patch("release.api", side_effect=self.fake_api))
-        self.upload = self.enterContext(patch("release.subprocess.run"))
+        self.command = self.enterContext(patch("release.subprocess.run"))
 
     def fake_api(self, path, method="GET", **body):
         if method != "GET":
             self.writes.append((path, body))
         if path.startswith("pulls?"):
+            self.pr_queries.append(path)
             return self.previous
-        if path.startswith("pulls/64/commits"):
-            return [dict(sha="old", author=dict(login=self.author), commit=dict(verification=dict(verified=True)))]
-        if path.startswith("pulls/64/files"):
-            return [dict(filename=name, status="modified") for name in self.paths]
-        if path.startswith("contents/"):
-            return dict(content=base64.b64encode(json.dumps(self.proposed).encode()))
-        if path == "pulls/64" and method == "GET":
-            return dict(state="open", head=dict(sha="new"))
+        if path == "commits/old":
+            return dict(author=dict(login=self.author), commit=dict(verification=dict(verified=True)),
+                        parents=[dict(sha="base")], files=[dict(filename=name, status="modified") for name in self.paths])
+        if path == "compare/tested...old":
+            return dict(ahead_by=self.ahead)
         if path.startswith("git/matching-refs/"):
             return self.refs.get(path, [])
         if path == "git/ref/heads/main":
@@ -59,22 +58,17 @@ class ReleaseTest(unittest.TestCase):
             return {"tree": {"sha": "base"}}
         return dict(sha="new", html_url="https://github.com/test")
 
-    def setup_pr(self, state="open", merged=False):
-        self.previous = [dict(user=dict(login=release.BOT), head=dict(sha="old", repo=dict(full_name=manifest.REPO)),
-                              number=64, state=state, title="Promote catalog", body="Original release",
-                              merged_at="date" if merged else None)]
+    def setup_branch(self):
         self.refs["git/matching-refs/heads/" + release.BRANCH] = [
             {"ref": "refs/heads/" + release.BRANCH, "object": {"sha": "old"}}]
 
-    def publish(self, scheduled=False, expected=None):
-        if expected is None:
-            expected = release.fingerprint_state(release.proposal())
-        release.publish(self.directory, "tested", "run", False, self.fingerprint, expected, scheduled)
+    def publish(self):
+        release.publish(self.directory, "tested", "run", False, self.fingerprint)
 
     def test_publish_tested_files_then_open_pr_from_main(self):
         self.publish()
-        self.assertEqual(self.upload.call_count, 3)
-        draft, tag, publication, *_, branch, pr = self.writes
+        self.assertEqual(self.command.call_count, 5)
+        draft, tag, publication, *_, pr = self.writes
         self.assertTrue(draft[1]["draft"])
         self.assertEqual(draft[1]["target_commitish"], "tested")
         self.assertEqual(tag, ("git/refs", dict(ref="refs/tags/catalog-2026.12.21.1", sha="tested")))
@@ -82,7 +76,8 @@ class ReleaseTest(unittest.TestCase):
         tree = dict(self.writes)["git/trees"]
         self.assertEqual([e["path"] for e in tree["tree"]],
                          ["catalog/manifest.json", "tools/catalog/standardebooks.pb.gz"])
-        self.assertEqual(branch[1]["ref"], "refs/heads/automation/catalog-update")
+        self.assertIn("--force-with-lease=refs/heads/automation/catalog-update:", self.command.call_args.args[0])
+        self.assertEqual(pr[1]["head"], release.BRANCH)
         self.assertFalse(pr[1].get("draft", False))
         self.assertIn("Current main", pr[1]["body"])
         self.assertIn(self.pin["sha256"], pr[1]["body"])
@@ -91,22 +86,21 @@ class ReleaseTest(unittest.TestCase):
         self.refs[f"git/matching-refs/heads/{release.BRANCH}"] = [
             {"ref": f"refs/heads/{release.BRANCH}-backup"}
         ]
-        release.check_state("tested", None)
+        self.assertIsNone(release.promotion_head("tested"))
 
-    def test_collision_or_existing_branch_stops_before_writing(self):
+    def test_tag_collision_stops_before_writing(self):
         day = "2026.12.21"
         tag = "catalog-" + day + ".1"
         self.assertEqual(release.next_version(day, {tag}), day + ".2")
-        for ref in ["tags/" + tag, "heads/" + release.BRANCH]:
-            self.refs = {"git/matching-refs/" + ref: [{"ref": "refs/" + ref, "object": {"sha": "other"}}]}
-            with self.assertRaises(RuntimeError):
-                self.publish()
+        self.refs["git/matching-refs/tags/" + tag] = [{"ref": "refs/tags/" + tag}]
+        with self.assertRaisesRegex(RuntimeError, "Tag collision"):
+            self.publish()
         self.assertFalse(self.writes)
 
     def test_main_advances_during_upload(self):
         def advance(*args, **kwargs):
             self.main = "new-baseline"
-        self.upload.side_effect = advance
+        self.command.side_effect = advance
         with self.assertRaisesRegex(RuntimeError, "main changed"):
             self.publish()
         self.assertEqual([path for path, _ in self.writes], ["releases"])
@@ -157,73 +151,58 @@ class ReleaseTest(unittest.TestCase):
         for day in ("2026-12-28", "2027-01-11", "2027-01-25", "2027-02-08"):
             self.assertFalse(release.due(date.fromisoformat(day)))
 
-    def test_append_superseding_commit_and_update_existing_pr(self):
-        self.setup_pr()
-        self.publish(scheduled=True)
+    def test_replace_pending_branch_from_main_then_update_pr(self):
+        self.setup_branch()
+        self.previous = [dict(user=dict(login=release.BOT), number=64,
+                              head=dict(sha="new", repo=dict(full_name=manifest.REPO)))]
+        self.publish()
         writes = dict(self.writes)
-        self.assertEqual(writes["git/commits"]["parents"], ["old"])
-        self.assertEqual(writes["git/refs/heads/" + release.BRANCH], dict(sha="new", force=False))
+        self.assertEqual(writes["git/commits"]["parents"], ["tested"])
+        self.assertIn("releases", writes)
+        self.assertIn("--force-with-lease=refs/heads/automation/catalog-update:old", self.command.call_args.args[0])
+        self.assertEqual(self.command.call_args.args[0][-1], "new:refs/heads/automation/catalog-update")
         self.assertIn("2026.12.21.1", writes["pulls/64"]["title"])
         self.assertIn("Current main", writes["pulls/64"]["body"])
         self.assertNotIn("pulls", writes)
 
-    def test_unchanged_or_pending_digest_never_publishes(self):
-        self.setup_pr()
-        self.proposed = self.pin
+    def test_no_open_pr_creates_fresh_proposal_without_checking_history(self):
+        self.setup_branch()
         self.publish()
-        self.previous = []
-        self.refs = {}
+        self.assertIn("pulls", dict(self.writes))
+        self.assertEqual(len(self.pr_queries), 1)
+        self.assertIn("state=open", self.pr_queries[0])
+
+    def test_return_to_main_deletes_only_existing_bot_branch(self):
         release.PIN.write_text(json.dumps(self.pin))
         self.publish()
+        self.command.assert_not_called()
+        self.setup_branch()
+        self.publish()
+        self.command.assert_called_once()
+        push = self.command.call_args.args[0]
+        self.assertIn("--force-with-lease=refs/heads/automation/catalog-update:old", push)
+        self.assertEqual(push[-1], ":refs/heads/automation/catalog-update")
         self.assertFalse(self.writes)
+        self.assertFalse(self.pr_queries)
 
-    def test_return_to_main_flags_obsolete_proposal_without_release(self):
-        self.setup_pr()
+    def test_unexpected_branch_stops_replacement_and_cleanup(self):
+        self.setup_branch()
+        for attr, value in [("author", "maintainer"), ("paths", ["app/build.gradle.kts"]), ("ahead", 2)]:
+            with patch.object(self, attr, value), self.assertRaisesRegex(RuntimeError, "Unexpected"):
+                self.publish()
         release.PIN.write_text(json.dumps(self.pin))
-        self.publish()
-        self.assertEqual([path for path, _ in self.writes], ["pulls/64"])
-        self.assertIn("Obsolete", self.writes[0][1]["title"])
-        self.assertIn("Original release", self.writes[0][1]["body"])
-
-    def test_closed_digest_skipped_on_schedule_but_manual_can_retry(self):
-        self.setup_pr("closed")
-        self.proposed = self.pin
-        self.publish(scheduled=True)
-        self.assertFalse(self.writes)
-        self.publish()
-        self.assertEqual(dict(self.writes)["git/commits"]["parents"], ["tested"])
-        self.assertIn("pulls", dict(self.writes))
-        self.assertIn("--force-with-lease=refs/heads/automation/catalog-update:old", self.upload.call_args.args[0])
-
-    def test_merged_branch_deleted_by_github_needs_no_cleanup(self):
-        self.setup_pr("closed", merged=True)
-        self.refs = {}
-        self.publish(scheduled=True)
-        self.assertEqual(self.upload.call_count, 3)
-        self.assertIn("pulls", dict(self.writes))
-
-    def test_human_commits_unexpected_files_and_branch_races_stop_writes(self):
-        self.setup_pr()
-        expected = release.fingerprint_state(release.proposal())
         self.author = "maintainer"
         with self.assertRaisesRegex(RuntimeError, "Unexpected"):
-            self.publish(expected=expected)
-        self.author = release.BOT
-        self.paths = ["app/build.gradle.kts"]
-        with self.assertRaisesRegex(RuntimeError, "Unexpected"):
-            self.publish(expected=expected)
-        self.paths = release.TRACKED
-        self.setup_pr("closed")
-        with self.assertRaisesRegex(RuntimeError, "changed during validation"):
-            self.publish(expected=expected)
-        self.refs["git/matching-refs/heads/" + release.BRANCH][0]["object"]["sha"] = "race"
-        with self.assertRaisesRegex(RuntimeError, "head"):
-            self.publish(expected=expected)
-        self.assertFalse(self.writes)
-
-    def test_proposal_changes_during_upload_stop_before_publishing(self):
-        self.setup_pr()
-        self.upload.side_effect = lambda *args, **kwargs: self.setup_pr("closed")
-        with self.assertRaisesRegex(RuntimeError, "Promotion changed"):
             self.publish()
-        self.assertEqual([path for path, _ in self.writes], ["releases"])
+        self.assertFalse(self.writes)
+        self.command.assert_not_called()
+
+    def test_failed_lease_stops_before_pr_lookup(self):
+        def race(command, **kwargs):
+            if "push" in command:
+                raise subprocess.CalledProcessError(1, command)
+        self.setup_branch()
+        self.command.side_effect = race
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.publish()
+        self.assertFalse(self.pr_queries)
