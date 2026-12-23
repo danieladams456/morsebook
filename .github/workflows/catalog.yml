@@ -85,10 +85,10 @@ jobs:
         with:
           name: validated-catalog
           path: tools/catalog/build
-      - uses: actions/create-github-app-token@v2
+      - uses: actions/create-github-app-token@v3
         id: app
         with:
-          app-id: ${{ vars.CATALOG_APP_ID }}
+          client-id: ${{ vars.CATALOG_APP_CLIENT_ID }}
           private-key: ${{ secrets.CATALOG_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write

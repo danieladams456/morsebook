@@ -91,8 +91,9 @@ its number.
 
 1. Install a GitHub App only on this repository with Contents and Pull requests
    read/write permissions. Create the `catalog-publication` Actions environment,
-   restrict deployment to `main`, and set environment variable `CATALOG_APP_ID`
-   and environment secret `CATALOG_APP_PRIVATE_KEY` (PEM). Enable release
+   restrict deployment to `main`, and set environment variable
+   `CATALOG_APP_CLIENT_ID` to the app's **Client ID** from its General settings.
+   Set environment secret `CATALOG_APP_PRIVATE_KEY` to the PEM. Enable release
    immutability where available. The installation token lets the promotion
    trigger ordinary PR CI. Never supply it to the validation job.
 2. After merge, dispatch **Bootstrap catalog** on `main` with both inputs off.
