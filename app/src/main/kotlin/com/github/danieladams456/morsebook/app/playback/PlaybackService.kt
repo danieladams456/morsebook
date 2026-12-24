@@ -95,11 +95,21 @@ class PlaybackRuntime internal constructor(
         }
     }
 
-    // Commands received during service-first recovery keep their order without blocking the worker.
-    private val deferredCommands = ArrayDeque<() -> Unit>()
-    private var restored = false
-    private fun execute(command: () -> Unit) {
-        worker.execute { if (restored) command() else deferredCommands.addLast(command) }
+    // Submit each command as its own worker task. A failed command cannot fail recovery
+    // or prevent later commands from running. Serialize submission across the startup boundary.
+    private val deferredCommands = ArrayDeque<Runnable>()
+    private var recoverySucceeded: Boolean? = null
+
+    @Synchronized
+    private fun execute(rejected: () -> Unit = {}, command: () -> Unit) {
+        val task = Runnable { if (recoverySucceeded == true) command() else rejected() }
+        if (recoverySucceeded == null) deferredCommands.addLast(task) else worker.execute(task)
+    }
+
+    @Synchronized
+    private fun finishRecovery(success: Boolean) {
+        recoverySucceeded = success
+        while (deferredCommands.isNotEmpty()) worker.execute(deferredCommands.removeFirst())
     }
 
     @Volatile private var reserved: String? = null
@@ -126,13 +136,13 @@ class PlaybackRuntime internal constructor(
         repaired = { snapshot -> worker.execute { controller.restoreRepaired(snapshot) } }
     ) { history ->
         val options = settings.load()
-        withContext(playbackDispatcher) {
-            controller.restore(history, settings = options)
-            restored = true
-            while (deferredCommands.isNotEmpty()) deferredCommands.removeFirst()()
-        }
+        withContext(playbackDispatcher) { controller.restore(history, settings = options) }
     }
     internal val ready get() = coordinator.ready
+
+    init {
+        ready.invokeOnCompletion { failure -> finishRecovery(failure == null) }
+    }
 
     internal fun focusLost(focus: android.media.AudioFocusRequest? = null) {
         worker.execute { if (focus == null || audio.owns(focus)) controller.pause() }
@@ -219,12 +229,15 @@ class PlaybackRuntime internal constructor(
     @Synchronized
     override fun seek(chapter: ChapterKey, sourceOffset: Int): Long {
         val id = ++nextSeekId
-        execute { if (available(chapter.book)) tickSession = controller.seek(chapter, sourceOffset, id) }
+        execute {
+            if (available(chapter.book)) tickSession = controller.seek(chapter, sourceOffset, id)
+            else controller.completeSeek(id)
+        }
         return id
     }
 
     fun start(ticket: Long, chapter: ChapterKey?, owner: PlaybackService, stopped: () -> Unit) {
-        execute {
+        execute(rejected = stopped) {
             // A notification Play has no chapter. Restoration runs first on this worker.
             val selected = controller.state.selected
             if (request.get() != ticket || selected == null || !available(selected.book) || (chapter != null && selected != chapter)) {

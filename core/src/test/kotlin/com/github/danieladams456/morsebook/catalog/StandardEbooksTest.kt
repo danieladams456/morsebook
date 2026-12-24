@@ -35,6 +35,13 @@ class StandardEbooksTest {
         }
     }.toByteArray().inputStream()
 
+    @Test fun malformedUtf8ZipEntryNameIsAnInvalidEpub() {
+        val bytes = epub().readBytes()
+        // The first ZIP local file header is 30 bytes, followed by the UTF-8 filename.
+        bytes[30] = 0xff.toByte()
+        assertFailsWith<InvalidEpub> { readStandardEbook(bytes.inputStream(), url) }
+    }
+
     @Test fun followsSpineAndPreservesVerseAndNestedHeadings() {
         val result = readStandardEbook(epub(), url)
         assertEquals("2026-01-01T00:00:00Z", result.revision)

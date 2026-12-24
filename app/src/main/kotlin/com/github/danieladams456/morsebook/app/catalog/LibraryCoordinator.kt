@@ -40,12 +40,13 @@ internal class LibraryCoordinator(
     private val mutations = Mutex()
 
     val ready = CoroutineScope(Dispatchers.IO).async {
+        val installed = library
         try {
-            library.finishPendingDeletes(clearHistory)
+            installed.finishPendingDeletes(clearHistory)
         } catch (failure: Exception) {
             Log.w("LibraryCoordinator", "Couldn’t finish pending book deletion", failure)
         }
-        restore(library)
+        restore(installed)
     }
 
     private suspend fun <T> mutate(id: String, deleting: Boolean = false, operation: () -> T): T {
@@ -107,10 +108,10 @@ internal class LibraryCoordinator(
                 val imported = try {
                     importer.importBook(entry.metadata)
                 } catch (failure: IOException) {
-                    if (repairing || !candidates.hasNext()) throw failure
+                    if (!candidates.hasNext()) throw failure
                     continue
                 } catch (failure: ConversionFailure) {
-                    if (repairing || !candidates.hasNext()) throw failure
+                    if (!candidates.hasNext()) throw failure
                     continue
                 }
                 currentCoroutineContext().ensureActive()

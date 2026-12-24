@@ -45,8 +45,9 @@ returns a `CatalogEdition` for repair. Only acquisition I/O errors and declared
 conversion failures allow the coordinator to try remaining supported editions in file
 order, even across editions from the same provider. Disclose a switch before
 opening the alternative with its own ID, installed text and progress. Cancellation,
-storage failures, programming errors and explicit repairs never switch editions. With no usable
-alternative the listener can retry.
+storage failures, programming errors and explicit repairs never switch editions.
+If a damaged copy turns up among the alternatives and its download fails, keep
+trying the remaining editions. Choosing **Repair book** targets only that copy.
 
 The source identifies the provider and its download identifier.
 Only the offline study reads Gutenberg citations. Standard Ebooks

@@ -59,6 +59,29 @@ class LocalLibraryTest {
         assertEquals(result.id, library.books.value.single().id)
     }
 
+    @Test fun damagedFallbackCanFailWithoutPreventingNextEditionButExplicitRepairStaysExact() = runBlocking {
+        val directory = temp.newFolder()
+        LocalLibrary(directory).addGutenberg(entry) { "Old." }
+        assertTrue(directory.resolve("${entry.id}/1.txt").delete())
+        val library = LocalLibrary(directory)
+        val coordinator = LibraryCoordinator(library)
+        val first = catalogBook(21, "Alice", "Carroll", "").metadata
+        val last = standardEntry().metadata
+        val group = CatalogBook(first, listOf(first, entry.metadata, last))
+        val attempts = mutableListOf<String>()
+        val importer = BookImporter { book ->
+            attempts += book.id
+            if (book.id != last.id) throw java.io.IOException("Offline")
+            fixtureImporter().importBook(book)
+        }
+        assertEquals(last.id, coordinator.openOrAdd(group, importer).id)
+        assertEquals(listOf(first.id, entry.id, last.id), attempts)
+        assertTrue(entry.id in library.unavailableTitles.value)
+        attempts.clear()
+        assertFailsWith<java.io.IOException> { coordinator.openOrAdd(entry.preferred, importer) }
+        assertEquals(listOf(entry.id), attempts)
+    }
+
     @Test fun cancellationAndStorageFailuresStopFallback() = runBlocking {
         val folder = temp.newFolder()
         val library = LocalLibrary(folder)

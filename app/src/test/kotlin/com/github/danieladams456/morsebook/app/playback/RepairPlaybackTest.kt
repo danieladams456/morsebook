@@ -1,6 +1,9 @@
 package com.github.danieladams456.morsebook.app.playback
 
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.flow.flow
 import com.github.danieladams456.morsebook.app.catalog.*
 import com.github.danieladams456.morsebook.app.data.PlaybackSettings
 import com.github.danieladams456.morsebook.app.data.playbackSettingsStore
@@ -183,6 +186,79 @@ class RepairPlaybackTest {
         assertEquals(Phase.Paused, runtime.state.value.phase)
         assertEquals(6, runtime.state.value.bookmarks[key])
         assertTrue(target.exists())
+    }
+
+    @Test fun failedStartupRejectsQueuedAndLaterStarts() = runBlocking {
+        val release = CompletableDeferred<Unit>()
+        val failingStore = object : DataStore<Preferences> by app.store {
+            override val data = flow<Preferences> {
+                release.await()
+                error("Settings unavailable")
+            }
+        }
+        val runtime = PlaybackRuntime(app, worker, PlaybackSettings(failingStore))
+        val owner = PlaybackService()
+        val queued = CountDownLatch(1)
+        runtime.start(runtime.nextRequest(), key, owner) { queued.countDown() }
+        release.complete(Unit)
+        assertFailsWith<IllegalStateException> { runtime.ready.await() }
+        assertTrue(queued.await(5, TimeUnit.SECONDS))
+        val later = CountDownLatch(1)
+        runtime.start(runtime.nextRequest(), key, owner) { later.countDown() }
+        assertTrue(later.await(5, TimeUnit.SECONDS))
+        assertEquals(Phase.Paused, runtime.state.value.phase)
+    }
+
+    @Test fun queuedPlayFocusFailureStillAllowsStartupAndFollowingCommands() = runBlocking {
+        seed()
+        val release = CountDownLatch(1)
+        worker.execute { release.await() }
+        val audio = object : AudioDevice {
+            override fun acquireFocus(): Boolean = error("Focus unavailable")
+            override fun abandonFocus() = Unit
+            override fun open(): PcmOutput = error("Unexpected audio")
+        }
+        val runtime = PlaybackRuntime(app, worker, PlaybackSettings(app.store), audio)
+        val stopped = CountDownLatch(1)
+        var failure: StartupError? = null
+        runtime.start(runtime.nextRequest(), key, PlaybackService()) {
+            failure = runtime.state.value.startupError
+            stopped.countDown()
+        }
+        runtime.seek(key, 0)
+        release.countDown()
+        runtime.ready.await()
+        assertTrue(stopped.await(5, TimeUnit.SECONDS))
+        drain()
+        assertEquals(StartupError.PlaybackFailed, failure)
+        assertEquals(Phase.Paused, runtime.state.value.phase)
+        assertEquals(0, runtime.state.value.bookmarks[key])
+    }
+
+    @Test fun reservedSeekCompletesWithoutChangingTheBookmark() = runBlocking {
+        seed()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val runtime = PlaybackRuntime(app, worker, PlaybackSettings(app.store), clearHistory = {
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            throw java.io.IOException("Rollback")
+        })
+        runtime.ready.await()
+        val deletion = async(Dispatchers.IO) {
+            assertFailsWith<java.io.IOException> { runtime.coordinator.deleteBook(entry.id) }
+        }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val seek = runtime.seek(key, 0)
+            drain()
+            assertEquals(seek, runtime.state.value.completedSeekId)
+            assertEquals(6, runtime.state.value.bookmarks[key])
+        } finally {
+            release.countDown()
+        }
+        deletion.await()
+        assertEquals(6, runtime.state.value.bookmarks[key])
     }
 
     @Test fun startupFinishesInterruptedDeletionBeforeRestoringSelection() = runBlocking {

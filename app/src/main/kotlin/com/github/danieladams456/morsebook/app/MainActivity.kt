@@ -53,12 +53,22 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState?.takeIf { it.getString(PROCESS_KEY) == processId })
         val app = application as MorseApplication
         setContent {
-            val library by produceState<LibraryCoordinator?>(null) {
-                app.coordinator.ready.await()
-                value = app.coordinator
+            val library by produceState<Result<LibraryCoordinator>?>(null) {
+                value = try {
+                    app.coordinator.ready.await()
+                    Result.success(app.coordinator)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    android.util.Log.e("Library", "Library recovery failed", failure)
+                    Result.failure(failure)
+                }
             }
-            val installed = library ?: run {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            val installed = library?.getOrNull() ?: run {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    if (library == null) CircularProgressIndicator()
+                    else Text("Couldn’t open your library. Restart the app to try again.")
+                }
                 return@setContent
             }
             val books by installed.books.collectAsState()

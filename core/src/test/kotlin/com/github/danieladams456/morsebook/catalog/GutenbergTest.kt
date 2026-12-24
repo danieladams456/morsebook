@@ -143,6 +143,15 @@ class GutenbergTest {
         assertEquals(listOf(NormalizedChapter("Book", "Story.")), GutenbergBookNormalizer().normalize(raw, "Book"))
     }
 
+    @Test fun literalHtmlTagsInAnEnvelopedBookRemainReadable() {
+        val normalizer = GutenbergBookNormalizer()
+        val body = "The <html> tag contains <head> and <body>."
+        val text = "*** START OF THE PROJECT GUTENBERG EBOOK Guide ***\n$body\n" +
+            "*** END OF THE PROJECT GUTENBERG EBOOK Guide ***"
+        assertTrue(normalizer.hasEnvelope(text))
+        assertEquals(body, normalizer.normalize(text, "Guide").single().text)
+    }
+
     @Test fun envelopeAndBodyRecognizeTheSameIndentedCrLfMarkersAfterBom() {
         val normalizer = GutenbergBookNormalizer()
         val text = "\uFEFF  *** START OF THE PROJECT GUTENBERG EBOOK Verse ***\r\n" +

@@ -3,6 +3,7 @@ package com.github.danieladams456.morsebook.catalog
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.StringReader
+import java.util.zip.ZipException
 import java.util.zip.ZipInputStream
 import javax.xml.parsers.DocumentBuilderFactory
 import javax.xml.parsers.SAXParserFactory
@@ -14,7 +15,7 @@ import org.xml.sax.InputSource
 
 data class StandardEdition(val chapters: List<NormalizedChapter>, val revision: String?)
 
-class InvalidEpub(message: String) : IllegalArgumentException(message)
+class InvalidEpub(message: String, cause: Throwable? = null) : IllegalArgumentException(message, cause)
 
 private inline fun requireEpub(valid: Boolean, message: () -> String = { "Invalid EPUB" }) {
     if (!valid) throw InvalidEpub(message())
@@ -33,7 +34,14 @@ private fun documents(input: InputStream): Map<String, ByteArray> {
     val buffer = ByteArray(8192)
     ZipInputStream(input).use { zip ->
         while (true) {
-            val entry = zip.nextEntry ?: break
+            val entry = try {
+                zip.nextEntry
+            } catch (failure: ZipException) {
+                throw InvalidEpub("Invalid ZIP entry", failure)
+            } catch (failure: IllegalArgumentException) {
+                // Some runtimes propagate the name decoder's exception without wrapping it.
+                throw InvalidEpub("Invalid ZIP entry name", failure)
+            } ?: break
             val name = entry.name
             requireEpub(seen.size < 4096 && seen.add(name) && ".." !in name.split('/'))
             val keep = name == "META-INF/container.xml" || name.endsWith(".opf") || name.endsWith(".xhtml")
