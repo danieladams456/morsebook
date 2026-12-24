@@ -8,7 +8,17 @@ This plan covers the three MVP screens, playback, and on-device persistence. It 
 
 ## Starting point
 
-Prepare the [offline catalog](../README.md#build-the-android-catalog) before Android tests. Gradle includes `:core`, `:cli` and `:app`. They use JUnit 4, JDK 25 and Java 17 targets. Core already exercises mark/gap timing, buffer slices, option changes and positions across resumes. CLI tests cover rendering. App tests validate the generated catalog and the original installed Protobuf fixtures. The Python/NumPy validator independently measures generated WAV files and tests its ability to detect bad pitch, truncation and word gaps. Keep these checks as the synthesis reference. [Root build](../build.gradle.kts) · [Validator instructions](../validator/README.md)
+Prepare the [offline catalog](../README.md#build-android-with-the-offline-catalog) before Android tests. Gradle includes `:core`, `:cli` and `:app`. They use JUnit 4, JDK 25 and Java 17 targets. Core already exercises mark/gap timing, buffer slices, option changes and positions across resumes. CLI tests cover rendering. App tests validate the generated catalog and the original installed Protobuf fixtures. The Python/NumPy validator independently measures generated WAV files and tests its ability to detect bad pitch, truncation and word gaps. Keep these checks as the synthesis reference. [Root build](../build.gradle.kts) · [Validator instructions](../validator/README.md)
+
+Run the [catalog gates](../tools/catalog/README.md#catalog-verification) on
+the same resolved asset. With networking disabled and no OPFs, the pinned
+pair must pass even after a scoring change. Python fixtures change one author
+without changing counts, roll back only the manifest, swap tied results and
+editions, alter a generated score and append a second gzip member. Exercise
+integer bounds in Python and Gradle. Kotlin fixtures reject chapters and
+revision on alternate editions and verify that installation clears stale
+revision when a download supplies none. Keep named search examples separate
+from generic reader tests.
 
 Normal builds start with an empty Library. Android instrumentation copies the two installed books from the test APK. For process-loss and Maestro journeys, `./gradlew -PdeviceFixtures :app:installDebug` packages the same fixtures and a test application in the debug APK so clearing app data works offline.
 

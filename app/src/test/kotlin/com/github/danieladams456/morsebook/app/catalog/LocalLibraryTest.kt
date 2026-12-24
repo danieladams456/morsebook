@@ -21,6 +21,13 @@ class LocalLibraryTest {
     @get:Rule val temp = TemporaryFolder()
     private val entry = catalogBook(11, "Alice", "Carroll", "")
 
+    @Test fun unknownDownloadRevisionClearsAnyCatalogRevision() {
+        val stale = CatalogBook(entry.metadata.toBuilder().setRevision("stale").build())
+        val library = LocalLibrary(temp.newFolder())
+        library.addGutenberg(stale) { "Downloaded text." }
+        assertFalse(library.books.value.single().metadata.hasRevision())
+    }
+
     @Test fun fallbackWalksTheGivenOrderAcrossAndWithinProviders() = runBlocking {
         val first = catalogBook(21, "Alice", "Carroll", "").metadata
         val group = CatalogBook(first, listOf(first, entry.metadata, standardEntry().metadata))

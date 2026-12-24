@@ -139,6 +139,18 @@ class ReleaseTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 release.check_baseline(candidate(0), self.pin, True)
 
+    def test_manifest_integer_bounds(self):
+        maximum = 2**31 - 1
+        fixture = Path(__file__).resolve().parents[2] / "catalog/fixtures/manifest-max.json"
+        pin = json.loads(fixture.read_text())
+        manifest.validate(pin)
+        for value in (0, -1, True, maximum + 1):
+            with self.assertRaises(ValueError):
+                manifest.validate(dict(pin, compressedBytes=value))
+        with self.assertRaises(ValueError):
+            manifest.validate(dict(pin, editions=maximum + 1,
+                                   providers=dict(gutenberg=maximum, standardEbooks=1)))
+
     def test_invalid_manifest_even_with_override(self):
         for change in [dict(url="https://example.org"), dict(schemaVersion=2), dict(sha256="bad"),
                        dict(entries=-1), dict(editions=1), dict(version="2026.02.30.1")]:

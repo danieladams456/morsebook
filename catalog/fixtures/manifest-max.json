@@ -1,0 +1,13 @@
+{
+  "version": "2026.12.21.1",
+  "schemaVersion": 1,
+  "url": "https://github.com/danieladams456/morsebook/releases/download/catalog-2026.12.21.1/catalog.pb.gz",
+  "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "compressedBytes": 2147483647,
+  "entries": 2147483647,
+  "editions": 2147483647,
+  "providers": {
+    "gutenberg": 2147483646,
+    "standardEbooks": 1
+  }
+}

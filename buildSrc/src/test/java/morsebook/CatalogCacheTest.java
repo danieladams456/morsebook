@@ -110,6 +110,18 @@ public class CatalogCacheTest {
         assertArrayEquals(bytes, Files.readAllBytes(cached));
     }
 
+    @Test public void manifestIntegerBoundsMatchPython() throws Exception {
+        Path fixture = Path.of("../catalog/fixtures/manifest-max.json");
+        var pin = CatalogManifest.read(fixture.toFile());
+        assertEquals(Integer.MAX_VALUE, pin.compressedBytes());
+        assertEquals(Integer.MAX_VALUE, pin.editions());
+        Path file = root.resolve("manifest.json");
+        for (String value : new String[] {"0", "-1", "true", "2147483648"}) {
+            Files.writeString(file, Files.readString(fixture).replaceFirst("2147483647", value));
+            assertThrows(IllegalArgumentException.class, () -> CatalogManifest.read(file.toFile()));
+        }
+    }
+
     @Test public void rejectsBadSchemaUrlDigestAndCountsBeforeResolution() throws Exception {
         Path file = root.resolve("manifest.json");
         String json = """

@@ -8,6 +8,8 @@ from unittest.mock import patch
 
 import build
 import catalog
+import manifest
+import verify_pin
 from grouping import gutenberg
 from test_catalog import A, B, opf, sitemap
 
@@ -99,8 +101,65 @@ Waves","Marín, Alex; Doe, Jane",
             build.verify_snapshot(self.snapshot, self.output)
         a.quality += 1
         catalog.write_records(self.snapshot, [a])
+        with patch("grouping.book_quality", return_value=99), patch("socket.socket", side_effect=AssertionError):
+            build.verify_snapshot(self.snapshot, self.output)
+        a.authors.append("Changed author")
+        catalog.write_records(self.snapshot, [a])
         with self.assertRaisesRegex(ValueError, "snapshot mismatch"):
             build.verify_snapshot(self.snapshot, self.output)
+
+    def test_manifest_only_rollback_selects_incompatible_asset(self):
+        pin = self.data / "manifest.json"
+        assets = {}
+        for number, slug in enumerate((A, B), 1):
+            catalog.write_records(self.snapshot, [catalog.parse_book(slug, opf(slug))])
+            asset = self.data / f"{number}.gz"
+            stats = build.publish(self.snapshot, gutenberg(self.csv), asset)
+            metadata = manifest.create(f"2026.12.21.{number}", asset, stats)
+            assets[metadata["sha256"]] = asset
+            pin.write_text(json.dumps(metadata))
+            verify_pin.verify(pin, self.snapshot, asset)
+            if number == 1:
+                old = pin.read_text()
+        pin.write_text(old)
+        with self.assertRaisesRegex(ValueError, "snapshot mismatch"):
+            verify_pin.verify(pin, self.snapshot, assets[json.loads(pin.read_text())["sha256"]])
+
+    def test_pair_rejects_installed_fields(self):
+        for field in ("revision", "chapters"):
+            book = catalog.parse_book(A, opf(A))
+            catalog.write_records(self.snapshot, [book])
+            if field == "revision":
+                book.revision = ""
+            else:
+                book.chapters.add()
+            catalog.write_records(self.output, [build.CatalogEntry(editions=[book])])
+            with self.assertRaisesRegex(ValueError, "Installed content"):
+                build.verify_snapshot(self.snapshot, self.output)
+            catalog.write_records(self.snapshot, [book])
+            with self.assertRaisesRegex(ValueError, "Installed content"):
+                list(catalog.snapshot_books(self.snapshot))
+
+    def test_pin_rejects_an_extra_gzip_member_even_with_matching_digest(self):
+        catalog.write_records(self.snapshot, [catalog.parse_book(A, opf(A))])
+        stats = build.publish(self.snapshot, gutenberg(self.csv), self.output)
+        self.output.write_bytes(self.output.read_bytes() + gzip.compress(b""))
+        pin = self.data / "manifest.json"
+        pin.write_text(json.dumps(manifest.create("2026.12.21.1", self.output, stats)))
+        with self.assertRaisesRegex(ValueError, "one complete gzip"):
+            verify_pin.verify(pin, self.snapshot, self.output)
+
+    def test_generation_rejects_incorrect_score_and_swapped_ties(self):
+        pg, _ = gutenberg(self.csv)
+        for groups, error in [([[pg[6]], [pg[5]]], "Result out of order"),
+                              ([[pg[2], pg[10]]], "Edition out of order"),
+                              ([[pg[4]]], "Incorrect quality")]:
+            scores = {b.id: b.quality for group in groups for b in group}
+            if error == "Incorrect quality":
+                scores["pg-4"] += 1
+            catalog.write_records(self.output, [build.CatalogEntry(editions=g) for g in groups])
+            with self.assertRaisesRegex(ValueError, error):
+                build.verify_generated(self.output, scores)
 
     def test_collision_keeps_previous_asset(self):
         self.output.parent.mkdir()

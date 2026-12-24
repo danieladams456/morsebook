@@ -26,24 +26,57 @@ MIRROR = "https://www.gutenberg.org/cache/epub/feeds/pg_catalog.csv.gz"
 def publish(snapshot, inputs, output):
     pg, excluded = inputs
     se = list(catalog.snapshot_books(snapshot))
+    books = [*pg.values(), *se]
+    scores = {book.id: book.quality for book in books}
     groups = defaultdict(list)
-    for book in [*pg.values(), *se]:
+    for book in books:
         groups[group_key(book) or book.id].append(book)
     for group in groups.values():
         group.sort(key=preference)
     ordered = sorted(groups.values(), key=result_order)
     catalog.write_records(output, (CatalogEntry(editions=group) for group in ordered))
+    verify_generated(output, scores)
     return dict(csv_rows=len(pg) + len(excluded), gutenberg=len(pg), standard_ebooks=len(se),
                 editions=len(pg) + len(se), groups=len(groups),
                 multi_edition_groups=sum(len(g) > 1 for g in groups.values()),
                 compressed_bytes=output.stat().st_size)
 
 
+def verify_generated(asset, scores):
+    """Check generation policy on the encoded candidate, never against an older pin."""
+    previous = None
+    for entry in catalog.read_records(asset, CatalogEntry):
+        group = entry.editions
+        if not group:
+            raise ValueError("Empty catalog entry")
+        order = result_order(group)
+        if previous is not None and order <= previous:
+            raise ValueError(f"Result out of order: {group[0].id}")
+        previous = order
+        last = None
+        for book in group:
+            catalog.validate_metadata(book)
+            if not book.HasField("quality") or book.quality != scores.pop(book.id, None):
+                raise ValueError(f"Incorrect quality: {book.id}")
+            rank = preference(book)
+            if last is not None and rank <= last:
+                raise ValueError(f"Edition out of order: {book.id}")
+            last = rank
+    if scores:
+        raise ValueError(f"Missing generated edition: {next(iter(scores))}")
+
+
+def provider_facts(book):
+    return (book.source.type, book.source.external_id, book.title,
+            tuple(book.authors), tuple(book.subjects))
+
+
 def verify_snapshot(snapshot, asset):
-    expected = {book.id: book for book in catalog.snapshot_books(snapshot)}
+    expected = {book.id: provider_facts(book) for book in catalog.snapshot_books(snapshot)}
     for entry in catalog.read_records(asset, CatalogEntry):
         for book in entry.editions:
-            if book.source.type == catalog.STANDARD_EBOOKS and expected.pop(book.id, None) != book:
+            catalog.validate_metadata(book)
+            if book.source.type == catalog.STANDARD_EBOOKS and expected.pop(book.id, None) != provider_facts(book):
                 raise ValueError(f"Standard Ebooks snapshot mismatch for {book.id}")
     if expected:
         raise ValueError(f"Missing snapshot edition in catalog: {next(iter(expected))}")
