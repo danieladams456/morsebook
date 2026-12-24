@@ -88,9 +88,9 @@ On startup, the Library checks each installed copy independently. Books with unr
 
 Tapping the row offers **Repair book**, **Remove book** or **Cancel**. Repair looks up the exact edition in the offline catalog, including editions grouped behind another provider. Adding a damaged edition through Find Books or edition fallback also repairs it. Healthy copies open immediately. Pending deletions block repair.
 
-Repair downloads and validates a replacement before changing the old files or history. When chapter counts and ordered titles match and the old chapter IDs are usable, repair keeps those IDs, read status and Last Played. It clamps bookmarks to the new chapter lengths. Changes within a chapter can still shift the saved passage. If the chapter lists cannot be matched, the listener must confirm resetting that edition’s history. Canceling leaves the original copy untouched.
+Repair downloads and validates a replacement before changing the old files or history. When chapter counts and ordered titles match and the old chapter IDs are usable, repair keeps those IDs, read status and Last Played. For every partial chapter, repair uses core’s `seekToWord` on the staged text and saves the latest playable word start at or before the old UTF-16 offset, falling back to the first playable word. Room, the progress bar and the paused highlight then use the same position. Changes within a chapter can still shift the saved passage. If the chapter lists cannot be matched, the listener must confirm resetting that edition’s history. Canceling leaves the original copy untouched.
 
-Confirmed replacements wait in `books/.repairs/<id>` while Room updates history. The Library moves the old directory to trash and publishes the replacement by rename. Startup retries unfinished repairs before restoring playback. Repeating a reset or clamp is safe because the replacement cannot be played until publication.
+Confirmed replacements wait in `books/.repairs/<id>` while Room updates history. The Library moves the old directory to trash and publishes the replacement by rename. Startup retries unfinished repairs before restoring playback. Repeating a reset or word lookup is safe because the replacement cannot be played until publication.
 
 ## Deleting a book
 

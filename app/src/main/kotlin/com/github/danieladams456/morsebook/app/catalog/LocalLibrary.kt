@@ -40,7 +40,7 @@ internal class DeletionPending(val entry: CatalogBook) : IllegalStateException()
 
 internal class LocalLibrary(
     private val directory: File,
-    private val repairHistory: (Book, Boolean) -> Unit = { _, _ -> error("History unavailable") },
+    private val repairHistory: (Book, Boolean, (String) -> String) -> Unit = { _, _, _ -> error("History unavailable") },
     private val removeFiles: (File) -> Boolean = File::deleteRecursively
 ) {
     // Live repairs prepare history while the replacement is still retryable.
@@ -159,11 +159,12 @@ internal class LocalLibrary(
     private fun finishRepair(folder: File, book: Book) {
         val publishHistory = try {
             val target = directory.resolve(book.id)
+            fun stagedText(chapter: String) = folder.resolve("$chapter.txt").readText()
             val replacing = target.exists()
             if (replacing) {
-                repairHistory(book, folder.resolve(".reset").exists())
+                repairHistory(book, folder.resolve(".reset").exists(), ::stagedText)
             }
-            val publish = prepareRepair?.invoke(book) { chapter -> folder.resolve("$chapter.txt").readText() }
+            val publish = prepareRepair?.invoke(book, ::stagedText)
             if (replacing) {
                 Files.move(target.toPath(), trash.resolve("${book.id}.${UUID.randomUUID()}").toPath(),
                     StandardCopyOption.ATOMIC_MOVE)

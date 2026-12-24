@@ -15,7 +15,7 @@ Gradle builds the Android app and CLI against the shared Kotlin core and its gen
 | Selected chapter, playback phase (paused, starting, playing), current audible word | Playback controller shared by UI and service in one process | Live session. Initialize paused from durable state on cold start. |
 | Back stack, expanded menus and scrolling | Navigation host and Compose | UI lifetime, with saved UI state for recreation. |
 
-Repositories expose observable reads as `Flow` and one-shot writes as suspending functions. Room groups a chapter's transition to partially read and its last-played update in one transaction when playback starts. The controller uses a pure Kotlin function to select the next eligible chapter at completion. [Data layer](https://developer.android.com/topic/architecture/data-layer) · [Domain layer](https://developer.android.com/topic/architecture/domain-layer)
+Storage returns a reading snapshot containing committed bookmarks, read chapters, Last Played and load status. Playback initializes its paused selection from Last Played and merges repaired history without changing the live selection or phase. Room groups a chapter's transition to partially read and its last-played update in one transaction when playback starts. The controller uses a pure Kotlin function to select the next eligible chapter at completion. [Data layer](https://developer.android.com/topic/architecture/data-layer) · [Domain layer](https://developer.android.com/topic/architecture/domain-layer)
 
 Keep reading history and settings on the originating device. Configure Android backup rules for the supported OS versions to exclude the Room database and DataStore files from cloud backup and device-to-device transfer. [Android backup rules](https://developer.android.com/identity/data/autobackup)
 
@@ -60,7 +60,11 @@ Request a 500 ms mono PCM16 AudioTrack buffer, respecting the platform minimum. 
 
 Publish each speed or tone edit immediately. Settings changes use the current AudioTrack and leave the playback session and reading history intact. A text seek attempts to save the resolved word on the playback worker, resets the checkpoint interval, and leaves a paused chapter paused. If saving fails, show the warning and keep the selected word as the in-memory bookmark.
 
-During playback, aim to persist the audible word at least once every ten seconds, including with the screen locked. Serialize periodic saves with pause, switch, restart, manual status edits and completion. Associate frame callbacks with their stream instance so a flushed track cannot overwrite a later position or complete a different chapter. After process loss, restore the last committed word and wait for Play.
+Attempt a checkpoint every ten seconds of played audio, including with the screen locked. Each attempt starts the next interval even if Room rejects the write. Keep playing on a periodic failure. Pause and focus loss still release output, and chapter selection still opens the destination paused.
+
+The controller keeps the latest attempted position in its bookmark map and tracks unsaved chapter keys. Now Playing shows a warning while any key remains. The next normal save for that chapter uses the current position. A successful start, checkpoint, status change or completion clears only that chapter’s key. Deleting a book drops its keys. There is no queued retry that could replay an obsolete offset. A rejected first-frame transaction stops playback with prior history intact. A rejected completion leaves playback paused and prevents automatic continuation.
+
+Serialize periodic saves with pause, switch, restart, manual status edits and completion. Associate frame callbacks with their stream instance so a flushed track cannot overwrite a later position or complete a different chapter. After process loss, restore the last committed word and wait for Play.
 
 ### Core stream interface
 
