@@ -52,7 +52,7 @@ jobs:
         run: echo "GRADLE_USER_HOME=$RUNNER_TEMP/catalog-gradle" >> "$GITHUB_ENV"
       - uses: ./.github/actions/catalog-setup
       - name: Test catalog fixtures
-        run: ./tools/host-checks.sh fixtures
+        run: invoke fixtures
       - name: Refresh both providers from main
         env:
           GH_TOKEN: ${{ github.token }}

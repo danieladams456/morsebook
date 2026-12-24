@@ -20,7 +20,7 @@ jobs:
       - uses: ./.github/actions/catalog-setup
         id: sdk
       - name: Test catalog fixtures
-        run: ./tools/host-checks.sh fixtures
+        run: invoke fixtures
       - name: Check book schema compatibility
         if: github.event_name == 'pull_request'
         env:
@@ -44,11 +44,11 @@ jobs:
       - name: Install validator dependencies
         run: python -m pip install -r validator/requirements-dev.txt
       - name: Run host checks
-        run: ./tools/host-checks.sh checks
+        run: invoke checks
 
       - name: Verify Compose screenshots
         if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
-        run: ./tools/host-checks.sh screenshots
+        run: invoke screenshots
 
       - name: Boot Android emulator
         id: emulator

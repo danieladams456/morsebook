@@ -21,7 +21,7 @@ runs:
       working-directory: tools/catalog
       shell: bash
       run: |
-        python -m pip install -r requirements.txt
+        python -m pip install -r ../../requirements-dev.txt -r requirements.txt
         curl -fsSL --retry 3 -o "$RUNNER_TEMP/protoc" \
           https://repo.maven.apache.org/maven2/com/google/protobuf/protoc/4.37.1/protoc-4.37.1-linux-x86_64.exe
         echo "81ed849a47bbf00636edd51aa447f1d339a1683b61168fe6573abe163b3ce4dc  $RUNNER_TEMP/protoc" | sha256sum -c -

@@ -128,9 +128,9 @@ Run commands from the repository root. Follow the [host setup and test matrix](.
 
 | When | Command or gate |
 | --- | --- |
-| On each change | `./local_test.sh --host-only` runs the offline host suite, including catalog and screenshot verification. For a fast synthesis-only iteration use `./gradlew :core:test`. |
-| Each app change | `./gradlew :app:testDebugUnitTest` runs controller, ViewModel and Robolectric tests. Run `./tools/host-checks.sh --offline screenshots` to isolate preview changes. Apply JaCoCo to tested modules and publish line/branch reports for changes to playback and recovery logic. Review uncovered transitions alongside the behavioral cases above. |
-| Before merge | Run `./local_test.sh` on a disposable emulator and review preview diffs, captured audio measurements and device results. |
+| On each change | `invoke host --offline` runs the offline host suite, including catalog and screenshot verification. For a fast synthesis-only iteration use `./gradlew :core:test`. |
+| Each app change | `./gradlew :app:testDebugUnitTest` runs controller, ViewModel and Robolectric tests. Run `invoke screenshots --offline` to isolate preview changes. Apply JaCoCo to tested modules and publish line/branch reports for changes to playback and recovery logic. Review uncovered transitions alongside the behavioral cases above. |
+| Before merge | Run `invoke full` on a disposable emulator and review preview diffs, captured audio measurements and device results. |
 | After merge or nightly | Run all debug Maestro flows and the external process-loss/lock driver. Rotate emulator jobs across the minimum supported API and the current target API once those are chosen. Archive API, APK revision, logs and timestamped checkpoint evidence for failures. |
 | Release candidate | Install the signed, optimized APK on a clean emulator and physical phone. Run the manual checks below on both devices and complete the Pixel 11 listening check above. |
 
