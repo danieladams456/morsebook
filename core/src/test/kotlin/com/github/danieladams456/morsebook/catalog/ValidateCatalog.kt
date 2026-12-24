@@ -45,6 +45,10 @@ fun main(args: Array<String>) {
     val audit = CatalogAudit()
     val catalog = ContentSearch.open(File(args.first()).inputStream(), audit::inspect)
     audit.verify(args.drop(1).map(String::toInt))
+    checkEditorialExamples(catalog)
+}
+
+private fun checkEditorialExamples(catalog: ContentSearch) {
 
     fun work(query: String, slug: String?, vararg numbers: Int): CatalogBook {
         val url = slug?.let { "https://standardebooks.org/ebooks/$it" }

@@ -78,6 +78,31 @@ python build.py --offline --output /tmp/repeat.pb.gz
 cmp /tmp/repeat.pb.gz build/catalog.pb.gz
 ```
 
+## Catalog verification
+
+After Python setup, run these commands from the repository root. Only the
+first command may need the network. The comparison reads the committed
+snapshot directly, even when a newer candidate or OPF cache exists.
+
+```sh
+./gradlew :app:resolveCatalog
+python tools/catalog/verify_pin.py app/build/generated/offlineCatalog/catalog.pb.gz
+```
+
+| Gate | Responsibility |
+| --- | --- |
+| Gradle resolution | Validate the v1 manifest, stage the selected release and check compressed length and SHA-256. Python and Gradle require counts and byte length in 1–2,147,483,647. |
+| Python in PR CI and release validation | Require one complete gzip member per file with no trailing bytes. Match the exact Standard Ebooks ID set, provider, canonical URL, title and ordered author and subject lists. Reject duplicate Standard Ebooks IDs and installed fields. |
+| Python generation | Read the encoded candidate back and compare scores with the builder inputs. Verify every edition and result tie-break using the producer sort keys. |
+| Kotlin reader and audit | Decode complete frames and reject empty entries and installed fields. The audit checks that edition IDs are unique across both providers and verifies supported identities, counts and non-increasing scores. Run the named search and preference examples separately. |
+| Android packaging | Check the exact compressed bytes in APKs and bundles against the pin. APKs must store the asset without recompression. |
+
+The current v1 snapshot carries a derived quality value. The pair check
+ignores it so a policy change can precede publication. Source validation
+checks canonical slugs, URL-derived IDs and nonblank titles independently.
+The snapshot does not yet store the OPF cover flag, so recalculation from
+that fact belongs to the source migration in #73.
+
 ## Catalog publication
 
 **Publish catalog** runs at 09:17 UTC on alternate Mondays, counting whole
@@ -87,7 +112,7 @@ the tracked snapshot and compare each provider with the pin on main. A
 decline over 1% or any missing Standard Ebooks URL requires approval.
 Scheduled runs publish eligible changes. Manual runs default to a dry run.
 
-Ordinary CI uses the committed pin and runs offline Python fixtures after setup.
+Ordinary CI runs offline Python fixtures and checks the committed pair after Gradle resolution.
 PRs that change the proto directory, Buf configuration or CI workflow download
 the pinned Buf CLI and run `buf breaking` against the
 PR base. The rules protect field names, numbers, types, cardinality, oneof
@@ -163,6 +188,7 @@ catalog in the rebuilt APK. Use the actual promotion commit in place of `SHA`.
 ```sh
 git revert SHA
 ./gradlew :core:validateCatalog :app:assembleDebug
+python tools/catalog/verify_pin.py app/build/generated/offlineCatalog/catalog.pb.gz
 unzip -p app/build/outputs/apk/debug/app-debug.apk assets/catalog.pb.gz | sha256sum
 ```
 

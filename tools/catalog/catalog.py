@@ -109,11 +109,18 @@ def write_records(output, records, *, manifest=None):
                 dest.write(xml)
 
 
+def validate_metadata(book):
+    if book.chapters or book.HasField("revision"):
+        raise ValueError(f"Installed content in catalog metadata: {book.id}")
+
+
 def snapshot_books(path):
     seen = set()
     for book in read_records(path):
+        validate_metadata(book)
         url = book.source.external_id
         if (book.source.type != STANDARD_EBOOKS or not url.startswith(BASE)
+                or not re.fullmatch(r"[a-z0-9_-]+(?:/[a-z0-9_-]+)+", url[len(BASE):])
                 or not book.title.strip() or book.id != edition_id(url) or book.id in seen):
             raise ValueError(f"Invalid or duplicate Standard Ebooks record: {url}")
         seen.add(book.id)

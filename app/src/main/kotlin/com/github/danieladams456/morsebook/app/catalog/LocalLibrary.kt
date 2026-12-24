@@ -127,7 +127,9 @@ internal class LocalLibrary(
             if (repairing && !resetApproved && ids == null) {
                 throw ResetRequired(entry, imported)
             }
-            val metadata = imported.revision?.let { entry.metadata.toBuilder().setRevision(it).build() } ?: entry.metadata
+            val metadata = entry.metadata.toBuilder().clearRevision().apply {
+                imported.revision?.takeIf { it.isNotBlank() }?.let { setRevision(it) }
+            }.build()
             val book = install(metadata, imported.chapters, cover, repairing, ids)
             publish(book, repairing)
         }

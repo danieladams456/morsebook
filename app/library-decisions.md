@@ -49,8 +49,11 @@ alternative the listener can retry.
 The source identifies the provider and its download identifier.
 Only the offline study reads Gutenberg citations. Standard Ebooks
 uses `se-` plus the first 32 hex digits of the canonical URL’s SHA-256 hash.
-Duplicate IDs fail generation. Revision is reserved for a known version of
-the edition’s text. Metadata alone cannot establish it. A different edition
+Duplicate IDs fail generation. The v1 catalog and source snapshot omit
+chapters and revision, including an explicitly empty revision. Installation
+and repair use only the downloaded text’s revision when known. PR CI checks
+the [pin and snapshot together](../tools/catalog/README.md#catalog-verification)
+using provider facts so scoring changes can precede a catalog update. A different edition
 can become preferred on refresh. Installed metadata, bookmarks and Last
 Played stay under the original edition ID even if it leaves Find Books.
 

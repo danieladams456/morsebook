@@ -66,7 +66,10 @@ private class CatalogSearch(input: InputStream, inspect: (List<Book>) -> Unit) :
         }.mapNotNull { record ->
             val editions = record.editionsList
             require(editions.isNotEmpty()) { "Empty catalog entry" }
-            editions.forEach { it.validateIdentity() }
+            editions.forEach {
+                it.validateIdentity()
+                require(it.chaptersCount == 0 && !it.hasRevision()) { "Installed content in catalog: ${it.id}" }
+            }
             inspect(editions)
             val selected = editions.firstOrNull { it.isSupportedEdition() } ?: return@mapNotNull null
             val terms = "${selected.title} ${selected.authorsList.joinToString(" ")}"

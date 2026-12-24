@@ -49,6 +49,14 @@ class CatalogAuditTest {
         assertFailsWith<IllegalArgumentException> { read(gzip(low + high)) }
     }
 
+    @Test fun rejectsInstalledFieldsEvenOnAnAlternateEdition() {
+        val alternate = pg(2).toBuilder()
+        for (book in listOf(alternate.setRevision("").build(),
+                alternate.clearRevision().addChapters(morsebook.v1.Chapter.getDefaultInstance()).build())) {
+            assertFailsWith<IllegalArgumentException> { read(gzip(frame(pg(1), book))) }
+        }
+    }
+
     @Test fun rejectsEmptyDroppedDuplicateAndInvalidEditions() {
         val one = pg(1)
         for (bytes in listOf(frame(), frame(one.toBuilder().clearSource().build()),

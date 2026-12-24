@@ -8,7 +8,6 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import zlib
 
 import manifest
 
@@ -58,16 +57,7 @@ def verify(directory, allow_removals):
     pin = json.loads((directory / "manifest.json").read_text())
     check_baseline(pin, json.loads(PIN.read_text()), allow_removals)
     asset = directory / "catalog.pb.gz"
-    if asset.stat().st_size != pin["compressedBytes"] or manifest.digest(asset) != pin["sha256"]:
-        raise ValueError("Catalog bytes differ from manifest")
-    for name in ("catalog.pb.gz", "standardebooks.pb.gz"):
-        # GZIPInputStream can accept concatenated members and trailing junk.
-        stream = zlib.decompressobj(wbits=31)
-        with (directory / name).open("rb") as source:
-            while block := source.read(65536):
-                stream.decompress(block)
-        if not stream.eof or stream.unused_data:
-            raise ValueError(f"Expected one complete gzip stream in {name}")
+    manifest.verify_files(pin, asset, directory / "standardebooks.pb.gz")
     hashes = {name: manifest.digest(directory / name) for name in FILES}
     fingerprint = hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
     return pin, hashes, fingerprint
