@@ -92,9 +92,9 @@ python tools/catalog/verify_pin.py app/build/generated/offlineCatalog/catalog.pb
 | Gate | Responsibility |
 | --- | --- |
 | Gradle resolution | Validate the v1 manifest, stage the selected release and check compressed length and SHA-256. Python and Gradle require counts and byte length in 1–2,147,483,647. |
-| Python in PR CI and release validation | Require one complete gzip member per file with no trailing bytes. Match the exact Standard Ebooks ID set, provider, canonical URL, title and ordered author and subject lists. Reject duplicate IDs and installed fields. |
+| Python in PR CI and release validation | Require one complete gzip member per file with no trailing bytes. Match the exact Standard Ebooks ID set, provider, canonical URL, title and ordered author and subject lists. Reject duplicate Standard Ebooks IDs and installed fields. |
 | Python generation | Read the encoded candidate back and compare scores with the builder inputs. Verify every edition and result tie-break using the producer sort keys. |
-| Kotlin reader and audit | Decode complete frames, reject empty entries and installed fields, check supported identities, uniqueness, counts and non-increasing scores. Run the named search and preference examples separately. |
+| Kotlin reader and audit | Decode complete frames and reject empty entries and installed fields. The audit checks that edition IDs are unique across both providers and verifies supported identities, counts and non-increasing scores. Run the named search and preference examples separately. |
 | Android packaging | Check the exact compressed bytes in APKs and bundles against the pin. APKs must store the asset without recompression. |
 
 The current v1 snapshot carries a derived quality value. The pair check
