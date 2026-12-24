@@ -82,7 +82,7 @@ class SelectionRestoreTest {
                 override fun deleteLastPlayed(book: String) = error("unexpected delete")
                 override fun deleteChapter(book: String, chapter: String) = error("unexpected delete")
             }
-            val state = loadReading(listOf(book), dao) { error("unexpected text read") }
+            val state = loadReading(listOf(book), dao) { error("unexpected text read") }.playbackState()
             assertEquals(if (failures == 0) 1 else 2, attempts)
             if (failures == 2) {
                 assertEquals(HistoryStatus.Unavailable, state.historyStatus)
@@ -103,7 +103,7 @@ class SelectionRestoreTest {
         val book = Book("a", "Book", listOf(Chapter("1", "One", 2), Chapter("2", "Two", 8)))
         val history = restoreReading(listOf(book),
             listOf(ChapterReading("a", "1", 20), ChapterReading("a", "2", 3)),
-            LastPlayed("a", "2")) { "😀" }
+            LastPlayed("a", "2")) { "😀" }.playbackState()
         assertEquals(mapOf(ChapterKey("a", "2") to 3), history.bookmarks)
         assertEquals(ChapterKey("a", "2"), history.selected)
     }
@@ -114,7 +114,7 @@ class SelectionRestoreTest {
         val book = Book("a", "Book", listOf(Chapter("1", "One", 10), Chapter("2", "Two", 10)))
         val history = restoreReading(listOf(book),
             listOf(ChapterReading("a", "1", null), ChapterReading("a", "2", 300)),
-            LastPlayed("a", "2")) { "A  😀 E   " }
+            LastPlayed("a", "2")) { "A  😀 E   " }.playbackState()
         assertEquals(last, history.selected)
         assertEquals(6, history.bookmarks[last])
         assertEquals(setOf(read), history.readChapters)
@@ -324,7 +324,7 @@ class SelectionRestoreTest {
         val first = linePixels(0)
         val target = linePixels(1)
         pane.performTouchInput { click(Offset(8f, height * 0.75f)) }
-        ui.onNodeWithText("Couldn’t save the selected word.").assertIsDisplayed()
+        ui.onNodeWithText("Some reading progress couldn’t be saved.").assertIsDisplayed()
         ui.onNodeWithText("Play").assertIsDisplayed()
         ui.onNodeWithText("Pause").assertDoesNotExist()
         assertNotEquals(first, linePixels(0))
@@ -468,7 +468,7 @@ class SelectionRestoreTest {
 
     @Test fun removedLastChapterDoesNotRestoreSelectionOrOrphanedIcon() {
         val book = Book("a", "Book", listOf(Chapter("1", "One", 10)))
-        val history = restoreReading(listOf(book), emptyList(), LastPlayed("a", "removed")) { error("unexpected read") }
+        val history = restoreReading(listOf(book), emptyList(), LastPlayed("a", "removed")) { error("unexpected read") }.playbackState()
         assertEquals(null, history.lastPlayed)
         assertEquals(null, history.selected)
         ui.setContent { LibraryBrowser(listOf(book), restoredControls(history)) }

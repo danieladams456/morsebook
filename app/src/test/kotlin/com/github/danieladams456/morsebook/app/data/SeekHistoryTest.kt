@@ -47,6 +47,21 @@ class SeekHistoryTest {
         }
         fun reload() = withReading { loadReading(listOf(book), it) { source } }
         try {
+            withReading { dao ->
+                dao.started(chapter, 3)
+                val failing = object : ReadingWriter by dao {
+                    override fun checkpoint(chapter: ChapterKey, offset: Int) = error("Disk full")
+                }
+                val player = PlaybackController({ source }, audio, failing)
+                player.restore(reload())
+                player.seek(chapter, source.indexOf("Alpha"))
+                assertEquals(source.indexOf("Alpha"), player.state.bookmarks[chapter])
+                assertEquals(setOf(chapter), player.state.unsavedChapters)
+            }
+            val cold = reload().playbackState()
+            assertEquals(3, cold.bookmarks[chapter])
+            assertTrue(cold.unsavedChapters.isEmpty())
+
             for (completed in listOf(false, true)) {
                 val destination = if (completed) source.indexOf('T') else source.indexOf("Alpha")
                 withReading { dao ->

@@ -33,8 +33,8 @@ import java.util.concurrent.atomic.AtomicLong
 
 open class MorseApplication : Application() {
     internal val reading by lazy { Room.databaseBuilder(this, ReadingDatabase::class.java, "reading.db").build().reading() }
-    internal val library by lazy { LocalLibrary(filesDir.resolve("books"), repairHistory = { book, reset ->
-        reading.repairBook(book, reset)
+    internal val library by lazy { LocalLibrary(filesDir.resolve("books"), repairHistory = { book, reset, text ->
+        reading.repairBook(book, reset, text)
     }) }
     val playback by lazy { PlaybackRuntime(this) }
 }
@@ -116,7 +116,7 @@ class PlaybackRuntime internal constructor(
             }
             controller.restore(loadReading(books, reading) {
                 catalog.loadChapterText(it.book, it.chapter)
-            }.copy(settings = runBlocking { settings.load() }))
+            }, settings = runBlocking { settings.load() })
         }
     }
 

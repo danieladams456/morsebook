@@ -31,17 +31,23 @@ abstract class ReadingDao : ReadingWriter {
         deleteLastPlayed(book)
     }
 
-    @Transaction
-    open fun repairBook(book: Book, reset: Boolean) {
+    fun repairBook(book: Book, reset: Boolean, text: (String) -> String) {
         if (reset) return deleteBook(book.id)
-        val lengths = book.chapters.associate { it.id to it.textLengthUtf16 }
-        for (row in chapters()) {
-            if (row.book != book.id) continue
-            val length = lengths[row.chapter] ?: continue
-            val offset = row.offset ?: continue
-            val clamped = offset.coerceIn(0, length - 1)
-            if (clamped != offset) save(row.copy(offset = clamped))
+        // This edition stays unavailable until publication. Parse staged files outside the
+        // write transaction so other books can still checkpoint during a large repair.
+        val ids = book.chapters.mapTo(mutableSetOf()) { it.id }
+        val updates = chapters().mapNotNull { row ->
+            if (row.book != book.id || row.chapter !in ids) return@mapNotNull null
+            val offset = row.offset ?: return@mapNotNull null
+            val start = checkNotNull(resolveWord(text(row.chapter), offset))
+            if (start == offset) null else row.copy(offset = start)
         }
+        saveBookmarks(updates)
+    }
+
+    @Transaction
+    open fun saveBookmarks(rows: List<ChapterReading>) {
+        rows.forEach { save(it) }
     }
 
     override fun setRead(chapter: ChapterKey, read: Boolean) {
@@ -65,7 +71,7 @@ abstract class ReadingDatabase : RoomDatabase() {
     abstract fun reading(): ReadingDao
 }
 
-internal fun loadReading(books: List<Book>, reading: ReadingDao, text: (ChapterKey) -> String): PlaybackState {
+internal fun loadReading(books: List<Book>, reading: ReadingDao, text: (ChapterKey) -> String): ReadingSnapshot {
     fun readHistory() = reading.chapters() to reading.lastPlayed()
     val (rows, lastPlayed) = try {
         readHistory()
@@ -74,7 +80,7 @@ internal fun loadReading(books: List<Book>, reading: ReadingDao, text: (ChapterK
             readHistory()
         } catch (failure: RuntimeException) {
             android.util.Log.w("ReadingDatabase", "Could not load reading history after retry", failure)
-            return PlaybackState(historyStatus = HistoryStatus.Unavailable)
+            return ReadingSnapshot(historyStatus = HistoryStatus.Unavailable)
         }
     }
     return restoreReading(books, rows, lastPlayed, text)
@@ -86,7 +92,7 @@ internal fun restoreReading(
     rows: List<ChapterReading>,
     lastPlayed: LastPlayed?,
     text: (ChapterKey) -> String
-): PlaybackState {
+): ReadingSnapshot {
     val chapters = books.flatMap { book -> book.chapters.map { ChapterKey(book.id, it.id) to it } }.toMap()
     val last = lastPlayed?.let { ChapterKey(it.book, it.chapter) }?.takeIf { it in chapters }
     val bookmarks = mutableMapOf<ChapterKey, Int>()
@@ -102,9 +108,12 @@ internal fun restoreReading(
             } catch (_: java.io.IOException) {
                 continue
             }
-            MorsePcmStream.open(StreamOptions(chapterText, DEFAULT_SAMPLE_RATE_HZ))
-                .seekToWord(offset.coerceAtLeast(0))?.start ?: continue
+            resolveWord(chapterText, offset) ?: continue
         }
     }
-    return PlaybackState(selected = last, lastPlayed = last, bookmarks = bookmarks, readChapters = read)
+    return ReadingSnapshot(lastPlayed = last, bookmarks = bookmarks, readChapters = read)
 }
+
+private fun resolveWord(text: String, offset: Int): Int? =
+    MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+        .seekToWord(offset.coerceAtLeast(0))?.start

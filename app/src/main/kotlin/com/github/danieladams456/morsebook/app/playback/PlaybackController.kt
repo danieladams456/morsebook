@@ -10,14 +10,27 @@ private fun SourceRange.wordRange() = WordRange(start, endExclusive)
 
 data class ChapterPassage(val chapter: ChapterKey, val text: String, val word: WordRange?)
 
-enum class StartupError { FocusDenied, PlaybackFailed, CompletionSaveFailed, SeekSaveFailed }
+enum class StartupError { FocusDenied, PlaybackFailed, CompletionSaveFailed }
 enum class HistoryStatus { Loading, Loaded, Unavailable }
 enum class Phase { Paused, Starting, Playing }
+data class ReadingSnapshot(
+    val lastPlayed: ChapterKey? = null,
+    val bookmarks: Map<ChapterKey, Int> = emptyMap(),
+    val readChapters: Set<ChapterKey> = emptySet(),
+    val historyStatus: HistoryStatus = HistoryStatus.Loaded
+) {
+    fun playbackState() = PlaybackState(
+        selected = lastPlayed, lastPlayed = lastPlayed, bookmarks = bookmarks,
+        readChapters = readChapters, historyStatus = historyStatus
+    )
+}
+
 data class PlaybackState(
     val selected: ChapterKey? = null,
     val phase: Phase = Phase.Paused,
     val lastPlayed: ChapterKey? = null,
     val bookmarks: Map<ChapterKey, Int> = emptyMap(),
+    val unsavedChapters: Set<ChapterKey> = emptySet(),
     val passage: ChapterPassage? = null,
     val startupError: StartupError? = null,
     val readChapters: Set<ChapterKey> = emptySet(),
@@ -84,7 +97,11 @@ class PlaybackController(
     private var queue: RenderQueue? = null
     private var activeStream: ChapterStream? = null
 
-    fun restore(history: PlaybackState) {
+    fun restore(history: ReadingSnapshot, settings: SynthesisOptions = state.settings) {
+        restore(history.playbackState().copy(settings = settings))
+    }
+
+    internal fun restore(history: PlaybackState) {
         check(output == null)
         activeStream = null
         state = history
@@ -92,7 +109,7 @@ class PlaybackController(
 
     // Unavailable editions were excluded from startup restoration. Merge just
     // this edition without interrupting playback or changing the current route.
-    fun restoreRepaired(history: PlaybackState) {
+    fun restoreRepaired(history: ReadingSnapshot) {
         state = state.copy(
             // Another book may have started since the repair read this snapshot.
             lastPlayed = state.lastPlayed ?: history.lastPlayed,
@@ -116,6 +133,7 @@ class PlaybackController(
         }
         state = state.copy(
             lastPlayed = state.lastPlayed?.takeUnless { it.book == id },
+            unsavedChapters = state.unsavedChapters.filterTo(mutableSetOf()) { it.book != id },
             bookmarks = state.bookmarks.filterKeys { it.book != id },
             readChapters = state.readChapters.filterTo(mutableSetOf()) { it.book != id }
         )
@@ -141,6 +159,7 @@ class PlaybackController(
         reading?.setRead(chapter, read)
         state = state.copy(
             bookmarks = state.bookmarks - chapter,
+            unsavedChapters = state.unsavedChapters - chapter,
             readChapters = if (read) state.readChapters + chapter else state.readChapters - chapter,
             passage = if (state.selected == chapter) null else state.passage
         )
@@ -201,11 +220,11 @@ class PlaybackController(
         try {
             stopOutput(saveAudibleWord = false)
             val first = streamFor(chapter).pcm.seekToWord(0)?.start
-            val bookmarks = if (first != null && chapter in state.bookmarks) {
-                reading?.checkpoint(chapter, first)
-                state.bookmarks + (chapter to first)
-            } else state.bookmarks
-            state = state.copy(bookmarks = bookmarks, passage = null, startupError = null)
+            if (first != null && chapter in state.bookmarks) {
+                savePosition(chapter, first, passage = null)
+            } else {
+                state = state.copy(passage = null, startupError = null)
+            }
             if (resume) open(chapter)
         } catch (e: java.io.IOException) {
             state = state.copy(startupError = StartupError.PlaybackFailed)
@@ -228,18 +247,7 @@ class PlaybackController(
                     return generation
                 }
             }
-            val saveError = try {
-                reading?.checkpoint(chapter, word.start)
-                null
-            } catch (_: RuntimeException) {
-                StartupError.SeekSaveFailed
-            }
-            state = state.copy(
-                passage = ChapterPassage(chapter, stream.source, word),
-                bookmarks = state.bookmarks + (chapter to word.start),
-                readChapters = state.readChapters - chapter,
-                startupError = saveError
-            )
+            savePosition(chapter, word.start, ChapterPassage(chapter, stream.source, word))
             if (track != null) {
                 track.flush()
                 queue = RenderQueue(stream.source, stream.pcm, track.bufferSizeFrames)
@@ -278,9 +286,8 @@ class PlaybackController(
                 return generation
             }
             if (state.phase == Phase.Playing && head - lastSaveHead >= 10L * DEFAULT_SAMPLE_RATE_HZ) {
-                checkpoint()
                 lastSaveHead = head
-                onCommit("periodic", session, head, checkNotNull(state.audibleWord))
+                if (checkpoint()) onCommit("periodic", session, head, checkNotNull(state.audibleWord))
             }
             rendered.feed(track, state.settings)
             val first = rendered.firstWord
@@ -331,6 +338,7 @@ class PlaybackController(
             state = state.copy(
                 phase = Phase.Playing,
                 lastPlayed = chapter,
+                unsavedChapters = state.unsavedChapters - chapter,
                 readChapters = state.readChapters - chapter,
                 passage = ChapterPassage(chapter, rendered.text, word),
                 bookmarks = state.bookmarks + (chapter to first)
@@ -363,13 +371,27 @@ class PlaybackController(
         if (completed) saveCompletion(checkNotNull(state.selected))
     }
 
-    private fun checkpoint() {
-        val chapter = state.selected
-        val word = state.audibleWord
-        if (state.phase == Phase.Playing && chapter != null && word != null) {
-            reading?.checkpoint(chapter, word)
-            state = state.copy(bookmarks = state.bookmarks + (chapter to word))
+    private fun checkpoint(): Boolean {
+        if (state.phase != Phase.Playing) return false
+        return savePosition(checkNotNull(state.selected), checkNotNull(state.audibleWord), state.passage)
+    }
+
+    // Retry only at a normal save, using the current position rather than replaying an old write.
+    private fun savePosition(chapter: ChapterKey, offset: Int, passage: ChapterPassage?): Boolean {
+        val saved = try {
+            reading?.checkpoint(chapter, offset)
+            true
+        } catch (_: RuntimeException) {
+            false
         }
+        state = state.copy(
+            bookmarks = state.bookmarks + (chapter to offset),
+            unsavedChapters = if (saved) state.unsavedChapters - chapter else state.unsavedChapters + chapter,
+            readChapters = state.readChapters - chapter,
+            passage = passage,
+            startupError = null
+        )
+        return saved
     }
 
     private fun release(error: StartupError? = null) {

@@ -17,6 +17,7 @@ class PlaybackTest {
     private var brokenOutput = false
     private var rejectStart = false
     private var rejectCheckpoint = false
+    private var attempts = 0
     private var rejectRead = false
     private var abandoned = 0
     private var opens = 0
@@ -29,6 +30,7 @@ class PlaybackTest {
             writes += Triple("start", chapter, offset)
         }
         override fun checkpoint(chapter: ChapterKey, offset: Int) {
+            attempts++
             check(!rejectCheckpoint)
             track.events += "checkpoint"
             writes += Triple("pause", chapter, offset)
@@ -52,7 +54,7 @@ class PlaybackTest {
 
     @Test fun repairedBookmarkDoesNotReplaceMoreRecentPlayback() {
         val repaired = ChapterKey("repaired", "one")
-        val snapshot = PlaybackState(lastPlayed = repaired, bookmarks = mapOf(repaired to 6))
+        val snapshot = ReadingSnapshot(lastPlayed = repaired, bookmarks = mapOf(repaired to 6))
         player.restore(PlaybackState(selected = key, lastPlayed = key))
         player.restoreRepaired(snapshot)
         assertEquals(key, player.state.lastPlayed)
@@ -586,6 +588,127 @@ class PlaybackTest {
         assertEquals(committed, writes)
     }
 
+    @Test fun failedPeriodicSaveRetriesAtNextIntervalWhilePlaying() {
+        text = "E ".repeat(100)
+        player.changeSettings(settings)
+        player.select(key)
+        val session = player.play()
+        rejectCheckpoint = true
+        for (second in 0..20) {
+            repeat(52) { player.tick(session) }
+            track.head = second * DEFAULT_SAMPLE_RATE_HZ + 1
+            if (second == 20) rejectCheckpoint = false
+            player.tick(session)
+            assertEquals(second / 10, attempts)
+            assertEquals(Phase.Playing, player.state.phase)
+            if (second == 10) {
+                assertEquals(setOf(key), player.state.unsavedChapters)
+                assertTrue(player.state.bookmarks.getValue(key) > 0)
+            }
+        }
+        assertTrue(player.state.unsavedChapters.isEmpty())
+        assertEquals(player.state.audibleWord, writes.last().third)
+    }
+
+    @Test fun persistentFailureThroughFocusLossReleasesOutputAndFirstFrameRecovers() {
+        text = "E ".repeat(100)
+        player.changeSettings(settings)
+        player.select(key)
+        val session = player.play()
+        rejectCheckpoint = true
+        for (second in 0..21) {
+            repeat(52) { player.tick(session) }
+            track.head = second * DEFAULT_SAMPLE_RATE_HZ + 1
+            player.tick(session)
+            assertEquals(second / 10, attempts)
+            assertEquals(Phase.Playing, player.state.phase)
+        }
+        val latest = player.state.audibleWord
+        player.pause()
+        assertEquals(3, attempts)
+        assertEquals(Phase.Paused, player.state.phase)
+        assertEquals("close", track.events.last())
+        assertEquals(1, abandoned)
+        assertEquals(latest, player.state.bookmarks[key])
+        assertEquals(setOf(key), player.state.unsavedChapters)
+        assertEquals(0, writes.single().third)
+        rejectCheckpoint = false
+        val resumed = player.play()
+        player.tick(resumed)
+        track.head = 1
+        player.tick(resumed)
+        assertEquals(latest, writes.last().third)
+        assertTrue(player.state.unsavedChapters.isEmpty())
+    }
+
+    @Test fun failedPlayingRestartRewindsAndIgnoresOldSession() {
+        player.select(key)
+        player.seek(key, 5)
+        val session = player.play()
+        player.tick(session)
+        track.head = 1
+        player.tick(session)
+        rejectCheckpoint = true
+        val restarted = player.restart()
+        player.tick(session)
+        assertEquals(setOf(key), player.state.unsavedChapters)
+        assertEquals(0, player.state.bookmarks[key])
+        player.tick(restarted)
+        track.head = 1
+        player.tick(restarted)
+        assertEquals(0, player.state.audibleWord)
+        assertTrue(player.state.unsavedChapters.isEmpty())
+    }
+
+    @Test fun manualReadAndBookDeletionClearOnlyAffectedPendingProgress() {
+        val other = ChapterKey("other", "one")
+        rejectCheckpoint = true
+        for (chapter in listOf(key, destination, other)) {
+            player.select(chapter)
+            player.seek(chapter, 5)
+        }
+        assertEquals(setOf(key, destination, other), player.state.unsavedChapters)
+        player.setRead(key, true)
+        assertEquals(setOf(destination, other), player.state.unsavedChapters)
+        assertTrue(key in player.state.readChapters)
+        player.forgetBook(key.book)
+        assertEquals(setOf(other), player.state.unsavedChapters)
+        assertEquals(mapOf(other to 5), player.state.bookmarks)
+    }
+
+    @Test fun failedSwitchKeepsOutgoingProgressUntilSameChapterSaves() {
+        player.select(key)
+        val session = player.play()
+        player.tick(session)
+        track.head = 1
+        player.tick(session)
+        rejectCheckpoint = true
+        player.select(destination)
+        assertEquals(Phase.Paused, player.state.phase)
+        assertEquals(destination, player.state.selected)
+        assertEquals(1, abandoned)
+        assertEquals(setOf(key), player.state.unsavedChapters)
+        rejectCheckpoint = false
+        player.seek(destination, 5)
+        assertEquals(setOf(key), player.state.unsavedChapters)
+        player.select(key)
+        player.seek(key, 5)
+        assertTrue(player.state.unsavedChapters.isEmpty())
+    }
+
+    @Test fun failedRestartKeepsRewindAndLaterSeekSupersedesIt() {
+        player.select(key)
+        player.seek(key, 5)
+        rejectCheckpoint = true
+        player.restart()
+        assertEquals(0, player.state.bookmarks[key])
+        assertEquals(setOf(key), player.state.unsavedChapters)
+        rejectCheckpoint = false
+        player.seek(key, 7)
+        assertEquals(7, writes.last().third)
+        assertTrue(player.state.unsavedChapters.isEmpty())
+    }
+
     @Test fun failedSeekSaveStillPlaysTheTappedWordAndPauseRetries() {
         player.select(key)
         val session = player.play()
@@ -595,7 +718,7 @@ class PlaybackTest {
 
         rejectCheckpoint = true
         val seek = player.seek(key, 5)
-        assertEquals(StartupError.SeekSaveFailed, player.state.startupError)
+        assertEquals(setOf(key), player.state.unsavedChapters)
         assertEquals(5, player.state.bookmarks[key])
         assertEquals(0, writes.last().third)
         player.preview(key, 0)
@@ -617,7 +740,7 @@ class PlaybackTest {
         player.select(key)
         rejectCheckpoint = true
         player.seek(key, 5, requestId = 1)
-        assertEquals(StartupError.SeekSaveFailed, player.state.startupError)
+        assertEquals(setOf(key), player.state.unsavedChapters)
         assertEquals(ChapterPassage(key, text, WordRange(5, 6)), player.state.passage)
         assertEquals(Phase.Paused, player.state.phase)
         assertEquals(0, opens)

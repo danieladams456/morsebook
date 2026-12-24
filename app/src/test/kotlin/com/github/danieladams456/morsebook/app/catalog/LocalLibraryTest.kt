@@ -132,7 +132,7 @@ class LocalLibraryTest {
             .addChapters(old.chapters.single().toBuilder().setId("01")).build()
         folder.resolve("book.pb").writeBytes(legacy.toByteArray())
         val actions = mutableListOf<Boolean>()
-        val library = LocalLibrary(directory, repairHistory = { _, reset -> actions += reset })
+        val library = LocalLibrary(directory, repairHistory = { _, reset, _ -> actions += reset })
         library.addGutenberg(entry) { "New." }
         assertEquals(listOf(false), actions)
         assertTrue(library.unavailableTitles.value.isEmpty())
@@ -146,7 +146,7 @@ class LocalLibraryTest {
         assertTrue(folder.resolve("1.txt").delete())
         for (broken in listOf(false, true)) {
             if (broken) folder.resolve("book.pb").writeText("invalid")
-            val library = LocalLibrary(directory, repairHistory = { _, _ -> fail("Unconfirmed reset") })
+            val library = LocalLibrary(directory, repairHistory = { _, _, _ -> fail("Unconfirmed reset") })
             assertFailsWith<ResetRequired> {
                 library.addGutenberg(entry) { "Chapter II\n\nGoodbye.\n\nChapter I\n\nHello." }
             }
@@ -159,12 +159,12 @@ class LocalLibraryTest {
         val directory = temp.newFolder()
         LocalLibrary(directory).addGutenberg(entry) { "Hello." }
         assertTrue(directory.resolve("pg-11/1.txt").delete())
-        val library = LocalLibrary(directory, repairHistory = { _, _ -> error("Room unavailable") })
+        val library = LocalLibrary(directory, repairHistory = { _, _, _ -> error("Room unavailable") })
         val replacement = GutenbergImporter { "Chapter I\n\nNew." }
         assertFailsWith<RepairPending> { library.add(entry, importer = replacement, resetApproved = true) }
         assertTrue(library.books.value.isEmpty())
         val actions = mutableListOf<Boolean>()
-        val recovered = LocalLibrary(directory, repairHistory = { _, reset -> actions += reset })
+        val recovered = LocalLibrary(directory, repairHistory = { _, reset, _ -> actions += reset })
         assertEquals(listOf(true), actions)
         assertEquals("New.", recovered.loadChapterText(entry.id, "1"))
         assertEquals(recovered.books.value, LocalLibrary(directory).books.value)
@@ -176,7 +176,7 @@ class LocalLibraryTest {
         val replacement = directory.resolve(".repairs/${entry.id}")
         assertTrue(directory.resolve(entry.id).renameTo(replacement))
         assertTrue(replacement.resolve(".reset").createNewFile())
-        val library = LocalLibrary(directory, repairHistory = { _, _ -> fail("Already committed") })
+        val library = LocalLibrary(directory, repairHistory = { _, _, _ -> fail("Already committed") })
         assertEquals("New.", library.loadChapterText(entry.id, "1"))
         assertFalse(replacement.exists())
     }
@@ -185,7 +185,7 @@ class LocalLibraryTest {
         val directory = temp.newFolder()
         LocalLibrary(directory).addGutenberg(entry) { "Old." }
         assertTrue(directory.resolve("pg-11/1.txt").delete())
-        val library = LocalLibrary(directory, repairHistory = { _, _ -> error("Unavailable") })
+        val library = LocalLibrary(directory, repairHistory = { _, _, _ -> error("Unavailable") })
         assertFailsWith<RepairPending> { library.addGutenberg(entry) { "New." } }
         library.delete(entry.id) {}
         assertFalse(LocalLibrary(directory).contains(entry.id))

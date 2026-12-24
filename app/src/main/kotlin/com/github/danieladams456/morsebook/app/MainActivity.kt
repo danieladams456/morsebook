@@ -177,8 +177,10 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
                         StartupError.FocusDenied -> Text("Audio focus unavailable. Please try again.")
                         StartupError.PlaybackFailed -> Text("Couldn’t start playback. Please try again.")
                         StartupError.CompletionSaveFailed -> Text("Couldn’t save chapter completion.")
-                        StartupError.SeekSaveFailed -> Text("Couldn’t save the selected word.")
                         null -> Unit
+                    }
+                    if (playbackState.unsavedChapters.isNotEmpty()) {
+                        Text("Some reading progress couldn’t be saved.")
                     }
                     val settings = playbackState.settings
                     SettingControl("CW speed", "${settings.wpm} WPM", settings.wpm > 5, settings.wpm < 100,

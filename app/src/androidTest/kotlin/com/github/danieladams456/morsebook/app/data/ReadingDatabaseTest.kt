@@ -55,7 +55,7 @@ class ReadingDatabaseTest {
                 val reopened = LocalLibrary(context.filesDir.resolve("books"))
                 val restored = loadReading(reopened.books.value, reading) { reopened.loadChapterText(it.book, it.chapter) }
                 assertEquals(chapter, restored.lastPlayed)
-                assertEquals(chapter, restored.selected)
+                assertEquals(chapter, restored.playbackState().selected)
                 assertEquals(offset, restored.bookmarks[chapter])
                 val preview = PlaybackController({ reopened.loadChapterText(it.book, it.chapter) }, silent)
                     .preview(chapter, restored.bookmarks.getValue(chapter))

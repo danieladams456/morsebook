@@ -18,6 +18,9 @@ import com.github.danieladams456.morsebook.SynthesisOptions
 import com.github.danieladams456.morsebook.app.LibraryBrowser
 import com.github.danieladams456.morsebook.app.data.ReadingDatabase
 import com.github.danieladams456.morsebook.app.data.loadReading
+import com.github.danieladams456.morsebook.app.playback.AudioDevice
+import com.github.danieladams456.morsebook.app.playback.progress
+import com.github.danieladams456.morsebook.app.playback.PlaybackController
 import com.github.danieladams456.morsebook.app.playback.ChapterKey
 import com.github.danieladams456.morsebook.app.playback.MorseApplication
 import com.github.danieladams456.morsebook.catalog.CatalogBook
@@ -106,7 +109,43 @@ class CatalogJourneyTest {
         assertEquals(1, stream.read(SynthesisOptions(DEFAULT_WPM, DEFAULT_TONE_HZ), ShortArray(1)).framesWritten)
     }
 
-    @Test fun repairRestoresProgressAndClampsSavedOffsets() = withDatabase { db ->
+    @Test fun stagedRepairAlignsRoomProgressAndPreview() = withDatabase { db ->
+        val entry = CatalogBook(standardEntry().editions.last())
+        val dao = db.reading()
+        val key = ChapterKey(entry.id, "1")
+        val silent = object : AudioDevice {
+            override fun acquireFocus() = error("Unexpected playback")
+            override fun abandonFocus() = Unit
+            override fun open() = error("Unexpected playback")
+        }
+        for ((source, offset, range) in listOf(
+            Triple("A End", 18, 2..4),
+            Triple("A Longer T", 5, 2..7),
+            Triple("A ... T", 3, 0..0),
+            Triple("A 😀 T", 3, 0..0),
+            Triple("A 😀 End", 6, 5..7)
+        )) {
+            val folder = temp.newFolder()
+            LocalLibrary(folder).addGutenberg(entry) { "Chapter I\n\nOriginal long chapter." }
+            dao.started(key, offset)
+            assertTrue(folder.resolve("${entry.id}/1.txt").delete())
+            val library = LocalLibrary(folder, repairHistory = dao::repairBook)
+            library.addGutenberg(entry) { "Chapter I\n\n$source" }
+            val text = library.loadChapterText(key.book, key.chapter)
+            assertEquals(source, text)
+            val expected = range.first
+            assertEquals(expected, dao.chapters().single().offset)
+            val history = loadReading(library.books.value, dao) { error("Already repaired") }
+            val player = PlaybackController({ text }, silent)
+            player.restore(history)
+            assertEquals(expected.toFloat() / text.length, player.state.progress(key, text.length))
+            val preview = player.preview(key, player.state.bookmarks.getValue(key))
+            assertEquals(expected, preview.word?.start)
+            assertEquals(range.last + 1, preview.word?.endExclusive)
+        }
+    }
+
+    @Test fun repairRestoresProgressAtPlayableWordStarts() = withDatabase { db ->
         val entry = standardEntry()
         val folder = temp.newFolder()
         LocalLibrary(folder).add(entry, importer = fixtureImporter())
@@ -118,13 +157,13 @@ class CatalogJourneyTest {
         assertTrue(folder.resolve("${entry.id}/1.txt").delete())
         val library = LocalLibrary(folder, repairHistory = dao::repairBook)
         library.add(entry, importer = fixtureImporter())
-        val history = loadReading(library.books.value, dao) { error("Offset should already be clamped") }
-        assertEquals(5, history.bookmarks[key])
+        val history = loadReading(library.books.value, dao) { error("Offset should already be resolved") }
+        assertEquals(0, history.bookmarks[key])
         assertEquals(setOf(read), history.readChapters)
         assertEquals(key, history.lastPlayed)
         val other = ChapterKey("pg-11", "1")
         dao.checkpoint(other, 9)
-        dao.repairBook(library.books.value.single(), reset = true)
+        dao.repairBook(library.books.value.single(), reset = true) { error("Unexpected load") }
         assertEquals(null, dao.lastPlayed())
         assertEquals(listOf(other.book), dao.chapters().map { it.book })
     }
@@ -154,7 +193,7 @@ class CatalogJourneyTest {
         ui.onNodeWithText(pg.title).performClick()
         ui.onNodeWithText("Repair book").performClick()
         waitFor("Chapter I")
-        waitFor { app.playback.state.value.bookmarks[key] == 3 }
+        waitFor { app.playback.state.value.bookmarks[key] == 0 }
         assertEquals(key, app.playback.state.value.lastPlayed)
         assertEquals(pg.id, app.library.books.value.single().id)
     }
@@ -166,7 +205,7 @@ class CatalogJourneyTest {
         LocalLibrary(folder).addGutenberg(pg) { "Old." }
         assertTrue(folder.resolve("${pg.id}/1.txt").delete())
         val actions = mutableListOf<Boolean>()
-        val library = LocalLibrary(folder, repairHistory = { _, reset -> actions += reset })
+        val library = LocalLibrary(folder, repairHistory = { _, reset, _ -> actions += reset })
         val index = temp.newFile()
         GZIPOutputStream(index.outputStream()).use { entry.writeEntryTo(it) }
         val attempts = AtomicInteger()
@@ -267,7 +306,7 @@ class CatalogJourneyTest {
             loadReading(reopened.books.value, db.reading()) { error("Valid bookmark needs only metadata") }
         }
         assertEquals(key, history.lastPlayed)
-        assertEquals(key, history.selected)
+        assertEquals(key, history.playbackState().selected)
         val text = reopened.loadChapterText(key.book, key.chapter)
         assertTrue(text.startsWith("CHAPTER I. Into the Primitive"))
         val stream = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
