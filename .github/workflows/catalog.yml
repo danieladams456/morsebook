@@ -72,7 +72,7 @@ jobs:
         if: steps.files.outputs.action == 'publish'
         run: |
           cp tools/catalog/build/manifest.json catalog/manifest.json
-          ./gradlew :app:seedCatalogCache -PcatalogFile=tools/catalog/build/catalog.pb.gz
+          ./gradlew :catalog:seedCatalogCache -PcatalogFile=tools/catalog/build/catalog.pb.gz
       - name: Validate catalog, host tests and debug APK
         if: steps.files.outputs.action == 'publish'
         run: ./gradlew :core:validateCatalog :core:test --tests '*.catalog.*' :app:testDebugUnitTest --tests '*.catalog.*' :app:assembleDebug

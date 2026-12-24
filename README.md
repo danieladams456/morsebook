@@ -37,11 +37,11 @@ After warming dependencies and the catalog, try
 ./gradlew clean :app:assembleDebug --offline
 ```
 
-For a missing or damaged catalog, run `./gradlew :app:resolveCatalog` online.
+For a missing or damaged catalog, run `./gradlew :catalog:resolveCatalog` online.
 If you already have the pinned release asset, seed the cache offline instead.
 
 ```sh
-./gradlew --offline :app:seedCatalogCache -PcatalogFile=/path/to/catalog.pb.gz
+./gradlew --offline :catalog:seedCatalogCache -PcatalogFile=/path/to/catalog.pb.gz
 ```
 
 The file must match the committed pin. See [catalog publication](tools/catalog/README.md#catalog-publication)

@@ -1,0 +1,16 @@
+edition = "2026";
+
+package morsebook.v1;
+
+import "morsebook/v1/book.proto";
+
+// Builder input only. Keep scores and installed content out of source snapshots.
+message SourceEdition {
+  string id = 1;
+  string title = 2;
+  repeated string authors = 3;
+  repeated string subjects = 4;
+  reserved 5, 7, 8; // Legacy Book chapters, quality and revision.
+  Source source = 6;
+  bool has_cover = 9;
+}

@@ -29,10 +29,10 @@ def opf(slug, extra=""):
 
 
 class CatalogTest(unittest.TestCase):
-    def test_cover_quality_requires_manifest_declaration(self):
+    def test_cover_flag_requires_manifest_declaration(self):
         raw = opf(A).replace(b"</package>", b'<manifest><item properties="svg cover-image"/></manifest></package>')
-        self.assertEqual(catalog.parse_book(A, raw).quality, 60)
-        self.assertEqual(catalog.parse_book(A, opf(A)).quality, 40)
+        self.assertTrue(catalog.parse_book(A, raw).has_cover)
+        self.assertFalse(catalog.parse_book(A, opf(A)).has_cover)
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

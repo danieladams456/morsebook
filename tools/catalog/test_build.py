@@ -8,9 +8,10 @@ from unittest.mock import patch
 
 import build
 import catalog
+import grouping
 import manifest
 import verify_pin
-from grouping import gutenberg
+from gutenberg import gutenberg
 from test_catalog import A, B, opf, sitemap
 
 
@@ -64,28 +65,33 @@ Waves","Marín, Alex; Doe, Jane",
 
     def test_editions_are_non_increasing_by_score_before_tie_breaks(self):
         books = [catalog.parse_book(slug, opf(slug, "<dc:creator>Writer</dc:creator>")) for slug in (A, B)]
-        books[0].quality, books[1].quality = 10, 20
+        books[1].has_cover = True
         catalog.write_records(self.snapshot, books)
         inputs = gutenberg(self.csv)
-        inputs[0][4].quality = 30
+        baseline = self.snapshot.read_bytes()
         build.publish(self.snapshot, inputs, self.output)
         entries = catalog.read_records(self.output, build.CatalogEntry)
         mixed = next(e for e in entries if len(e.editions) == 3)
-        self.assertEqual([b.quality for b in mixed.editions], [30, 20, 10])
+        self.assertEqual([b.quality for b in mixed.editions], [60, 40, 40])
+        with patch("grouping.book_quality", side_effect=lambda *, has_cover: 10 if has_cover else 90):
+            build.publish(self.snapshot, inputs, self.output)
+        entries = catalog.read_records(self.output, build.CatalogEntry)
+        mixed = next(e for e in entries if len(e.editions) == 3)
+        self.assertEqual([b.id for b in mixed.editions], [books[0].id, "pg-4", books[1].id])
+        self.assertEqual([b.quality for b in mixed.editions], [90, 90, 10])
+        self.assertEqual(self.snapshot.read_bytes(), baseline)
 
     def test_results_ordered_by_quality_folded_title_and_id(self):
         book = catalog.parse_book(A, opf(A))
-        book.quality = 0
+        book.has_cover = True
         catalog.write_records(self.snapshot, [book])
         inputs = gutenberg(self.csv)
-        for n, title, score in [(2, "Zulu", 90), (4, "Éclair", 50), (5, "Zoo", 50),
-                                (6, "ECLAIR", 50), (10, "Alpha", 1)]:
+        for n, title in [(2, "Zulu"), (4, "Éclair"), (5, "Zoo"), (6, "ECLAIR"), (10, "Alpha")]:
             inputs[0][n].title = title
-            inputs[0][n].quality = score
         build.publish(self.snapshot, inputs, self.output)
         entries = catalog.read_records(self.output, build.CatalogEntry)
         self.assertEqual([e.editions[0].id for e in entries],
-                         ["pg-2", "pg-4", "pg-6", "pg-5", "pg-10", book.id])
+                         [book.id, "pg-10", "pg-4", "pg-6", "pg-5", "pg-2"])
 
     def test_snapshot_must_match_every_standard_edition_including_metadata(self):
         a, b = [catalog.parse_book(slug, opf(slug)) for slug in (A, B)]
@@ -99,7 +105,6 @@ Waves","Marín, Alex; Doe, Jane",
         catalog.write_records(self.snapshot, [a, b])
         with self.assertRaisesRegex(ValueError, "Missing snapshot"):
             build.verify_snapshot(self.snapshot, self.output)
-        a.quality += 1
         catalog.write_records(self.snapshot, [a])
         with patch("grouping.book_quality", return_value=99), patch("socket.socket", side_effect=AssertionError):
             build.verify_snapshot(self.snapshot, self.output)
@@ -127,8 +132,11 @@ Waves","Marín, Alex; Doe, Jane",
 
     def test_pair_rejects_installed_fields(self):
         for field in ("revision", "chapters"):
-            book = catalog.parse_book(A, opf(A))
-            catalog.write_records(self.snapshot, [book])
+            source = catalog.parse_book(A, opf(A))
+            catalog.write_records(self.snapshot, [source])
+            build.publish(self.snapshot, gutenberg(self.csv), self.output)
+            entries = catalog.read_records(self.output, build.CatalogEntry)
+            book = next(b for entry in entries for b in entry.editions if b.id == source.id)
             if field == "revision":
                 book.revision = ""
             else:
@@ -137,8 +145,66 @@ Waves","Marín, Alex; Doe, Jane",
             with self.assertRaisesRegex(ValueError, "Installed content"):
                 build.verify_snapshot(self.snapshot, self.output)
             catalog.write_records(self.snapshot, [book])
-            with self.assertRaisesRegex(ValueError, "Installed content"):
+            with self.assertRaisesRegex(ValueError, "Invalid source fields"):
                 list(catalog.snapshot_books(self.snapshot))
+
+    def test_snapshot_requires_explicit_cover_flag(self):
+        source = catalog.parse_book(A, opf(A))
+        source.ClearField("has_cover")
+        catalog.write_records(self.snapshot, [source])
+        with self.assertRaisesRegex(ValueError, "missing cover flag"):
+            list(catalog.snapshot_books(self.snapshot))
+
+    def test_offline_uses_baseline_or_explicit_snapshot_and_clears_stale_candidates(self):
+        explicit = self.data / "explicit.pb.gz"
+        custom = self.data / "custom.pb.gz"
+        candidates = [self.output, build.BUILD / catalog.SNAPSHOT, build.BUILD / "manifest.json"]
+        build.BUILD.mkdir()
+        args = ["build.py", "--offline", "--gutenberg", str(self.csv)]
+        with patch("build.SNAPSHOT", self.snapshot), patch("builtins.print"):
+            for slug, source, output in [(A, self.snapshot, self.output), (B, explicit, custom)]:
+                book = catalog.parse_book(slug, opf(slug))
+                catalog.write_records(source, [book])
+                baseline = source.read_bytes()
+                for candidate in candidates:
+                    candidate.write_bytes(b"stale")
+                options = [] if source == self.snapshot else ["--snapshot", str(source), "--output", str(output)]
+                with patch("sys.argv", [*args, *options]):
+                    build.main()
+                build.verify_snapshot(source, output)
+                self.assertEqual(source.read_bytes(), baseline)
+                if output == custom:
+                    self.assertFalse(any(path.exists() for path in candidates))
+
+    def test_rejects_output_overwriting_baseline_or_feed(self):
+        catalog.write_records(self.snapshot, [catalog.parse_book(A, opf(A))])
+        for path in (self.snapshot, self.csv):
+            before = path.read_bytes()
+            args = ["build.py", "--offline", "--gutenberg", str(self.csv), "--output", str(path)]
+            with (patch("build.SNAPSHOT", self.snapshot), patch("sys.argv", args),
+                  patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit)):
+                build.main()
+            self.assertEqual(path.read_bytes(), before)
+
+    def test_failed_asset_replace_discards_already_written_candidates(self):
+        catalog.write_records(self.snapshot, [catalog.parse_book(A, opf(A))])
+        baseline = self.snapshot.read_bytes()
+        cached = self.csv.read_bytes()
+        args = ["build.py", "--offline", "--gutenberg", str(self.csv)]
+        replace = Path.replace
+
+        def fail_asset(path, target):
+            if target == self.output:
+                raise OSError("asset replacement failed")
+            return replace(path, target)
+
+        with (patch("build.SNAPSHOT", self.snapshot), patch("sys.argv", args),
+              patch.object(Path, "replace", fail_asset),
+              self.assertRaisesRegex(OSError, "asset replacement failed")):
+            build.main()
+        self.assertFalse(any(build.BUILD.glob("*")))
+        self.assertEqual(self.snapshot.read_bytes(), baseline)
+        self.assertEqual(self.csv.read_bytes(), cached)
 
     def test_pin_rejects_an_extra_gzip_member_even_with_matching_digest(self):
         catalog.write_records(self.snapshot, [catalog.parse_book(A, opf(A))])
@@ -150,7 +216,9 @@ Waves","Marín, Alex; Doe, Jane",
             verify_pin.verify(pin, self.snapshot, self.output)
 
     def test_generation_rejects_incorrect_score_and_swapped_ties(self):
-        pg, _ = gutenberg(self.csv)
+        sources, _ = gutenberg(self.csv)
+        pg = {int(b.source.external_id): b for group in grouping.generate_groups(sources.values())
+              for b in group}
         for groups, error in [([[pg[6]], [pg[5]]], "Result out of order"),
                               ([[pg[2], pg[10]]], "Edition out of order"),
                               ([[pg[4]]], "Incorrect quality")]:
@@ -161,14 +229,12 @@ Waves","Marín, Alex; Doe, Jane",
             with self.assertRaisesRegex(ValueError, error):
                 build.verify_generated(self.output, scores)
 
-    def test_collision_keeps_previous_asset(self):
-        self.output.parent.mkdir()
-        self.output.write_bytes(b"previous")
+    def test_duplicate_input_rejected(self):
         book = catalog.parse_book(A, opf(A))
         catalog.write_records(self.snapshot, [book, book])
         with self.assertRaisesRegex(ValueError, "duplicate"):
             build.publish(self.snapshot, gutenberg(self.csv), self.output)
-        self.assertEqual(self.output.read_bytes(), b"previous")
+        self.assertFalse(self.output.exists())
 
     def test_clean_checkout_refresh_only_fetches_new_urls(self):
         first = catalog.parse_book(A, opf(A))
@@ -200,7 +266,7 @@ Waves","Marín, Alex; Doe, Jane",
             catalog.refresh(diagnostic, offline=True)
             self.assertEqual((diagnostic / catalog.SNAPSHOT).read_bytes(), before)
 
-    def test_failed_second_refresh_keeps_last_candidate(self):
+    def test_failed_second_refresh_discards_candidates(self):
         catalog.write_records(self.snapshot, [catalog.parse_book(A, opf(A))])
         args = ["build.py", "--gutenberg", str(self.csv)]
         with (patch("build.SNAPSHOT", self.snapshot), patch("build.PUBLISH_CACHE", self.data / "opf"),
@@ -209,10 +275,12 @@ Waves","Marín, Alex; Doe, Jane",
               patch("build.urlopen", return_value=io.BytesIO(b"invalid feed"))):
             with patch("sys.argv", [*args, "--offline"]):
                 build.main()
-            previous = {p: p.read_bytes() for p in build.BUILD.iterdir()}
+            baseline = self.snapshot.read_bytes()
             with patch("sys.argv", args), self.assertRaises(gzip.BadGzipFile):
                 build.main()
-            self.assertEqual(previous, {p: p.read_bytes() for p in build.BUILD.iterdir()})
+            self.assertFalse(any(build.BUILD.glob("*")))
+            self.assertEqual(self.snapshot.read_bytes(), baseline)
+            self.assertTrue(any((self.data / "opf").rglob("*.opf")))
 
     def test_ci_download_and_offline_replay_without_opfs(self):
         catalog.write_records(self.snapshot, [catalog.parse_book(A, opf(A))])
@@ -231,7 +299,7 @@ Waves","Marín, Alex; Doe, Jane",
             entries = catalog.read_records(self.output, build.CatalogEntry)
             self.assertTrue(all(b.HasField("quality") for e in entries for b in e.editions))
             snapshot = list(catalog.snapshot_books(build.BUILD / catalog.SNAPSHOT))
-            self.assertTrue(all(b.HasField("quality") for b in snapshot))
+            self.assertTrue(all(b.HasField("has_cover") for b in snapshot))
             with patch("sys.argv", [*args, "--offline"]):
                 build.main()
             mirror.assert_called_once_with(build.MIRROR, timeout=60)
@@ -241,4 +309,22 @@ Waves","Marín, Alex; Doe, Jane",
             with patch("sys.argv", [*args, "--skip-se-refresh"]), self.assertRaises(gzip.BadGzipFile):
                 build.main()
             self.assertEqual(cache.read_bytes(), self.csv.read_bytes())
-            self.assertEqual(first, self.output.read_bytes())
+            self.assertFalse(self.output.exists())
+
+    def test_partial_write_discards_candidates_and_preserves_inputs(self):
+        catalog.write_records(self.snapshot, [catalog.parse_book(A, opf(A))])
+        baseline = self.snapshot.read_bytes()
+        cached = self.csv.read_bytes()
+        args = ["build.py", "--offline", "--gutenberg", str(self.csv)]
+
+        def fail_write(path, records):
+            path.write_bytes(b"partial")
+            raise OSError("disk full")
+
+        with (patch("build.SNAPSHOT", self.snapshot), patch("sys.argv", args),
+              patch("catalog.write_records", side_effect=fail_write),
+              self.assertRaisesRegex(OSError, "disk full")):
+            build.main()
+        self.assertFalse(any(build.BUILD.glob("*")))
+        self.assertEqual(self.snapshot.read_bytes(), baseline)
+        self.assertEqual(self.csv.read_bytes(), cached)

@@ -4,11 +4,11 @@ The installed MVP verification results include the calibrated fixtures, signed r
 
 The most expensive playback bug is silently saving the wrong place. Drive the controller from tests that can advance the speaker’s playback head independently of the render queue. Use the device to establish that Android really advances that head, keeps the service alive behind the lock screen, and restores durable state after process loss. Use Maestro for the handful of promises a listener can verify through the shipped UI.
 
-This plan covers the three MVP screens, playback, and on-device persistence. It also covers finding and downloading Gutenberg books for offline playback. The layers and cadence below adapt Android’s testing pyramid to a media app. [Functional requirements](functional-requirements.md) · [Architecture](architecture.md) · [Android testing strategies](https://developer.android.com/training/testing/fundamentals/strategies)
+This plan covers all five screens, playback, and on-device persistence. It also covers finding and downloading Standard Ebooks and Gutenberg books for offline playback. The layers and cadence below adapt Android’s testing pyramid to a media app. [Functional requirements](functional-requirements.md) · [Architecture](architecture.md) · [Android testing strategies](https://developer.android.com/training/testing/fundamentals/strategies)
 
 ## Starting point
 
-Prepare the [offline catalog](../README.md#build-android-with-the-offline-catalog) before Android tests. Gradle includes `:core`, `:cli` and `:app`. They use JUnit 4, JDK 25 and Java 17 targets. Core already exercises mark/gap timing, buffer slices, option changes and positions across resumes. CLI tests cover rendering. App tests validate the generated catalog and the original installed Protobuf fixtures. The Python/NumPy validator independently measures generated WAV files and tests its ability to detect bad pitch, truncation and word gaps. Keep these checks as the synthesis reference. [Root build](../build.gradle.kts) · [Validator instructions](../validator/README.md)
+Prepare the [offline catalog](../README.md#build-android-with-the-offline-catalog) before Android tests. The neutral `:catalog` project stages the pin. Kotlin modules include `:core`, `:cli` and `:app`. They use JUnit 4, JDK 25 and Java 17 targets. Core already exercises mark/gap timing, buffer slices, option changes and positions across resumes. CLI tests cover rendering. App tests validate the generated catalog and the original installed Protobuf fixtures. The Python/NumPy validator independently measures generated WAV files and tests its ability to detect bad pitch, truncation and word gaps. Keep these checks as the synthesis reference. [Root build](../build.gradle.kts) · [Validator instructions](../validator/README.md)
 
 Run the [catalog gates](../tools/catalog/README.md#catalog-verification) on
 the same resolved asset. With networking disabled and no OPFs, the pinned
@@ -19,6 +19,14 @@ integer bounds in Python and Gradle. Kotlin fixtures reject chapters and
 revision on alternate editions and verify that installation clears stale
 revision when a download supplies none. Keep named search examples separate
 from generic reader tests.
+
+Run `./gradlew --offline :core:validateCatalog` with a warm cache and confirm
+no Android tasks run. Add `:app:assembleDebug` and compare the SHA-256 of
+`catalog/build/generated/offlineCatalog/catalog.pb.gz` with the APK's
+`assets/catalog.pb.gz`. Both consumers must use the same staged bytes.
+Python fixtures rescore unchanged source facts, compare study and published
+group order, and inject failures before writing, during encoding and after
+partial publication to check that only caches and baseline inputs survive.
 
 Normal builds start with an empty Library. Android instrumentation copies the two installed books from the test APK. For process-loss and Maestro journeys, `./gradlew -PdeviceFixtures :app:installDebug` packages the same fixtures and a test application in the debug APK so clearing app data works offline.
 

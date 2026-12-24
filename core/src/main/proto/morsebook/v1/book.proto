@@ -21,12 +21,12 @@ message Book {
   string revision = 8;
 }
 
-message Source {
+export message Source {
   SourceType type = 1;
   string external_id = 2;
 }
 
-enum SourceType {
+export enum SourceType {
   SOURCE_TYPE_UNSPECIFIED = 0;
   PROJECT_GUTENBERG = 1;
   STANDARD_EBOOKS = 2;

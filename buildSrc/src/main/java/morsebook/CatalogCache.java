@@ -36,8 +36,8 @@ public final class CatalogCache {
                 } catch (IOException invalid) {
                     if (offline) {
                         throw new IOException("Offline catalog missing or corrupt for " + pin.version()
-                                + " (SHA-256 " + pin.sha256() + "). Run :app:resolveCatalog without --offline"
-                                + " or :app:seedCatalogCache -PcatalogFile=/path/to/catalog.pb.gz", invalid);
+                                + " (SHA-256 " + pin.sha256() + "). Run :catalog:resolveCatalog without --offline"
+                                + " or :catalog:seedCatalogCache -PcatalogFile=/path/to/catalog.pb.gz", invalid);
                     }
                     download();
                 }

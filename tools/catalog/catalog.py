@@ -21,8 +21,8 @@ from google.protobuf.proto import parse_length_prefixed, serialize_length_prefix
 from google.protobuf.message import DecodeError
 
 import github
-from grouping import book_quality
-from morsebook.v1.book_pb2 import Book, STANDARD_EBOOKS
+from morsebook.v1.snapshot_pb2 import SourceEdition
+from morsebook.v1.book_pb2 import STANDARD_EBOOKS
 
 SOURCE = re.compile(r"https?://(?:www\.)?gutenberg\.org/ebooks/([0-9]+)/?")
 SITEMAP = "https://standardebooks.org/sitemap"
@@ -70,12 +70,12 @@ def parse_book(slug, xml):
     titles = values("title")
     if values("identifier") != [url] or not titles:
         raise ValueError(f"Invalid identifier or title for {slug}: {values('identifier')}")
-    book = Book(id=edition_id(url),
-                title=titles[0], authors=values("creator"), subjects=values("subject"))
+    book = SourceEdition(id=edition_id(url), title=titles[0],
+                         authors=values("creator"), subjects=values("subject"))
     book.source.type = STANDARD_EBOOKS
     book.source.external_id = url
     items = package.findall("{http://www.idpf.org/2007/opf}manifest/{http://www.idpf.org/2007/opf}item")
-    book.quality = book_quality(has_cover=any("cover-image" in item.get("properties", "").split() for item in items))
+    book.has_cover = any("cover-image" in item.get("properties", "").split() for item in items)
     return book
 
 
@@ -91,7 +91,7 @@ def atomic_write(path):
             Path(tmp.name).unlink(missing_ok=True)
 
 
-def read_records(path, message_type=Book):
+def read_records(path, message_type=SourceEdition):
     with gzip.open(path) as stream:
         while (book := parse_length_prefixed(message_type, stream)) is not None:
             yield book
@@ -117,7 +117,11 @@ def validate_metadata(book):
 def snapshot_books(path):
     seen = set()
     for book in read_records(path):
-        validate_metadata(book)
+        # Protobuf otherwise preserves legacy scores and installed fields on refresh.
+        size = book.ByteSize()
+        book.DiscardUnknownFields()
+        if book.ByteSize() != size or not book.HasField("has_cover"):
+            raise ValueError(f"Invalid source fields or missing cover flag: {book.id}")
         url = book.source.external_id
         if (book.source.type != STANDARD_EBOOKS or not url.startswith(BASE)
                 or not re.fullmatch(r"[a-z0-9_-]+(?:/[a-z0-9_-]+)+", url[len(BASE):])
