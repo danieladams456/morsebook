@@ -1,7 +1,7 @@
 package com.github.danieladams456.morsebook.app.catalog
 
 import com.github.danieladams456.morsebook.app.data.Book
-import com.github.danieladams456.morsebook.catalog.CatalogBook
+import com.github.danieladams456.morsebook.catalog.CatalogEdition
 import com.github.danieladams456.morsebook.catalog.NormalizedChapter
 import com.github.danieladams456.morsebook.catalog.validateIdentity
 import java.io.File
@@ -34,18 +34,18 @@ private fun validateBook(folder: File, expectedId: String, metadata: Metadata): 
 internal enum class CoverFormat(val filename: String) { JPEG("cover.jpg"), PNG("cover.png") }
 internal class Cover(val format: CoverFormat, val bytes: ByteArray)
 
-internal class ResetRequired(val entry: CatalogBook, val replacement: ImportedBook) : Exception()
+internal class ResetRequired(val entry: CatalogEdition, val replacement: ImportedBook) : Exception()
 internal class RepairPending(val book: Book, cause: Exception) : IllegalStateException(cause)
-internal class DeletionPending(val entry: CatalogBook) : IllegalStateException()
+internal class DeletionPending(val entry: CatalogEdition) : IllegalStateException()
+
+// Prepare history against staged text, then publish it only after the final rename.
+internal typealias PrepareRepair = (Book, (String) -> String) -> () -> Unit
 
 internal class LocalLibrary(
     private val directory: File,
     private val repairHistory: (Book, Boolean, (String) -> String) -> Unit = { _, _, _ -> error("History unavailable") },
     private val removeFiles: (File) -> Boolean = File::deleteRecursively
 ) {
-    // Live repairs prepare history while the replacement is still retryable.
-    // The returned action queues it for playback only after the rename succeeds.
-    @Volatile var prepareRepair: ((Book, (String) -> String) -> () -> Unit)? = null
     private val repairs = directory.resolve(".repairs")
     private val staging = directory.resolve("pending")
     private val pendingDeletes = directory.resolve(".deleting")
@@ -112,27 +112,23 @@ internal class LocalLibrary(
         return directory.resolve("$bookId/$chapterId.txt").readText()
     }
 
-    fun add(entry: CatalogBook, cover: Cover? = null, importer: BookImporter, resetApproved: Boolean = false): Book {
-        val id = entry.id
-        val repairing = synchronized(this) {
-            installedOrCheckPending(entry)?.let { return it }
-            retryCleanup(id)
-            id in unavailable.value
-        }
-        val imported = importer.importBook(entry.metadata)
-        return synchronized(this) {
-            installedOrCheckPending(entry)?.let { return it }
-            check(repairing == (id in unavailable.value)) { "Installation changed during download" }
-            val ids = if (repairing && !resetApproved) compatibleIds(id, imported.chapters) else null
-            if (repairing && !resetApproved && ids == null) {
-                throw ResetRequired(entry, imported)
-            }
-            val metadata = entry.metadata.toBuilder().clearRevision().apply {
-                imported.revision?.takeIf { it.isNotBlank() }?.let { setRevision(it) }
-            }.build()
-            val book = install(metadata, imported.chapters, cover, repairing, ids)
-            publish(book, repairing)
-        }
+    // null means that an installed copy (possibly a recovered repair) is ready.
+    fun prepare(entry: CatalogEdition, prepareRepair: PrepareRepair? = null): Boolean? {
+        if (installedOrCheckPending(entry, prepareRepair) != null) return null
+        retryCleanup(entry.id)
+        return entry.id in unavailable.value
+    }
+
+    fun commit(entry: CatalogEdition, imported: ImportedBook, repairing: Boolean,
+               resetApproved: Boolean = false, cover: Cover? = null, prepareRepair: PrepareRepair? = null): Book {
+        installedOrCheckPending(entry, prepareRepair)?.let { return it }
+        check(repairing == (entry.id in unavailable.value)) { "Installation changed during download" }
+        val ids = if (repairing && !resetApproved) compatibleIds(entry.id, imported.chapters) else null
+        if (repairing && !resetApproved && ids == null) throw ResetRequired(entry, imported)
+        val metadata = entry.metadata.toBuilder().clearRevision().apply {
+            imported.revision?.takeIf { it.isNotBlank() }?.let { setRevision(it) }
+        }.build()
+        return publish(install(metadata, imported.chapters, cover, repairing, ids, prepareRepair), repairing)
     }
 
     private fun publish(book: Book, repaired: Boolean): Book {
@@ -141,13 +137,13 @@ internal class LocalLibrary(
         return book
     }
 
-    private fun installedOrCheckPending(entry: CatalogBook): Book? {
+    private fun installedOrCheckPending(entry: CatalogEdition, prepareRepair: PrepareRepair?): Book? {
         if (pendingDeletes.resolve(entry.id).exists()) throw DeletionPending(entry)
         books.value.firstOrNull { it.id == entry.id }?.let { return it }
         val replacement = repairs.resolve(entry.id)
         if (!replacement.exists()) return null
         val book = validateBook(replacement, entry.id, readMetadata(replacement))
-        finishRepair(replacement, book)
+        finishRepair(replacement, book, prepareRepair)
         return publish(book, repaired = true)
     }
 
@@ -158,7 +154,7 @@ internal class LocalLibrary(
         return ids.takeIf { it.all(chapterIdPattern::matches) && it.distinct().size == it.size }
     }
 
-    private fun finishRepair(folder: File, book: Book) {
+    private fun finishRepair(folder: File, book: Book, prepareRepair: PrepareRepair? = null) {
         val publishHistory = try {
             val target = directory.resolve(book.id)
             fun stagedText(chapter: String) = folder.resolve("$chapter.txt").readText()
@@ -184,7 +180,7 @@ internal class LocalLibrary(
     }
 
     private fun install(entry: Metadata, chapters: List<NormalizedChapter>, cover: Cover?,
-                        repairing: Boolean, ids: List<String>?): Book {
+                        repairing: Boolean, ids: List<String>?, prepareRepair: PrepareRepair?): Book {
         check(staging.mkdir())
         try {
             val metadata = entry.toBuilder().clearChapters()
@@ -204,7 +200,7 @@ internal class LocalLibrary(
                 if (ids == null) check(staging.resolve(".reset").createNewFile())
                 val replacement = repairs.resolve(entry.id)
                 Files.move(staging.toPath(), replacement.toPath(), StandardCopyOption.ATOMIC_MOVE)
-                finishRepair(replacement, book)
+                finishRepair(replacement, book, prepareRepair)
             } else {
                 Files.move(staging.toPath(), directory.resolve(entry.id).toPath(), StandardCopyOption.ATOMIC_MOVE)
             }
@@ -221,7 +217,6 @@ internal class LocalLibrary(
         unavailable.value = unavailable.value - id
     }
 
-    @Synchronized
     fun delete(id: String, clearHistory: () -> Unit) {
         val title = unavailable.value[id] ?: books.value.firstOrNull { it.id == id }?.title ?: return
         val removed = pendingDeletes.resolve(id)
@@ -267,7 +262,6 @@ internal class LocalLibrary(
         trash.listFiles()?.filter { id == null || it.name.startsWith("$id.") }?.forEach { removeFiles(it) }
     }
 
-    @Synchronized
     fun finishPendingDeletes(clearHistory: (String) -> Unit) {
         retryCleanup()
         var failure: Exception? = null

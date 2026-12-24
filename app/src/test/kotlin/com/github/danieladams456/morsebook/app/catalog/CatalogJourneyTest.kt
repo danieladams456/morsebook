@@ -59,7 +59,7 @@ class CatalogJourneyTest {
         ui.setContent {
             MaterialTheme {
                 LibraryBrowser(app.library.books.collectAsState().value, app.playback, catalogFactory = {
-                    CatalogBrowserModel(app.library, { ContentSearch.open(index.inputStream()) }, fixtureImporter())
+                    CatalogBrowserModel(app.coordinator, { ContentSearch.open(index.inputStream()) }, fixtureImporter())
                 })
             }
         }
@@ -183,9 +183,9 @@ class CatalogJourneyTest {
             MaterialTheme {
                 LibraryBrowser(app.library.books.collectAsState().value, app.playback,
                     catalogFactory = {
-                        CatalogBrowserModel(app.library, { ContentSearch.open(index.inputStream()) },
+                        CatalogBrowserModel(app.coordinator, { ContentSearch.open(index.inputStream()) },
                             GutenbergImporter { "Chapter I\n\nNew." })
-                    }, deleteBook = app.playback::deleteBook,
+                    }, deleteBook = app.coordinator::deleteBook,
                     unavailable = app.library.unavailableTitles.collectAsState().value)
             }
         }
@@ -209,7 +209,7 @@ class CatalogJourneyTest {
         val index = temp.newFile()
         GZIPOutputStream(index.outputStream()).use { entry.writeEntryTo(it) }
         val attempts = AtomicInteger()
-        val model = CatalogBrowserModel(library, { ContentSearch.open(index.inputStream()) },
+        val model = CatalogBrowserModel(LibraryCoordinator(library), { ContentSearch.open(index.inputStream()) },
             ProviderImporter(GutenbergImporter { attempts.incrementAndGet(); "Chapter I\n\nNew." },
                 StandardEbooksImporter { throw IOException("Offline") }))
         model.select(entry)
@@ -234,7 +234,7 @@ class CatalogJourneyTest {
         val entry = CatalogBook(editions.first(), editions)
         val index = temp.newFile()
         GZIPOutputStream(index.outputStream()).use { entry.writeEntryTo(it) }
-        val model = CatalogBrowserModel(library, { ContentSearch.open(index.inputStream()) },
+        val model = CatalogBrowserModel(LibraryCoordinator(library), { ContentSearch.open(index.inputStream()) },
             ProviderImporter(GutenbergImporter { throw IOException("Offline") }, fixtureImporter()))
         model.select(entry)
         ui.setContent { MaterialTheme { CatalogBrowser(model, {}, {}) } }
@@ -251,7 +251,7 @@ class CatalogJourneyTest {
         library.addGutenberg(other) { "Other text." }
         val index = temp.newFile()
         GZIPOutputStream(index.outputStream()).use { entry.writeEntryTo(it) }
-        val model = CatalogBrowserModel(library, { ContentSearch.open(index.inputStream()) },
+        val model = CatalogBrowserModel(LibraryCoordinator(library), { ContentSearch.open(index.inputStream()) },
             ProviderImporter(GutenbergImporter { error("Already installed") },
                 StandardEbooksImporter { throw IOException("Offline") }))
         model.select(entry)
@@ -339,7 +339,7 @@ class CatalogJourneyTest {
         }
         val index = temp.newFile()
         GZIPOutputStream(index.outputStream()).use { book.writeEntryTo(it) }
-        val model = CatalogBrowserModel(library, { ContentSearch.open(index.inputStream()) }) { error("Unexpected download") }
+        val model = CatalogBrowserModel(LibraryCoordinator(library), { ContentSearch.open(index.inputStream()) }) { error("Unexpected download") }
         model.select(book)
         ui.setContent { MaterialTheme { CatalogBrowser(model, {}, {}) } }
         ui.onNodeWithText("Deletion pending. Will retry at startup.").performScrollTo().assertIsDisplayed()
@@ -358,7 +358,7 @@ class CatalogJourneyTest {
         val cleared = AtomicInteger()
         val ready = CountDownLatch(1)
         val factory = {
-            CatalogBrowserModel(app.library, {
+            CatalogBrowserModel(app.coordinator, {
                 check(Looper.myLooper() != Looper.getMainLooper())
                 loads.incrementAndGet()
                 check(ready.await(15, TimeUnit.SECONDS))
@@ -428,7 +428,7 @@ class CatalogJourneyTest {
         lateinit var browser: CatalogBrowserModel
         ui.setContent {
             LibraryBrowser(app.library.books.collectAsState().value, app.playback, catalogFactory = {
-                CatalogBrowserModel(app.library, { index }) { error("Unexpected download") }
+                CatalogBrowserModel(app.coordinator, { index }) { error("Unexpected download") }
                     .also { browser = it }
             })
         }
@@ -462,7 +462,7 @@ class CatalogJourneyTest {
         var attempts = 0
         val cleared = AtomicInteger()
         val factory = {
-            CatalogBrowserModel(app.library, { ContentSearch.open(index.inputStream()) }, ProviderImporter(GutenbergImporter {
+            CatalogBrowserModel(app.coordinator, { ContentSearch.open(index.inputStream()) }, ProviderImporter(GutenbergImporter {
                 if (++attempts == 1) throw IOException("Offline")
                 "Chapter I\n\nDown the rabbit hole."
             })).apply { addCloseable { cleared.incrementAndGet() } }
@@ -470,7 +470,7 @@ class CatalogJourneyTest {
         ui.setContent {
             MaterialTheme {
                 LibraryBrowser(app.library.books.collectAsState().value, app.playback,
-                    catalogFactory = factory, deleteBook = app.playback::deleteBook)
+                    catalogFactory = factory, deleteBook = app.coordinator::deleteBook)
             }
         }
         waitFor("Library")

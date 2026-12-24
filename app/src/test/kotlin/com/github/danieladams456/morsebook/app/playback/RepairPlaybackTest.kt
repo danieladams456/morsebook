@@ -8,6 +8,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.*
+import kotlinx.coroutines.*
 import org.junit.After
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -34,7 +35,7 @@ class RepairPlaybackTest {
 
     private fun drain() { worker.submit {}.get(10, TimeUnit.SECONDS) }
 
-    @Test fun coldNotificationLeavesRecoveryToPlaybackWorkerBeforeRestoringSelection() {
+    @Test fun coldNotificationWaitsForRecoveryBeforeRestoringSelection() {
         seed()
         assertTrue(target.copyRecursively(replacement))
         assertTrue(target.resolve("1.txt").delete())
@@ -43,6 +44,7 @@ class RepairPlaybackTest {
         val runtime = PlaybackRuntime(app, worker, PlaybackSettings(app.store))
         runtime.media.notification(null, Phase.Paused)
         release.countDown()
+        runBlocking { runtime.ready.await() }
         drain()
 
         assertFalse(replacement.exists())
@@ -54,6 +56,7 @@ class RepairPlaybackTest {
         seed(offset = 9) // The old repair left the bookmark inside "world".
         assertTrue(target.renameTo(replacement))
         val runtime = PlaybackRuntime(app, worker, PlaybackSettings(app.store))
+        runBlocking { runtime.ready.await() }
         drain()
 
         val state = runtime.state.value
@@ -73,6 +76,7 @@ class RepairPlaybackTest {
         assertTrue(target.renameTo(staged))
         assertTrue(target.mkdir())
         val runtime = PlaybackRuntime(app, worker, PlaybackSettings(app.store))
+        runBlocking { runtime.ready.await() }
         drain()
         assertTrue(target.delete())
         assertTrue(staged.renameTo(replacement))
@@ -86,9 +90,111 @@ class RepairPlaybackTest {
         drain()
         assertNull(runtime.state.value.selected)
 
-        worker.submit { library.addGutenberg(entry) { error("Unexpected download") } }.get(10, TimeUnit.SECONDS)
+        runBlocking { runtime.coordinator.repair(entry.preferred, BookImporter { error("Unexpected download") }) }
         drain()
         assertEquals(entry.id, library.books.value.single().id)
         assertEquals(6, runtime.state.value.bookmarks[key])
+    }
+
+    @Test fun blockedDeletionAllowsOtherBookmarksAndTransportCommands() = runBlocking {
+        seed()
+        val other = catalogBook(22, "Other", "Author", "")
+        LocalLibrary(books).addGutenberg(other) { "Another story." }
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        var closes = 0
+        val writes = java.util.concurrent.atomic.AtomicInteger()
+        val audio = object : AudioDevice {
+            override fun acquireFocus() = true
+            override fun abandonFocus() = Unit
+            override fun open() = object : PcmOutput {
+                override val bufferSizeFrames = 4096
+                override fun start() = Unit
+                override fun write(samples: ShortArray, offset: Int, length: Int): Int {
+                    writes.incrementAndGet()
+                    return length
+                }
+                override fun playedFrames() = 1L
+                override fun pause() = Unit
+                override fun flush() = Unit
+                override fun close() { closes++ }
+            }
+        }
+        val runtime = PlaybackRuntime(app, worker, PlaybackSettings(app.store), audio, clearHistory = {
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            app.reading.deleteBook(it)
+        })
+        runtime.ready.await()
+        val owner = PlaybackService()
+        suspend fun play() {
+            runtime.start(runtime.nextRequest(), key, owner) {}
+            drain()
+            withTimeout(5000) {
+                while (runtime.state.value.phase != Phase.Playing) delay(5)
+            }
+        }
+        play()
+        val deletion = async(Dispatchers.IO) { runtime.coordinator.deleteBook(other.id) }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val blocked = ChapterKey(other.id, "1")
+            runtime.select(blocked)
+            runtime.setRead(blocked, true)
+            runtime.requestPlay(blocked)
+            drain()
+            assertEquals(key, runtime.state.value.selected)
+            assertFalse(blocked in runtime.state.value.readChapters)
+            val before = writes.get()
+            runtime.seek(key, 0)
+            withTimeout(5000) {
+                while (writes.get() == before) delay(5)
+            }
+            runtime.focusLost()
+            drain()
+            assertEquals(1, closes)
+            play()
+            runtime.pause()
+            drain()
+            assertEquals(Phase.Paused, runtime.state.value.phase)
+            assertEquals(0, runtime.state.value.bookmarks[key])
+            assertEquals(0, worker.submit<Int?> { app.reading.chapters().single().offset }.get(5, TimeUnit.SECONDS))
+            assertEquals(2, closes)
+            assertFalse(deletion.isCompleted)
+        } finally {
+            release.countDown()
+        }
+        deletion.await()
+    }
+
+    @Test fun failedClearRestoresPausedSelectionAndInvalidatesQueuedPlay() = runBlocking {
+        seed()
+        val runtime = PlaybackRuntime(app, worker, PlaybackSettings(app.store), clearHistory = {
+            throw java.io.IOException("History unavailable")
+        })
+        runtime.ready.await()
+        val ticket = runtime.nextRequest()
+        assertFailsWith<java.io.IOException> { runtime.coordinator.deleteBook(entry.id) }
+        val stopped = CountDownLatch(1)
+        runtime.start(ticket, key, PlaybackService()) { stopped.countDown() }
+        assertTrue(stopped.await(5, TimeUnit.SECONDS))
+        drain()
+        assertEquals(key, runtime.state.value.selected)
+        assertEquals(Phase.Paused, runtime.state.value.phase)
+        assertEquals(6, runtime.state.value.bookmarks[key])
+        assertTrue(target.exists())
+    }
+
+    @Test fun startupFinishesInterruptedDeletionBeforeRestoringSelection() = runBlocking {
+        seed()
+        val pending = books.resolve(".deleting/${entry.id}")
+        checkNotNull(pending.parentFile).mkdirs()
+        assertTrue(target.renameTo(pending))
+        val runtime = PlaybackRuntime(app, worker, PlaybackSettings(app.store))
+        runtime.ready.await()
+        drain()
+        assertNull(runtime.state.value.selected)
+        assertTrue(worker.submit<Boolean> { app.reading.chapters().isEmpty() }.get(5, TimeUnit.SECONDS))
+        assertFalse(pending.exists())
     }
 }

@@ -26,18 +26,26 @@ fun Book.standardEbooksUrl() = source.externalId.takeIf {
 
 fun Book.isSupportedEdition() = gutenbergNumber() != null || standardEbooksUrl() != null
 
-data class CatalogBook(val metadata: Book, val editions: List<Book> = listOf(metadata)) {
-    init { metadata.validateIdentity() }
-
+sealed interface CatalogSelection {
+    val metadata: Book
     val id get() = metadata.id
     val title get() = metadata.title
     val authors get() = metadata.authorsList.joinToString("; ")
     val subjects get() = metadata.subjectsList.joinToString("; ")
-    val number = metadata.gutenbergNumber()
+    val number get() = metadata.gutenbergNumber()
+}
+
+data class CatalogEdition(override val metadata: Book) : CatalogSelection {
+    init { metadata.validateIdentity() }
+}
+
+/** A search hit retains provider order. Only an exact edition can be installed or repaired. */
+data class CatalogBook(override val metadata: Book, val editions: List<Book> = listOf(metadata)) : CatalogSelection {
+    val preferred = CatalogEdition(metadata)
 }
 
 interface ContentSearch {
-    fun edition(id: String): CatalogBook? = null
+    fun edition(id: String): CatalogEdition? = null
     fun search(query: String, limit: Int = 100): List<CatalogBook>
 
     companion object {
@@ -77,10 +85,10 @@ private class CatalogSearch(input: InputStream, inspect: (List<Book>) -> Unit) :
         }.toList()
     }
 
-    override fun edition(id: String): CatalogBook? = entries.asSequence()
+    override fun edition(id: String): CatalogEdition? = entries.asSequence()
         .flatMap { it.book.editions.asSequence() }
         .firstOrNull { it.id == id && it.isSupportedEdition() }
-        ?.let { CatalogBook(it) }
+        ?.let { CatalogEdition(it) }
 
     override fun search(query: String, limit: Int): List<CatalogBook> {
         if (query.isBlank()) return emptyList()

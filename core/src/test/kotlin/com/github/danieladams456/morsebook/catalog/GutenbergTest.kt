@@ -7,6 +7,8 @@ import morsebook.v1.Source
 import morsebook.v1.SourceType
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
 
@@ -139,6 +141,15 @@ class GutenbergTest {
         val raw = "\n".repeat(32000) + "  *** START OF THE PROJECT GUTENBERG EBOOK TEST ***\n" +
             "\n".repeat(32000) + "Story."
         assertEquals(listOf(NormalizedChapter("Book", "Story.")), GutenbergBookNormalizer().normalize(raw, "Book"))
+    }
+
+    @Test fun envelopeAndBodyRecognizeTheSameIndentedCrLfMarkersAfterBom() {
+        val normalizer = GutenbergBookNormalizer()
+        val text = "\uFEFF  *** START OF THE PROJECT GUTENBERG EBOOK Verse ***\r\n" +
+            "One line\r\n\t*** END OF THE PROJECT GUTENBERG EBOOK Verse ***\r\nFooter"
+        assertTrue(normalizer.hasEnvelope(text))
+        assertEquals("One line", normalizer.normalize(text, "Verse").single().text)
+        assertFalse(normalizer.hasEnvelope("<HTML><body>$text</body></HTML>"))
     }
 
     @Test fun unheadedTextKeepsVerseAndRejectsAnEmptyBody() {

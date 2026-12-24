@@ -16,6 +16,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.danieladams456.morsebook.catalog.ContentSearch
 import com.github.danieladams456.morsebook.catalog.CatalogBook
+import com.github.danieladams456.morsebook.catalog.CatalogEdition
+import com.github.danieladams456.morsebook.catalog.CatalogSelection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -25,7 +27,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal class CatalogBrowserModel(
-    private val library: LocalLibrary,
+    private val library: LibraryCoordinator,
     private val loadIndex: () -> ContentSearch,
     private val importer: BookImporter
 ) : ViewModel() {
@@ -36,7 +38,7 @@ internal class CatalogBrowserModel(
         private set
     var results by mutableStateOf(emptyList<CatalogBook>())
         private set
-    var selected by mutableStateOf<CatalogBook?>(null)
+    var selected by mutableStateOf<CatalogSelection?>(null)
         private set
     var searching by mutableStateOf(false)
         private set
@@ -47,7 +49,7 @@ internal class CatalogBrowserModel(
     var openedBook by mutableStateOf<String?>(null)
         private set
 
-    var fallback by mutableStateOf<CatalogBook?>(null)
+    var fallback by mutableStateOf<CatalogEdition?>(null)
         private set
 
     fun acknowledgeFallback() {
@@ -101,7 +103,7 @@ internal class CatalogBrowserModel(
                 adding = false
                 if (entry == null) error = "This edition is no longer in the catalog."
                 else {
-                    select(entry)
+                    selected = entry
                     openOrAdd(entry)
                 }
             } catch (e: CancellationException) {
@@ -118,31 +120,19 @@ internal class CatalogBrowserModel(
     fun confirmReset() {
         val request = reset ?: return
         reset = null
-        install(request.entry, request)
+        install { library.confirmReset(request) }
     }
 
-    fun openOrAdd(entry: CatalogBook) = install(entry, null)
+    fun openOrAdd(entry: CatalogSelection) = install { library.openOrAdd(entry, importer) }
 
-    private fun install(entry: CatalogBook, approved: ResetRequired?) {
+    private fun install(operation: suspend () -> CatalogEdition) {
         if (adding) return
         adding = true
         error = null
         viewModelScope.launch {
             try {
-                val installed = withContext(Dispatchers.IO) {
-                    when {
-                        approved != null -> {
-                            library.add(entry, importer = BookImporter { approved.replacement }, resetApproved = true)
-                            entry
-                        }
-                        repairId != null || entry.id in unavailableTitles.value -> {
-                            library.add(entry, importer = importer)
-                            entry
-                        }
-                        else -> library.addFirstAvailable(entry, importer)
-                    }
-                }
-                if (installed.id == (selected ?: entry).id) openedBook = installed.id else fallback = installed
+                val installed = operation()
+                if (installed.id == selected?.id) openedBook = installed.id else fallback = installed
             } catch (e: ResetRequired) {
                 reset = e
             } catch (e: RepairPending) {
@@ -159,6 +149,13 @@ internal class CatalogBrowserModel(
         }
     }
 }
+
+private val CatalogSelection.providerName: String
+    get() = when (metadata.source.type) {
+        morsebook.v1.SourceType.STANDARD_EBOOKS -> "Standard Ebooks"
+        morsebook.v1.SourceType.PROJECT_GUTENBERG -> "Project Gutenberg"
+        else -> error("Unsupported provider")
+    }
 
 @Composable
 internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open: (String) -> Unit) {
@@ -179,7 +176,7 @@ internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open:
             onDismissRequest = model::cancelReset,
             title = { Text("Reset reading progress?") },
             text = {
-                val provider = request.entry.number?.let { "Project Gutenberg eBook #$it" } ?: "Standard Ebooks"
+                val provider = request.entry.providerName + request.entry.number?.let { " eBook #$it" }.orEmpty()
                 Text("The chapters for ${request.entry.title} ($provider) couldn’t be matched. Repairing will erase this edition’s bookmarks, read status and Last Played entry.")
             },
             confirmButton = { TextButton(onClick = model::confirmReset) { Text("Reset and repair") } },
@@ -187,7 +184,7 @@ internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open:
         )
     }
     model.fallback?.let { other ->
-        val provider = if (other.number != null) "Project Gutenberg" else "Standard Ebooks"
+        val provider = other.providerName
         val edition = other.number?.let { "eBook #$it" } ?: other.metadata.source.externalId
         AlertDialog(
             onDismissRequest = model::acknowledgeFallback,
@@ -227,10 +224,7 @@ internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open:
             } else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(entry.title, style = MaterialTheme.typography.titleLarge)
                 Text(entry.authors.ifBlank { "Unknown author" })
-                entry.number?.let { Text("Project Gutenberg · eBook #$it") }
-                if (entry.metadata.source.type == morsebook.v1.SourceType.STANDARD_EBOOKS) {
-                    Text("Standard Ebooks")
-                }
+                Text(entry.providerName + entry.number?.let { " · eBook #$it" }.orEmpty())
                 if (entry.subjects.isNotBlank()) Text(entry.subjects)
                 val installed = books.any { it.id == entry.id }
                 if (installed) Text("This edition is in your Library.")

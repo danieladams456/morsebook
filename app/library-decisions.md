@@ -40,10 +40,12 @@ displays that edition. The index retains the ordered editions for fallback and
 exact-ID repair. Entries without a supported edition are skipped before the
 result limit.
 
-If download or conversion fails, try the remaining supported editions in file
+A search result (`CatalogBook`) retains the ordered editions. An exact lookup
+returns a `CatalogEdition` for repair. Only acquisition I/O errors and declared
+conversion failures allow the coordinator to try remaining supported editions in file
 order, even across editions from the same provider. Disclose a switch before
 opening the alternative with its own ID, installed text and progress. Cancellation,
-storage failures and explicit repairs never switch editions. With no usable
+storage failures, programming errors and explicit repairs never switch editions. With no usable
 alternative the listener can retry.
 
 The source identifies the provider and its download identifier.
@@ -99,11 +101,15 @@ Confirmed replacements wait in `books/.repairs/<id>` while Room updates history.
 
 **Delete book** on the Book screen asks for confirmation and returns the listener to Library. It clears that edition’s bookmarks, read status, and Last Played entry. Playback of another book continues. Adding the deleted edition again from Find Books downloads a fresh copy.
 
+Before moving files, the coordinator reserves the edition on the playback worker. If selected, the worker invalidates pending Play requests and pauses at the audible word. The selection and bookmark remain intact during quarantine. Commands targeting the reserved edition cannot restart playback or alter history. Successful rollback leaves the selection paused until explicit Play. A committed deletion or failed rollback removes that edition from live playback state before releasing the reservation.
+
 Deletion completes when the library entry and reading history are gone. If files remain, the app retries cleanup at startup and when adding that edition again. Cleanup of an old copy cannot clear a new copy’s reading history. If history removal fails, the app restores the book when possible. Otherwise it keeps the book unavailable until startup recovery completes.
 
 ## Turning text into chapters
 
 The sample set covered Alice’s Adventures in Wonderland (11), Frankenstein (84), A Tale of Two Cities (98), Pride and Prejudice (1342), The Adventures of Sherlock Holmes (1661), Moby-Dick (2701), Dracula (345), Tom Sawyer (74), Huckleberry Finn (76), and Treasure Island (120).
+
+Both providers share HTTP deadline and byte-limit enforcement. A Gutenberg download requires a recognized start marker. Validation and chapter extraction use the same marker rules, including an initial BOM, horizontal indentation and CRLF line endings. An HTML error response fails even with HTTP 200.
 
 The normalizer strips Gutenberg’s outer markers and boilerplate, recognizes numbered chapters and letters, and falls back to standalone Roman-numeral headings. Listeners can skip a table of contents. Keep it and other opening material as **Opening pages** when they precede the first playable chapter. A repeated heading never justifies dropping earlier text or inferring a new book. Keep the original title and append a count to later occurrences, such as **Chapter I (2)** and **Chapter I (3)**. Editions with no recognized headings use the book title for a single chapter.
 

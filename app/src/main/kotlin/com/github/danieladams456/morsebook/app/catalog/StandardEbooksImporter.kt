@@ -1,5 +1,7 @@
 package com.github.danieladams456.morsebook.app.catalog
 
+import com.github.danieladams456.morsebook.catalog.InvalidEpub
+import org.xml.sax.SAXException
 import com.github.danieladams456.morsebook.catalog.readStandardEbook
 import com.github.danieladams456.morsebook.catalog.standardEbooksUrl
 import java.io.IOException
@@ -29,8 +31,16 @@ internal class StandardEbooksImporter(
             stream.mark(2)
             val zip = stream.read() == 80 && stream.read() == 75
             stream.reset()
-            if (zip) readStandardEbook(stream, url) else {
-                require(allowRefresh)
+            if (zip) {
+                try {
+                    readStandardEbook(stream, url)
+                } catch (failure: InvalidEpub) {
+                    throw ConversionFailure(failure.message ?: "Invalid EPUB", failure)
+                } catch (failure: SAXException) {
+                    throw ConversionFailure("Invalid EPUB XML", failure)
+                }
+            } else {
+                if (!allowRefresh) throw IOException("Expected EPUB after refresh")
                 val page = ByteArray(65536)
                 var size = 0
                 while (size < page.size) {

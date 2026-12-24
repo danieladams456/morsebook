@@ -2,7 +2,8 @@ package com.github.danieladams456.morsebook.app.playback
 
 import android.app.*
 import com.github.danieladams456.morsebook.app.data.PlaybackSettings
-import kotlinx.coroutines.runBlocking
+import com.github.danieladams456.morsebook.app.catalog.LibraryPlayback
+import java.io.IOException
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -11,17 +12,13 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import android.util.Log
-import androidx.room.Room
 import com.github.danieladams456.morsebook.app.BuildConfig
-import com.github.danieladams456.morsebook.app.data.loadReading
-import com.github.danieladams456.morsebook.app.data.ReadingDatabase
 import android.content.Context
 import android.content.Intent
 import android.os.IBinder
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
-import com.github.danieladams456.morsebook.app.catalog.LocalLibrary
 import com.github.danieladams456.morsebook.SynthesisOptions
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,14 +27,6 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
-
-open class MorseApplication : Application() {
-    internal val reading by lazy { Room.databaseBuilder(this, ReadingDatabase::class.java, "reading.db").build().reading() }
-    internal val library by lazy { LocalLibrary(filesDir.resolve("books"), repairHistory = { book, reset, text ->
-        reading.repairBook(book, reset, text)
-    }) }
-    val playback by lazy { PlaybackRuntime(this) }
-}
 
 interface PlaybackControls {
     suspend fun preview(chapter: ChapterKey, offset: Int): ChapterPassage
@@ -56,7 +45,8 @@ class PlaybackRuntime internal constructor(
     private val context: Context,
     private val worker: ScheduledExecutorService,
     private val settings: PlaybackSettings,
-    audioDevice: AudioDevice? = null
+    audioDevice: AudioDevice? = null,
+    clearHistory: ((String) -> Unit)? = null
 ) : PlaybackControls {
     constructor(
         context: Context,
@@ -65,14 +55,15 @@ class PlaybackRuntime internal constructor(
 
     private val mutableState = MutableStateFlow(PlaybackState(historyStatus = HistoryStatus.Loading))
     override val state: StateFlow<PlaybackState> = mutableState
-    internal val media by lazy { PlaybackMedia(context, this) }
-    private val catalog get() = (context.applicationContext as MorseApplication).library
+    internal val media by lazy { PlaybackMedia(context, this) { id -> books.find { it.id == id } } }
+    private val app = context.applicationContext as MorseApplication
+    private val catalog get() = app.library
     private val books get() = catalog.books.value
     private var tickSession = 0L
     private val audio = AndroidAudio(context, ::focusLost)
     private val playbackDispatcher = worker.asCoroutineDispatcher()
     private val pendingSettings = Channel<SynthesisOptions>(Channel.CONFLATED)
-    private val reading = (context.applicationContext as MorseApplication).reading
+    private val reading = app.reading
     private val controller = PlaybackController({ catalog.loadChapterText(it.book, it.chapter) }, audioDevice ?: audio, reading,
         lookupBook = { id -> books.find { it.id == id } },
         onCommit = { kind, session, head, offset ->
@@ -102,40 +93,68 @@ class PlaybackRuntime internal constructor(
                 }
             }
         }
-        worker.execute {
-            // A service-first launch must also construct the library (including Room recovery) here.
-            catalog.prepareRepair = { book, text ->
-                val history = loadReading(listOf(book), reading) { text(it.chapter) }
-                check(history.historyStatus == HistoryStatus.Loaded) { "Reading history unavailable" }
-                fun() { worker.execute { controller.restoreRepaired(history) } }
+    }
+
+    // Commands received during service-first recovery keep their order without blocking the worker.
+    private val deferredCommands = ArrayDeque<() -> Unit>()
+    private var restored = false
+    private fun execute(command: () -> Unit) {
+        worker.execute { if (restored) command() else deferredCommands.addLast(command) }
+    }
+
+    @Volatile private var reserved: String? = null
+    private fun available(id: String) = reserved != id && books.any { it.id == id }
+
+    private val libraryPlayback = object : LibraryPlayback {
+        override suspend fun reserve(id: String) = withContext(playbackDispatcher) {
+            val selected = controller.state.selected?.book == id
+            synchronized(request) {
+                reserved = id
+                if (selected) request.incrementAndGet()
             }
-            try {
-                catalog.finishPendingDeletes(reading::deleteBook)
-            } catch (e: Exception) {
-                Log.w("PlaybackRuntime", "Couldn’t finish pending book deletion", e)
-            }
-            controller.restore(loadReading(books, reading) {
-                catalog.loadChapterText(it.book, it.chapter)
-            }, settings = runBlocking { settings.load() })
+            // Leave the paused selection and audible bookmark intact until deletion commits.
+            if (selected) controller.pause()
+        }
+
+        override suspend fun release(id: String, removed: Boolean) = withContext(playbackDispatcher) {
+            if (removed) controller.forgetBook(id)
+            reserved = null
         }
     }
 
-    private fun focusLost(focus: android.media.AudioFocusRequest) {
-        worker.execute { if (audio.owns(focus)) controller.pause() }
+    internal val coordinator = app.createCoordinator(libraryPlayback, clearHistory ?: reading::deleteBook,
+        repaired = { snapshot -> worker.execute { controller.restoreRepaired(snapshot) } }
+    ) { history ->
+        val options = settings.load()
+        withContext(playbackDispatcher) {
+            controller.restore(history, settings = options)
+            restored = true
+            while (deferredCommands.isNotEmpty()) deferredCommands.removeFirst()()
+        }
+    }
+    internal val ready get() = coordinator.ready
+
+    internal fun focusLost(focus: android.media.AudioFocusRequest? = null) {
+        worker.execute { if (focus == null || audio.owns(focus)) controller.pause() }
     }
 
-    override suspend fun preview(chapter: ChapterKey, offset: Int): ChapterPassage =
-        withContext(playbackDispatcher) { controller.preview(chapter, offset) }
+    override suspend fun preview(chapter: ChapterKey, offset: Int): ChapterPassage {
+        ready.await()
+        return withContext(playbackDispatcher) {
+            if (!available(chapter.book)) throw IOException("Book unavailable")
+            controller.preview(chapter, offset)
+        }
+    }
 
     override fun select(chapter: ChapterKey) {
-        request.incrementAndGet()
-        worker.execute { if (books.any { it.id == chapter.book }) controller.select(chapter) }
+        if (nextRequest(chapter.book) < 0) return
+        execute { if (available(chapter.book)) controller.select(chapter) }
     }
 
     override fun setRead(chapter: ChapterKey, read: Boolean) {
         val ticket = request.get()
-        worker.execute {
-            if (books.none { it.id == chapter.book }) return@execute
+        execute {
+            if (!available(chapter.book)) return@execute
             if (controller.state.selected == chapter) {
                 // Cancel a pending Play for this selection while preserving a later explicit Play.
                 request.compareAndSet(ticket, ticket + 1)
@@ -151,32 +170,22 @@ class PlaybackRuntime internal constructor(
         }
     }
 
-    suspend fun deleteBook(id: String) = withContext(playbackDispatcher) {
-        if (controller.state.selected?.book == id) controller.pause()
-        try {
-            catalog.delete(id) { reading.deleteBook(id) }
-        } catch (error: Exception) {
-            if (catalog.contains(id)) throw error
-            Log.w("PlaybackRuntime", "Book deletion pending recovery", error)
-            Handler(Looper.getMainLooper()).post {
-                Toast.makeText(context, "Deletion incomplete. Will retry at startup.", Toast.LENGTH_LONG).show()
-            }
-        }
-        controller.forgetBook(id)
+    // Ticket issuance and invalidation must be atomic even when service delivery is delayed.
+    fun nextRequest(book: String? = state.value.selected?.book): Long = synchronized(request) {
+        if (book != null && book == reserved) -1L else request.incrementAndGet()
     }
 
-    fun nextRequest() = request.incrementAndGet()
-
     override fun requestPlay(chapter: ChapterKey) {
-        val ticket = nextRequest()
-        worker.execute { if (books.any { it.id == chapter.book }) controller.select(chapter) }
+        val ticket = nextRequest(chapter.book)
+        if (ticket < 0) return
+        execute { if (available(chapter.book)) controller.select(chapter) }
         context.startForegroundService(Intent(context, PlaybackService::class.java)
             .putExtra("request", ticket)
             .putExtra("book", chapter.book).putExtra("chapter", chapter.chapter))
     }
 
     override fun adjustSettings(wpmDelta: Int, toneDelta: Int) {
-        worker.execute {
+        execute {
             val old = controller.state.settings
             val updated = old.copy(wpm = (old.wpm + wpmDelta).coerceIn(5, 100),
                 toneHz = (old.toneHz + toneDelta).coerceIn(300, 1200))
@@ -189,13 +198,13 @@ class PlaybackRuntime internal constructor(
 
     override fun pause() {
         request.incrementAndGet()
-        worker.execute { controller.pause() }
+        execute { controller.pause() }
     }
 
     override fun next(source: ChapterKey) {
         val ticket = request.get()
-        worker.execute {
-            if (controller.state.selected == source) {
+        execute {
+            if (available(source.book) && controller.state.selected == source) {
                 tickSession = controller.next(source)
                 if (controller.state.selected != source) request.compareAndSet(ticket, ticket + 1)
             }
@@ -203,22 +212,22 @@ class PlaybackRuntime internal constructor(
     }
 
     override fun restart() {
-        request.incrementAndGet()
-        worker.execute { tickSession = controller.restart() }
+        if (nextRequest() < 0) return
+        execute { if (controller.state.selected?.book != reserved) tickSession = controller.restart() }
     }
 
     @Synchronized
     override fun seek(chapter: ChapterKey, sourceOffset: Int): Long {
         val id = ++nextSeekId
-        worker.execute { tickSession = controller.seek(chapter, sourceOffset, id) }
+        execute { if (available(chapter.book)) tickSession = controller.seek(chapter, sourceOffset, id) }
         return id
     }
 
     fun start(ticket: Long, chapter: ChapterKey?, owner: PlaybackService, stopped: () -> Unit) {
-        worker.execute {
+        execute {
             // A notification Play has no chapter. Restoration runs first on this worker.
             val selected = controller.state.selected
-            if (request.get() != ticket || selected == null || (chapter != null && selected != chapter)) {
+            if (request.get() != ticket || selected == null || !available(selected.book) || (chapter != null && selected != chapter)) {
                 // stopSelf must use the latest start ID when this session eventually finishes.
                 if (activeOwner === owner) stopActiveService = stopped else stopped()
                 return@execute
@@ -249,7 +258,7 @@ class PlaybackRuntime internal constructor(
     }
 
     fun destroyed(owner: PlaybackService) {
-        worker.execute {
+        execute {
             if (activeOwner === owner) {
                 activeOwner = null
                 stopActiveService = null
@@ -280,7 +289,7 @@ class PlaybackService : Service() {
             playback.pause()
             finishStart(startId)
         } else {
-            val ticket = if (intent?.action == PlaybackMedia.PLAY) playback.nextRequest()
+            val ticket = if (intent?.action == PlaybackMedia.PLAY) playback.nextRequest(key?.book)
                 else intent?.getLongExtra("request", -1) ?: -1
             playback.start(ticket, key, this) { mainHandler.post { finishStart(startId) } }
         }

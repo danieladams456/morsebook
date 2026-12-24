@@ -14,6 +14,14 @@ import org.xml.sax.InputSource
 
 data class StandardEdition(val chapters: List<NormalizedChapter>, val revision: String?)
 
+class InvalidEpub(message: String) : IllegalArgumentException(message)
+
+private inline fun requireEpub(valid: Boolean, message: () -> String = { "Invalid EPUB" }) {
+    if (!valid) throw InvalidEpub(message())
+}
+
+private fun List<Element>.onlyElement() = singleOrNull() ?: throw InvalidEpub("Expected one element")
+
 private const val MIB = 1024 * 1024
 
 // Keep only reading documents in memory. Count even discarded images against the expansion limit.
@@ -27,17 +35,17 @@ private fun documents(input: InputStream): Map<String, ByteArray> {
         while (true) {
             val entry = zip.nextEntry ?: break
             val name = entry.name
-            require(seen.size < 4096 && seen.add(name) && ".." !in name.split('/'))
+            requireEpub(seen.size < 4096 && seen.add(name) && ".." !in name.split('/'))
             val keep = name == "META-INF/container.xml" || name.endsWith(".opf") || name.endsWith(".xhtml")
             val output = if (keep) ByteArrayOutputStream() else null
             while (true) {
                 val n = zip.read(buffer)
                 if (n < 0) break
                 expanded += n
-                require(expanded <= 128 * MIB) { "EPUB too large" }
+                requireEpub(expanded <= 128 * MIB) { "EPUB too large" }
                 if (output != null) {
                     retained += n
-                    require(retained <= 16 * MIB && output.size() + n <= 4 * MIB) { "EPUB text too large" }
+                    requireEpub(retained <= 16 * MIB && output.size() + n <= 4 * MIB) { "EPUB text too large" }
                     output.write(buffer, 0, n)
                 }
             }
@@ -57,39 +65,39 @@ fun readStandardEbook(input: InputStream, canonicalUrl: String): StandardEdition
     val scanner = SAXParserFactory.newInstance().newSAXParser()
     val parser = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder()
     fun xml(path: String): Element {
-        val text = files.getValue(path).decodeToString(throwOnInvalidSequence = true)
+        val text = (files[path] ?: throw InvalidEpub("Missing EPUB document")).decodeToString(throwOnInvalidSequence = true)
         // Parse the checked characters directly, without encoding sniffing or external DTDs.
-        require("<!DOCTYPE" !in text && "<!ENTITY" !in text)
+        requireEpub("<!DOCTYPE" !in text && "<!ENTITY" !in text)
         // Bound nesting before Android's recursive DOM builder sees any document.
         scanner.parse(InputSource(StringReader(text)), object : DefaultHandler() {
             private var depth = 0
             override fun startElement(uri: String?, localName: String?, qName: String?, attributes: Attributes) {
-                require(++depth <= 96) { "EPUB XML nested too deeply" }
+                requireEpub(++depth <= 96) { "EPUB XML nested too deeply" }
             }
             override fun endElement(uri: String?, localName: String?, qName: String?) { depth-- }
         })
         return parser.parse(InputSource(StringReader(text))).documentElement
     }
-    val path = xml("META-INF/container.xml").elements("rootfile").single().getAttribute("full-path")
+    val path = xml("META-INF/container.xml").elements("rootfile").onlyElement().getAttribute("full-path")
     val opf = xml(path)
-    val metadata = opf.elements("metadata").single()
-    require(metadata.elements("identifier").single().textContent.trim() == canonicalUrl) { "Wrong edition" }
+    val metadata = opf.elements("metadata").onlyElement()
+    requireEpub(metadata.elements("identifier").onlyElement().textContent.trim() == canonicalUrl) { "Wrong edition" }
     val revision = metadata.elements("meta").firstOrNull { it.getAttribute("property") == "dcterms:modified" }
         ?.textContent?.trim()?.takeIf { it.isNotEmpty() }
-    val items = opf.elements("manifest").single().elements("item")
+    val items = opf.elements("manifest").onlyElement().elements("item")
     val manifest = items.associateBy { it.getAttribute("id") }
-    require(manifest.size == items.size)
+    requireEpub(manifest.size == items.size)
     val directory = path.substringBeforeLast('/', "").let { if (it.isEmpty()) "" else "$it/" }
     val visited = mutableSetOf<String>()
-    val chapters = opf.elements("spine").single().elements("itemref").mapNotNull { ref ->
+    val chapters = opf.elements("spine").onlyElement().elements("itemref").mapNotNull { ref ->
         if (ref.getAttribute("linear") == "no") return@mapNotNull null
-        val item = manifest.getValue(ref.getAttribute("idref"))
-        require(item.getAttribute("media-type") == "application/xhtml+xml")
+        val item = manifest[ref.getAttribute("idref")] ?: throw InvalidEpub("Missing spine item")
+        requireEpub(item.getAttribute("media-type") == "application/xhtml+xml")
         val href = item.getAttribute("href")
-        require(visited.add(href))
+        requireEpub(visited.add(href))
         chapter(xml(directory + href))
     }
-    require(chapters.isNotEmpty()) { "No playable chapters" }
+    requireEpub(chapters.isNotEmpty()) { "No playable chapters" }
     return StandardEdition(chapters, revision)
 }
 
@@ -120,7 +128,7 @@ private fun chapter(html: Element): NormalizedChapter? {
         }
         if (tag in blocks) text.append("\n\n")
     }
-    visit(html.elements("body").single())
+    visit(html.elements("body").onlyElement())
     val body = normalizeMorseText(text.toString()).replace("\u00ad", "").replace("\u2060", "")
         .lines().joinToString("\n") { it.trim().replace(spaces, " ") }.trim().replace(Regex("\n{3,}"), "\n\n")
     if (!body.contains(Regex("[A-Za-z0-9]"))) return null

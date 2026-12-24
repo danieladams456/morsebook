@@ -16,8 +16,17 @@ class GutenbergBookNormalizer {
     private val roman = Regex("""^([IVXLCDM]+)(?:\.\s+(.+))?$""")
     private val playable = Regex("[A-Za-z0-9]")
 
+    private val html = Regex("""(?i)<(?:!doctype\s+html|html|head|body)\b""")
+    private fun source(raw: String) = raw.trimStart('\uFEFF').replace("\r\n", "\n").replace('\r', '\n')
+
+    fun hasEnvelope(raw: String): Boolean {
+        val text = source(raw)
+        return !html.containsMatchIn(text) && start.containsMatchIn(text)
+    }
+
     fun normalize(raw: String, bookTitle: String): List<NormalizedChapter> {
-        val source = raw.trimStart('\uFEFF').replace("\r\n", "\n").replace('\r', '\n')
+        val source = source(raw)
+        if (html.containsMatchIn(source)) return emptyList()
         val from = start.find(source)?.range?.last?.plus(1) ?: 0
         val body = source.substring(from, end.find(source, from)?.range?.first ?: source.length)
         val lines = normalizeMorseText(body).lines().map { it.trimEnd() }
