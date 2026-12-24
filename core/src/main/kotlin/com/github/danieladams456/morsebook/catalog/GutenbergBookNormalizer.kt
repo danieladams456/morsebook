@@ -16,17 +16,33 @@ class GutenbergBookNormalizer {
     private val roman = Regex("""^([IVXLCDM]+)(?:\.\s+(.+))?$""")
     private val playable = Regex("[A-Za-z0-9]")
 
-    private val htmlDocument = Regex("""(?i)^\s*<(?:!doctype\s+html|html|head|body)\b""")
+    private val htmlOpening = Regex("""(?i)<(?:!doctype\s+html|html|head|body)\b""")
     private fun source(raw: String) = raw.trimStart('\uFEFF').replace("\r\n", "\n").replace('\r', '\n')
+
+    // Inspect only the document prefix. A plain-text book may quote HTML in its body.
+    private fun isHtmlDocument(text: String): Boolean {
+        var offset = 0
+        while (true) {
+            while (offset < text.length && text[offset].isWhitespace()) offset++
+            val terminator = when {
+                text.startsWith("<!--", offset) -> "-->"
+                text.startsWith("<?xml", offset, ignoreCase = true) -> "?>"
+                else -> return htmlOpening.matchesAt(text, offset)
+            }
+            val end = text.indexOf(terminator, offset)
+            if (end < 0) return false
+            offset = end + terminator.length
+        }
+    }
 
     fun hasEnvelope(raw: String): Boolean {
         val text = source(raw)
-        return !htmlDocument.containsMatchIn(text) && start.containsMatchIn(text)
+        return !isHtmlDocument(text) && start.containsMatchIn(text)
     }
 
     fun normalize(raw: String, bookTitle: String): List<NormalizedChapter> {
         val source = source(raw)
-        if (htmlDocument.containsMatchIn(source)) return emptyList()
+        if (isHtmlDocument(source)) return emptyList()
         val from = start.find(source)?.range?.last?.plus(1) ?: 0
         val body = source.substring(from, end.find(source, from)?.range?.first ?: source.length)
         val lines = normalizeMorseText(body).lines().map { it.trimEnd() }

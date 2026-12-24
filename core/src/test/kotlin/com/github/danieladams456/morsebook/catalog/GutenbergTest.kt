@@ -143,6 +143,22 @@ class GutenbergTest {
         assertEquals(listOf(NormalizedChapter("Book", "Story.")), GutenbergBookNormalizer().normalize(raw, "Book"))
     }
 
+    @Test fun htmlPreamblesCannotHideAFakeGutenbergEnvelope() {
+        val normalizer = GutenbergBookNormalizer()
+        val preambles = listOf(
+            " \t\r\n",
+            "<!-- first -->\n<!-- second\ncomment -->\n",
+            "<?xml version=\"1.0\"?>\n",
+            "\uFEFF  <!-- first -->\n<?xml version=\"1.0\"?>\n<!-- second\ncomment -->\n"
+        )
+        for (preamble in preambles) {
+            val text = preamble + "<HTML><body>\n*** START OF THE PROJECT GUTENBERG EBOOK Guide ***\n" +
+                "Unavailable\n*** END OF THE PROJECT GUTENBERG EBOOK Guide ***\n</body></HTML>"
+            assertFalse(normalizer.hasEnvelope(text), preamble)
+            assertEquals(emptyList(), normalizer.normalize(text, "Guide"), preamble)
+        }
+    }
+
     @Test fun literalHtmlTagsInAnEnvelopedBookRemainReadable() {
         val normalizer = GutenbergBookNormalizer()
         val body = "The <html> tag contains <head> and <body>."
@@ -150,6 +166,7 @@ class GutenbergTest {
             "*** END OF THE PROJECT GUTENBERG EBOOK Guide ***"
         assertTrue(normalizer.hasEnvelope(text))
         assertEquals(body, normalizer.normalize(text, "Guide").single().text)
+        assertEquals(body, normalizer.normalize(body, "Guide").single().text)
     }
 
     @Test fun envelopeAndBodyRecognizeTheSameIndentedCrLfMarkersAfterBom() {

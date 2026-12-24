@@ -1,5 +1,6 @@
 package com.github.danieladams456.morsebook.app.playback
 
+import android.os.Looper
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.test.core.app.ApplicationProvider
@@ -15,6 +16,8 @@ import kotlinx.coroutines.*
 import org.junit.After
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowToast
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -235,7 +238,24 @@ class RepairPlaybackTest {
         assertEquals(0, runtime.state.value.bookmarks[key])
     }
 
-    @Test fun reservedSeekCompletesWithoutChangingTheBookmark() = runBlocking {
+    @Test fun reservedSeekCompletesWithoutChangingTheBookmark() = duringFailedDeletion { runtime ->
+        val seek = runtime.seek(key, 0)
+        drain()
+        assertEquals(seek, runtime.state.value.completedSeekId)
+        assertEquals(6, runtime.state.value.bookmarks[key])
+    }
+
+    @Test fun reservedReadEditShowsToastAndPreservesProgressAfterRollback() = duringFailedDeletion { runtime ->
+        runtime.setRead(key, true)
+        drain()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Chapter status unchanged. Try again when the book is available.",
+            ShadowToast.getTextOfLatestToast())
+        assertFalse(key in runtime.state.value.readChapters)
+        assertEquals(6, runtime.state.value.bookmarks[key])
+    }
+
+    private fun duringFailedDeletion(action: (PlaybackRuntime) -> Unit) = runBlocking {
         seed()
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
@@ -250,15 +270,14 @@ class RepairPlaybackTest {
         }
         try {
             assertTrue(entered.await(5, TimeUnit.SECONDS))
-            val seek = runtime.seek(key, 0)
-            drain()
-            assertEquals(seek, runtime.state.value.completedSeekId)
-            assertEquals(6, runtime.state.value.bookmarks[key])
+            action(runtime)
         } finally {
             release.countDown()
         }
         deletion.await()
+        assertFalse(key in runtime.state.value.readChapters)
         assertEquals(6, runtime.state.value.bookmarks[key])
+        assertEquals(6, worker.submit<Int?> { app.reading.chapters().single().offset }.get(5, TimeUnit.SECONDS))
     }
 
     @Test fun startupFinishesInterruptedDeletionBeforeRestoringSelection() = runBlocking {

@@ -164,7 +164,10 @@ class PlaybackRuntime internal constructor(
     override fun setRead(chapter: ChapterKey, read: Boolean) {
         val ticket = request.get()
         execute {
-            if (!available(chapter.book)) return@execute
+            if (!available(chapter.book)) {
+                reportStatusFailure("Chapter status unchanged. Try again when the book is available.")
+                return@execute
+            }
             if (controller.state.selected == chapter) {
                 // Cancel a pending Play for this selection while preserving a later explicit Play.
                 request.compareAndSet(ticket, ticket + 1)
@@ -173,10 +176,14 @@ class PlaybackRuntime internal constructor(
                 controller.setRead(chapter, read)
             } catch (error: RuntimeException) {
                 Log.w("PlaybackRuntime", "Couldn’t save chapter status", error)
-                Handler(Looper.getMainLooper()).post {
-                    Toast.makeText(context, "Chapter status couldn’t be saved", Toast.LENGTH_SHORT).show()
-                }
+                reportStatusFailure("Chapter status couldn’t be saved")
             }
+        }
+    }
+
+    private fun reportStatusFailure(message: String) {
+        Handler(Looper.getMainLooper()).post {
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
     }
 
