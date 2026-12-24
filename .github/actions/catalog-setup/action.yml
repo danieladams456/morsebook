@@ -1,5 +1,5 @@
 name: Catalog validation setup
-description: Install Android and Python tools and run offline catalog tests
+description: Install Android and Python tools and generate catalog bindings
 runs:
   using: composite
   steps:
@@ -17,10 +17,7 @@ runs:
       with:
         packages: platform-tools platforms;android-37.1
 
-    - name: Test catalog resolution with local fixtures
-      shell: bash
-      run: ./gradlew :buildSrc:test
-    - name: Run offline catalog fixtures
+    - name: Prepare Python catalog tools
       working-directory: tools/catalog
       shell: bash
       run: |
@@ -30,4 +27,3 @@ runs:
         echo "81ed849a47bbf00636edd51aa447f1d339a1683b61168fe6573abe163b3ce4dc  $RUNNER_TEMP/protoc" | sha256sum -c -
         chmod +x "$RUNNER_TEMP/protoc"
         "$RUNNER_TEMP/protoc" -I../../core/src/main/proto -Iproto --python_out=. morsebook/v1/book.proto morsebook/v1/snapshot.proto
-        python -m unittest

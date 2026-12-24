@@ -46,3 +46,54 @@ If you already have the pinned release asset, seed the cache offline instead.
 
 The file must match the committed pin. See [catalog publication](tools/catalog/README.md#catalog-publication)
 for refreshing and testing a new catalog.
+
+## Run host and device tests
+
+From the repository root, run `./local_test.sh --host-only` for offline checks
+including Compose screenshots. It passes `--offline` to Gradle and exits before
+looking for Maestro or a device. Run `./local_test.sh` for the same stages with
+dependency downloads enabled, followed by the device journeys. The full run
+uses Maestro 2.13.0 and the disposable `morsebook-pixel6-api34` emulator, or an
+already running disposable Pixel 6 API 34 emulator selected by `ANDROID_SERIAL`.
+It clears app data and uninstalls the app.
+
+### One-time setup and cache warmup
+
+Install JDK 25, Android SDK platform 37.1, Python 3.11+ and
+[protoc 37.1](tools/catalog/README.md#setup). Set `ANDROID_HOME` to the SDK
+path or set `sdk.dir` in this worktree's `local.properties`. Use one Python environment
+for catalog tests and Gradle's validator. Repeat binding generation in each
+new worktree and whenever either schema changes.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install -r tools/catalog/requirements.txt -r validator/requirements-dev.txt
+protoc -Icore/src/main/proto -Itools/catalog/proto --python_out=tools/catalog \
+  morsebook/v1/book.proto morsebook/v1/snapshot.proto
+```
+
+Before going offline, run all three stages online once to cache the Gradle
+distribution, build and screenshot dependencies, Robolectric SDKs and
+[pinned catalog asset](#build-android-with-the-offline-catalog).
+
+```sh
+./tools/host-checks.sh fixtures
+./tools/host-checks.sh checks
+./tools/host-checks.sh screenshots
+```
+
+Reactivate the environment in new shells. To retry one stage offline, use
+`./tools/host-checks.sh --offline checks` with the desired stage name.
+The comparison reads the resolved asset and committed Standard Ebooks
+snapshot directly. It needs no provider refresh, CSV or OPF cache.
+
+| Stage | Local and PR/main CI | Catalog publication |
+| --- | --- | --- |
+| `fixtures` | buildSrc tests and Python catalog tests | Once before refresh |
+| `checks` | Gradle check (including validator and CLI audio), reader validation, debug APK and snapshot comparison | Separate candidate verification, reader, catalog tests and APK gates |
+| `screenshots` | Compose verification, independently runnable in CI after failures | Skipped |
+| Device | Full local run and CI exercise instrumentation, audio capture, process loss and Maestro | Candidate offline search journey |
+
+PR CI also checks schema compatibility with Buf when relevant. CI collects
+test reports and device evidence even after failures.

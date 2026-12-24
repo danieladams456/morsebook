@@ -1,8 +1,21 @@
 #!/usr/bin/env bash
 set -eu
 
-./gradlew :buildSrc:test check :core:validateCatalog :app:assembleDebug --continue
-./gradlew :app:testDebugScreenshotTestDefaultTestSuite
+options=()
+if [[ $# == 1 && $1 == --host-only ]]; then
+    options+=(--offline)
+elif [[ $# != 0 ]]; then
+    echo "Usage: $0 [--host-only]" >&2
+    exit 2
+fi
+
+for stage in fixtures checks screenshots; do
+    ./tools/host-checks.sh "${options[@]}" "$stage"
+done
+if [[ $# == 1 ]]; then
+    exit 0
+fi
+
 if [[ $(maestro --version) != 2.13.0 ]]; then
     printf 'Use Maestro 2.13.0 for the installed-app journeys.\n' >&2
     exit 1

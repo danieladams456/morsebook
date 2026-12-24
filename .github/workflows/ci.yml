@@ -19,6 +19,8 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/catalog-setup
         id: sdk
+      - name: Test catalog fixtures
+        run: ./tools/host-checks.sh fixtures
       - name: Check book schema compatibility
         if: github.event_name == 'pull_request'
         env:
@@ -42,14 +44,11 @@ jobs:
       - name: Install validator dependencies
         run: python -m pip install -r validator/requirements-dev.txt
       - name: Run host checks
-        run: ./gradlew check :core:validateCatalog :app:assembleDebug --continue
-
-      - name: Compare the resolved pin with the committed Standard Ebooks snapshot
-        run: python tools/catalog/verify_pin.py catalog/build/generated/offlineCatalog/catalog.pb.gz
+        run: ./tools/host-checks.sh checks
 
       - name: Verify Compose screenshots
         if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
-        run: ./gradlew :app:testDebugScreenshotTestDefaultTestSuite
+        run: ./tools/host-checks.sh screenshots
 
       - name: Boot Android emulator
         id: emulator

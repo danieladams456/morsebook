@@ -124,13 +124,13 @@ For each flow or regression, use this authoring cycle:
 
 ## Execution and rollout
 
-Run commands from the repository root. Existing host checks require JDK 25 and the Python dependencies in `validator/requirements-dev.txt`.
+Run commands from the repository root. Follow the [host setup and test matrix](../README.md#run-host-and-device-tests) before going offline.
 
 | When | Command or gate |
 | --- | --- |
-| Today, on each change | `./gradlew check` runs core and CLI checks, Python validator tests and generated-audio acceptance. For a fast synthesis-only iteration use `./gradlew :core:test`. |
-| Each app change, once configured | `./gradlew :app:testDebugUnitTest` runs controller, ViewModel and Robolectric tests. Add the selected screenshot verification task. Apply JaCoCo to tested modules and publish line/branch reports for changes to playback and recovery logic. Review uncovered transitions alongside the behavioral cases above. |
-| Before merge | Run the host suite and review preview diffs. On a dedicated pinned phone emulator, clear any existing installation’s data with `adb shell pm clear com.github.danieladams456.morsebook` before `./gradlew :app:connectedDebugAndroidTest` so the runner can install both fixtures. Run the app-output WAV fixture and its host validator. Include a debug Maestro smoke flow after `./gradlew -PdeviceFixtures :app:installDebug`. Use one connected device per job. |
+| On each change | `./local_test.sh --host-only` runs the offline host suite, including catalog and screenshot verification. For a fast synthesis-only iteration use `./gradlew :core:test`. |
+| Each app change | `./gradlew :app:testDebugUnitTest` runs controller, ViewModel and Robolectric tests. Run `./tools/host-checks.sh --offline screenshots` to isolate preview changes. Apply JaCoCo to tested modules and publish line/branch reports for changes to playback and recovery logic. Review uncovered transitions alongside the behavioral cases above. |
+| Before merge | Run `./local_test.sh` on a disposable emulator and review preview diffs, captured audio measurements and device results. |
 | After merge or nightly | Run all debug Maestro flows and the external process-loss/lock driver. Rotate emulator jobs across the minimum supported API and the current target API once those are chosen. Archive API, APK revision, logs and timestamped checkpoint evidence for failures. |
 | Release candidate | Install the signed, optimized APK on a clean emulator and physical phone. Run the manual checks below on both devices and complete the Pixel 11 listening check above. |
 
