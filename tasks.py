@@ -10,9 +10,14 @@ from shlex import quote
 from invoke import Exit, task
 
 
+def required(c, command, **kwargs):
+    # A user-level run.warn must never turn a failed gate or device guard into success.
+    return c.run(command, warn=False, **kwargs)
+
+
 def gradle(c, targets, offline):
     flags = "--offline " if offline else ""
-    c.run(f"./gradlew {flags}{targets}")
+    required(c, f"./gradlew {flags}{targets}")
 
 
 def require_catalog_python(c):
@@ -25,10 +30,10 @@ def require_catalog_python(c):
 def fixtures(c, offline=False):
     """Test the runner, Gradle catalog resolution and Python catalog fixtures."""
     require_catalog_python(c)
-    c.run("python3 -m unittest test_tasks")
+    required(c, "python3 -m unittest test_tasks")
     gradle(c, ":buildSrc:test", offline)
     with c.cd("tools/catalog"):
-        c.run("python3 -m unittest")
+        required(c, "python3 -m unittest")
 
 
 @task
@@ -38,7 +43,7 @@ def checks(c, offline=False):
     if not c.run("python3 -c 'import numpy'", warn=True):
         raise Exit("Install validator/requirements-dev.txt in the active Python environment.")
     gradle(c, "check :core:validateCatalog :app:assembleDebug --continue", offline)
-    c.run("python3 tools/catalog/verify_pin.py catalog/build/generated/offlineCatalog/catalog.pb.gz")
+    required(c, "python3 tools/catalog/verify_pin.py catalog/build/generated/offlineCatalog/catalog.pb.gz")
 
 
 @task
@@ -56,7 +61,7 @@ def host(c, offline=False):
 
 
 def output(c, command):
-    return c.run(command, hide="out").stdout.strip()
+    return required(c, command, hide="out").stdout.strip()
 
 
 def terminate(signum, frame):
@@ -80,7 +85,7 @@ def emulator(c):
 
     previous = signal.signal(signal.SIGTERM, terminate)
     try:
-        c.run(f"android emulator start {avd}")
+        required(c, f"android emulator start {avd}")
         if output(c, f"adb -s {serial} emu avd name").partition("\n")[0].strip() != avd:
             raise Exit(f"Expected {avd} at {serial}.")
         yield serial
@@ -123,7 +128,7 @@ def prepare_device(c, serial):
         # Match CI's notification mute on API 34.
         "service call audio 10 i32 5 i32 -100 i32 2 s16 com.android.shell",
     ):
-        c.run(f"{shell} {command}")
+        required(c, f"{shell} {command}")
     return shell, boot_id
 
 
@@ -139,7 +144,27 @@ def reset_app(c, shell, boot_id, action):
             pm {action} {package}
         fi
     """
-    c.run(f"{shell} {quote(script)}")
+    required(c, f"{shell} {quote(script)}")
+
+
+@task
+def instrumentation(c, serial=""):
+    """Run Android tests on an already prepared emulator."""
+    serial = serial or output(c, "adb get-serialno")
+    if not re.fullmatch(r"emulator-[0-9]+", serial):
+        raise Exit("Use a disposable emulator for this suite.")
+    required(c, "./gradlew :app:connectedDebugAndroidTest", env={"ANDROID_SERIAL": serial})
+
+
+@task
+def audio(c):
+    """Validate the instrumentation captures and record the measurements."""
+    evidence = Path("build/device-evidence")
+    evidence.mkdir(parents=True, exist_ok=True)
+    with (evidence / "audio.txt").open("w") as report:
+        result = required(c, "python3 app/tools/verify_audio_fixture.py build/device-evidence/ae-t.wav",
+                          out_stream=report)
+    print(result.stdout, end="")
 
 
 @task
@@ -150,17 +175,15 @@ def device(c):
     with emulator(c) as serial:
         shell, boot_id = prepare_device(c, serial)
         env = {"ANDROID_SERIAL": serial}
-        Path("build/device-evidence").mkdir(parents=True, exist_ok=True)
         reset_app(c, shell, boot_id, "clear")
-        c.run("./gradlew :app:connectedDebugAndroidTest", env=env)
-        c.run("python3 app/tools/verify_audio_fixture.py build/device-evidence/ae-t.wav "
-              "> build/device-evidence/audio.txt")
+        instrumentation(c, serial)
+        audio(c)
         reset_app(c, shell, boot_id, "uninstall")
-        c.run("./gradlew -PdeviceFixtures :app:installDebug :app:verifyDebugCatalog", env=env)
-        c.run(f"python3 app/src/deviceTest/process_loss.py adb {serial} "
-              "> build/device-evidence/process-loss.txt", env=env)
-        c.run(f"maestro --device {serial} test --format junit --output build/maestro.xml "
-              "--test-output-dir build/maestro-results .maestro/", env=env)
+        required(c, "./gradlew -PdeviceFixtures :app:installDebug :app:verifyDebugCatalog", env=env)
+        required(c, f"python3 app/src/deviceTest/process_loss.py adb {serial} "
+                    "> build/device-evidence/process-loss.txt", env=env)
+        required(c, f"maestro --device {serial} test --format junit --output build/maestro.xml "
+                    "--test-output-dir build/maestro-results .maestro/", env=env)
 
 
 @task

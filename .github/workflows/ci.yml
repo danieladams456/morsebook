@@ -60,16 +60,17 @@ jobs:
         run: bash .github/scripts/emulator.sh
 
       - name: Run Android instrumentation tests
+        id: instrumentation
         if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
-        run: ./gradlew :app:connectedDebugAndroidTest
+        run: invoke instrumentation
 
       - name: Measure captured Android audio
-        if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
-        run: |
-          set -o pipefail
-          mkdir -p build/device-evidence
-          python app/tools/verify_audio_fixture.py build/device-evidence/ae-t.wav \
-            | tee build/device-evidence/audio.txt
+        # Keep audio diagnostics if an unrelated test failed after captures were produced.
+        if: >-
+          ${{ !cancelled() && steps.emulator.outcome == 'success' &&
+          (steps.instrumentation.outcome == 'success' ||
+           hashFiles('app/build/outputs/connected_android_test_additional_output/**/*.pcm') != '') }}
+        run: invoke audio
 
       - name: Verify lock and process-loss recovery
         if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}

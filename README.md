@@ -62,9 +62,24 @@ The existing `./local_test.sh --host-only` and `./local_test.sh` commands forwar
 to `invoke host --offline` and `invoke full` respectively.
 
 Device tests **clear app data and uninstall the app**. They require Maestro
-2.13.0 and start and stop the disposable `morsebook-pixel6-api34` emulator.
-To reuse a running disposable Pixel 6 API 34 emulator, set `ANDROID_SERIAL`
+2.13.0 and `adb` on your PATH. For automatic startup and cleanup, install the
+[Android CLI](https://developer.android.com/tools/agents/android-cli) and put
+`android` on your PATH. Create the disposable Pixel 6 AVD once using the SDK
+command-line tools (Linux x86-64 example matching CI).
+
+```sh
+image='system-images;android-34;google_apis;x86_64'
+sdkmanager "emulator" "platform-tools" "$image"
+avdmanager create avd --name morsebook-pixel6-api34 --package "$image" --device pixel_6
+```
+
+To skip the launcher and reuse a running disposable Pixel 6 API 34 emulator, set `ANDROID_SERIAL`
 to its serial. The runner leaves that emulator running.
+
+On a freshly prepared disposable emulator, `invoke instrumentation` runs the
+Android tests alone. Then `invoke audio` checks their PCM captures and writes
+measurements to `build/device-evidence/audio.txt`. These are the same two
+stages CI uses. Use `invoke device` for automatic setup and the full journey.
 
 ### One-time setup and cache warmup
 

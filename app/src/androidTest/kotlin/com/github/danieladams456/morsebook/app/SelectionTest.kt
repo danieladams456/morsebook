@@ -5,6 +5,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.danieladams456.morsebook.app.playback.*
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -22,7 +25,11 @@ class SelectionTest {
         val second = ChapterKey("pg-215", "02")
         fun tap(title: String) = ui.onNodeWithText(title).performClick()
         fun marked(title: String) = ui.onNode(hasText(title) and hasContentDescription("Last played"))
-        ui.waitUntil(10000) { runtime.state.value.historyStatus == HistoryStatus.Loaded }
+        // Playback runs on its own worker. Don't pump Compose layout frames while waiting for it.
+        fun awaitPlayback(predicate: (PlaybackState) -> Boolean) = runBlocking {
+            withTimeout(10_000) { runtime.state.first(predicate) }
+        }
+        awaitPlayback { it.historyStatus == HistoryStatus.Loaded }
         while (ui.onAllNodesWithText("Back").fetchSemanticsNodes().isNotEmpty()) {
             tap("Back")
         }
@@ -31,7 +38,7 @@ class SelectionTest {
         tap(book)
         tap(two)
         tap("Play")
-        ui.waitUntil(10000) { runtime.state.value.phase == Phase.Playing }
+        awaitPlayback { it.phase == Phase.Playing }
         tap("Back")
         marked(two).assertExists()
         tap("Back")
@@ -42,8 +49,7 @@ class SelectionTest {
         assertEquals(Phase.Playing, runtime.state.value.phase)
         tap("Back")
         tap(five)
-        ui.waitUntil(10000) { runtime.state.value.phase == Phase.Paused }
-        val paused = runtime.state.value
+        val paused = awaitPlayback { it.phase == Phase.Paused && it.selected == fifth }
         assertEquals(second, paused.lastPlayed)
         assertEquals(fifth, paused.selected)
         assertEquals(initialFifthBookmark, paused.bookmarks[fifth])

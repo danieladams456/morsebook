@@ -38,6 +38,13 @@ class TaskTests(unittest.TestCase):
                     self.assertEqual("--offline" in command.split(), offline)
                 self.assertFalse(any("adb " in command or "maestro " in command for command in commands))
 
+    def test_required_commands_override_ambient_warn(self):
+        self.context.config.run.warn = True
+        tasks.host(self.context)
+        for invocation in self.run_command.call_args_list:
+            if not invocation.args[0].startswith("python3 -c"):
+                self.assertIs(invocation.kwargs["warn"], False)
+
     def test_full_stops_on_host_failure(self):
         self.run_command.side_effect = RuntimeError("host failure")
         with self.assertRaisesRegex(RuntimeError, "host failure"):
@@ -75,6 +82,12 @@ class TaskTests(unittest.TestCase):
                 self.fail("Accepted a physical device")
         self.run_command.assert_not_called()
 
+    def test_standalone_instrumentation_requires_an_emulator(self):
+        self.run_command.return_value.stdout = "physical-device\n"
+        with self.assertRaises(Exit):
+            tasks.instrumentation(self.context)
+        self.assertEqual(self.commands(), ["adb get-serialno"])
+
     def test_refuses_occupied_serial(self):
         self.run_command.return_value.stdout = "emulator-5554\tdevice\n"
         with self.assertRaises(Exit):
@@ -99,7 +112,7 @@ class TaskTests(unittest.TestCase):
             return self.emulator_command(command, **kwargs)
 
         self.run_command.side_effect = run
-        with patch("tasks.Path.mkdir"):
+        with patch("tasks.Path.mkdir"), patch("tasks.Path.open"):
             tasks.device(self.context)
         commands = self.commands()
         steps = [
@@ -107,9 +120,11 @@ class TaskTests(unittest.TestCase):
             "pm uninstall", ":app:installDebug", "process_loss.py", "maestro --device",
         ]
         self.assertEqual([step for cmd in commands for step in steps if step in cmd], steps)
-        for command in commands:
+        for invocation in self.run_command.call_args_list:
+            command = invocation.args[0]
             if "pm clear" in command or "pm uninstall" in command:
+                self.assertIs(invocation.kwargs["warn"], False)
                 self.assertTrue(command.startswith(shell))
-                self.assertIn(boot_id, command)
+                self.assertIn(f'if [ "$(cat /proc/sys/kernel/random/boot_id)" != "{boot_id}" ]; then', command)
                 self.assertLess(command.index("exit 1"), command.index("pm path"))
         self.assertEqual(commands[-1], "android emulator stop morsebook-pixel6-api34")
