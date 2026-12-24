@@ -1,7 +1,5 @@
 import com.android.build.api.artifact.SingleArtifact
-import morsebook.CatalogCache
 import morsebook.CatalogManifest
-import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 
@@ -78,38 +76,11 @@ android {
 }
 
 val catalogManifest = rootProject.file("catalog/manifest.json")
-val catalogHome = gradle.gradleUserHomeDir.toPath()
-val offline = gradle.startParameter.isOffline
-val staged = layout.buildDirectory.file("generated/offlineCatalog/catalog.pb.gz")
-
-val seedCatalogCache = tasks.register("seedCatalogCache") {
-    val source = rootProject.layout.projectDirectory.file(providers.gradleProperty("catalogFile"))
-    inputs.file(catalogManifest)
-    inputs.file(source).withPropertyName("catalogFile")
-    doLast {
-        CatalogCache(catalogHome, CatalogManifest.read(catalogManifest)).seed(source.get().asFile.toPath())
-    }
+val catalogFiles = configurations.create("catalog") {
+    isCanBeConsumed = false
 }
-
-val resolveCatalog = tasks.register("resolveCatalog") {
-    inputs.file(catalogManifest)
-    outputs.file(staged)
-    doNotTrackState("Verify the shared cache and stage the pinned bytes on every build")
-    mustRunAfter(seedCatalogCache)
-    doLast {
-        val target = staged.get().asFile.toPath()
-        CatalogCache(catalogHome, CatalogManifest.read(catalogManifest))
-            .stage(target, offline)
-        Files.deleteIfExists(target.resolveSibling("catalog.index"))
-    }
-}
-
-val resolvedCatalog = configurations.create("resolvedCatalog") {
-    isCanBeConsumed = true
-    isCanBeResolved = false
-}
-artifacts.add(resolvedCatalog.name, staged) {
-    builtBy(resolveCatalog)
+dependencies {
+    add(catalogFiles.name, project(path = ":catalog", configuration = "resolvedCatalog"))
 }
 
 // The Android asset merger expands .gz files and strips their extension.
@@ -141,8 +112,7 @@ fun verifyArchive(file: File, bundle: Boolean = false) {
 androidComponents.onVariants { variant ->
     val name = variant.name.replaceFirstChar { it.uppercase() }
     val add = tasks.register<AddCatalog>("add${name}Catalog") {
-        catalog.set(staged)
-        dependsOn(resolveCatalog)
+        catalog.set(layout.file(catalogFiles.elements.map { it.single().asFile }))
     }
     variant.artifacts.use(add).wiredWithDirectories(AddCatalog::merged, AddCatalog::output)
         .toTransform(SingleArtifact.ASSETS)

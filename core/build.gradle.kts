@@ -11,7 +11,7 @@ val catalog = configurations.create("catalog") {
 }
 
 dependencies {
-    add(catalog.name, project(path = ":app", configuration = "resolvedCatalog"))
+    add(catalog.name, project(path = ":catalog", configuration = "resolvedCatalog"))
     api(libs.protobuf.lite)
     testImplementation(libs.kotlin.test.junit)
 }

@@ -10,7 +10,7 @@ cd tools/catalog
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
-protoc -I../../core/src/main/proto --python_out=. morsebook/v1/book.proto
+protoc -I../../core/src/main/proto -Iproto --python_out=. morsebook/v1/book.proto morsebook/v1/snapshot.proto
 python -m unittest
 ```
 
@@ -19,10 +19,10 @@ replace the protoc command on Linux x86-64.
 
 ```sh
 ~/.gradle/caches/modules-2/files-2.1/com.google.protobuf/protoc/4.37.1/*/protoc-4.37.1-linux-x86_64.exe \
-  -I../../core/src/main/proto --python_out=. morsebook/v1/book.proto
+  -I../../core/src/main/proto -Iproto --python_out=. morsebook/v1/book.proto morsebook/v1/snapshot.proto
 ```
 
-Regenerate the ignored Python bindings after changing the shared schema.
+Regenerate the ignored Python bindings after changing either schema.
 Neither code generation nor refresh runs in the Android build.
 
 ## Publish the Android catalog
@@ -32,7 +32,7 @@ Run from this directory after setup. Choose one command.
 ```sh
 python build.py                    # maintainer refresh
 python build.py --skip-se-refresh  # refresh only Gutenberg
-python build.py --offline          # replay the two snapshots without network access
+python build.py --offline          # use the committed SE baseline and cached CSV
 ```
 
 The maintainer command checks the sitemap and reuses records from the tracked
@@ -54,27 +54,31 @@ Provider, URL and numeric ID break ties. The builder sorts entries by the
 first edition’s descending quality, then by its accent- and case-folded title
 and ID. Android preserves that order. No text or chapters are bundled.
 
-After the pre-release field renumbering, regenerate the Python bindings and
-run `python build.py --offline --snapshot standardebooks.pb.gz` to replace
-any older generated snapshot. Rebuild the diagnostic snapshot from the cached
-OPFs in a directory without the old snapshot.
+Every build discards the previous candidate in `build/` before reading
+inputs. The default outputs are `catalog.pb.gz`, `standardebooks.pb.gz` and
+`manifest.json`. The manifest records the compressed digest and length,
+counts and prospective release URL. Only publication creates that URL.
+An alternate `--output FILE` still clears the default candidate. It replaces
+FILE only after the combined stream passes verification. A failed build
+discards partial outputs and preserves any previous export. Use one writer
+at a time. Directory symlinks are resolved before checking for collisions
+with inputs and caches. Output files themselves cannot be symlinks.
 
-The default build writes `build/catalog.pb.gz`, `build/standardebooks.pb.gz` and
-`build/manifest.json`. The manifest records the SHA-256 and size of the compressed
-catalog, work and edition counts, and a prospective versioned release URL.
-Only publication creates that URL. Offline replay uses the last generated SE
-snapshot when available. Use `--snapshot FILE` to choose a baseline explicitly.
-An alternate `--output FILE` writes only the combined stream.
+The committed snapshot and download caches survive. A successfully parsed
+CSV can be reused even if a later step fails. Offline builds always start
+from the committed snapshot unless you supply `--snapshot FILE` outside the
+candidate paths. To replay a refresh with newly discovered editions, save
+its source snapshot elsewhere before the next build and pass it explicitly.
 
-Gradle ignores builder outputs during ordinary builds. It stages the pinned release under `app/build/generated/offlineCatalog/` and adds
+Gradle ignores builder outputs during ordinary builds. It stages the pinned release under `catalog/build/generated/offlineCatalog/` and adds
 it after Android asset merging, which would otherwise expand gzip files.
 Only the combined catalog enters the app. APK assembly verifies its stored
 ZIP entry against the manifest. To check reproducibility with the same
 Python, protobuf and zlib versions, run
 
 ```sh
-python build.py --offline
 python build.py --offline --output /tmp/repeat.pb.gz
+python build.py --offline
 cmp /tmp/repeat.pb.gz build/catalog.pb.gz
 ```
 
@@ -85,8 +89,8 @@ first command may need the network. The comparison reads the committed
 snapshot directly, even when a newer candidate or OPF cache exists.
 
 ```sh
-./gradlew :app:resolveCatalog
-python tools/catalog/verify_pin.py app/build/generated/offlineCatalog/catalog.pb.gz
+./gradlew :catalog:resolveCatalog
+python tools/catalog/verify_pin.py catalog/build/generated/offlineCatalog/catalog.pb.gz
 ```
 
 | Gate | Responsibility |
@@ -97,11 +101,13 @@ python tools/catalog/verify_pin.py app/build/generated/offlineCatalog/catalog.pb
 | Kotlin reader and audit | Decode complete frames and reject empty entries and installed fields. The audit checks that edition IDs are unique across both providers and verifies supported identities, counts and non-increasing scores. Run the named search and preference examples separately. |
 | Android packaging | Check the exact compressed bytes in APKs and bundles against the pin. APKs must store the asset without recompression. |
 
-The current v1 snapshot carries a derived quality value. The pair check
-ignores it so a policy change can precede publication. Source validation
-checks canonical slugs, URL-derived IDs and nonblank titles independently.
-The snapshot does not yet store the OPF cover flag, so recalculation from
-that fact belongs to the source migration in #73.
+The source snapshot requires an explicit OPF cover flag and rejects legacy
+fields. The pair check compares only shared provider facts. Cover declarations
+exist only in the snapshot and quality exists only in the catalog, so a policy
+change can precede the next release. For the one-time migration, all 1,557
+original OPFs from the study and publisher caches matched the shared fields
+of the previous snapshot and the 2026.12.23.1 pin. Each declared a cover.
+Ordinary verification needs neither OPFs nor provider access.
 
 ## Catalog publication
 
@@ -167,7 +173,7 @@ of the tested commit and rechecks the original baseline.
 
 ```sh
 cp tools/catalog/build/manifest.json catalog/manifest.json
-./gradlew :app:seedCatalogCache -PcatalogFile=tools/catalog/build/catalog.pb.gz
+./gradlew :catalog:seedCatalogCache -PcatalogFile=tools/catalog/build/catalog.pb.gz
 ./gradlew :core:validateCatalog :app:assembleDebug
 ```
 
@@ -182,19 +188,29 @@ the next refresh. Leave failed drafts and occupied tags for maintainer review.
 
 ### Roll back a promotion
 
-On a branch from main, revert the data-only squash commit and verify the old
-catalog in the rebuilt APK. Use the actual promotion commit in place of `SHA`.
+First identify a compatible source snapshot for the target release. For
+`2026.12.23.1`, use the migrated snapshot from #77 with its unchanged pin.
+Earlier `Book` snapshots lack the explicit cover flag and fail current CI.
+If no migrated snapshot exists, rebuild the target edition set from its
+original OPFs, preserving the canonical URL order. Never infer cover flags
+from scores. If those OPFs are unavailable, restore the matching historical
+tooling, verifier and snapshot together on a recovery branch and run that
+revision's checks.
+
+For a data-only promotion between compatible snapshots, revert the squash
+commit on a branch from main. Use the actual promotion commit in place of
+`SHA`. For a mixed commit, restore only the target manifest and compatible
+snapshot instead of running `git revert`. Then verify the pair and rebuilt APK.
 
 ```sh
 git revert SHA
 ./gradlew :core:validateCatalog :app:assembleDebug
-python tools/catalog/verify_pin.py app/build/generated/offlineCatalog/catalog.pb.gz
+python tools/catalog/verify_pin.py catalog/build/generated/offlineCatalog/catalog.pb.gz
 unzip -p app/build/outputs/apk/debug/app-debug.apk assets/catalog.pb.gz | sha256sum
 ```
 
 Compare with the restored manifest, then submit the rollback for full CI and
-review. If the commit includes implementation changes, restore just the pin
-and snapshot from the last known good commit instead. Keep both releases.
+review. Keep both releases.
 Installed apps retain their bundled catalog until the app is updated.
 
 ## Full OPF cache for analysis
@@ -256,21 +272,22 @@ against the OPF. The cached `sitemap.xml` and `opf/*.opf` are the inputs
 for replay and later analysis, including zero or more Gutenberg citations.
 
 `standardebooks.pb.gz` contains length-delimited
-[Book](../../core/src/main/proto/morsebook/v1/book.proto) messages in canonical
+[SourceEdition](proto/morsebook/v1/snapshot.proto) messages in canonical
 URL order with no gzip timestamp. Each record contains
 
 - an ID of `se-` followed by the first 32 hex digits of the canonical URL's
   SHA-256 digest, suitable for the app's filesystem-safe ID rules
 - the first Dublin Core title, ordered creators as authors, and subjects.
   Missing authors or subjects produce empty lists and are counted in the log
-- a single source with the STANDARD_EBOOKS provider and canonical URL.
-  The builder writes a single signed integer `Book.quality` at import.
-  An OPF manifest item declaring `cover-image` scores 60. Other editions,
-  including Gutenberg CSV records, score 40. No artwork is downloaded.
-  The app reads an absent score as zero. Incremental refresh retains existing
-  scores, so use `--force` to re-evaluate Standard Ebooks after scoring changes.
-  Chapters and revision are unset. Only the diagnostic analysis reads
-  Gutenberg citations from the raw OPFs. They do not determine membership.
+- a single source with the STANDARD_EBOOKS provider and canonical URL
+- `has_cover`, true when a manifest item declares `cover-image`
+
+Generation scores every edition from scratch. A declared cover scores 60.
+All other editions, including Gutenberg CSV records, score 40. No artwork
+is downloaded. The resulting `Book.quality` travels in the published catalog.
+The app reads an absent score as zero. Scoring changes apply to retained and
+new records together without a forced refresh. Only the diagnostic analysis
+reads Gutenberg citations from the raw OPFs. They do not determine membership.
 
 `cat` emits one protobuf JSON object per line, omitting unset fields.
 Both SE snapshots use this format. The combined Android stream additionally
@@ -309,6 +326,6 @@ and IDs that matched without a citation. Only OPF sources of the form
 (`matched`), fall outside the group (`different`), be filtered out of Find Books
 (`excluded`) or be absent from the CSV (`missing`). A missing OPF stops the run.
 `shared` maps reused Gutenberg numbers to Standard Ebooks URLs.
-`groups` lists every non-singleton group in normalized key order with the
+`groups` lists every non-singleton group in publisher result order with the
 preferred edition first. See the [decision log](../../app/library-decisions.md#edition-grouping-study-55)
 for examples and limitations.

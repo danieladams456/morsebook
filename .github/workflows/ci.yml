@@ -45,7 +45,7 @@ jobs:
         run: ./gradlew check :core:validateCatalog :app:assembleDebug --continue
 
       - name: Compare the resolved pin with the committed Standard Ebooks snapshot
-        run: python tools/catalog/verify_pin.py app/build/generated/offlineCatalog/catalog.pb.gz
+        run: python tools/catalog/verify_pin.py catalog/build/generated/offlineCatalog/catalog.pb.gz
 
       - name: Verify Compose screenshots
         if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}

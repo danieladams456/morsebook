@@ -7,6 +7,7 @@ import unittest
 from google.protobuf.proto import serialize_length_prefixed
 
 import analyze
+import build
 import catalog
 from test_catalog import opf
 
@@ -17,7 +18,7 @@ class AnalysisTest(unittest.TestCase):
         (self.data / "opf").mkdir()
         self.csv = self.data / "pg.csv.gz"
 
-    def report(self, editions, rows, creator="Jane Áusten"):
+    def report(self, editions, rows, creator="Jane Áusten", cover=None):
         with gzip.open(self.data / catalog.SNAPSHOT, "wb") as stream:
             for slug, ids in editions:
                 extra = f"<dc:creator>{creator}</dc:creator>"
@@ -25,6 +26,8 @@ class AnalysisTest(unittest.TestCase):
                 for number in ids:
                     extra += f"<dc:source>https://www.gutenberg.org/ebooks/{number}</dc:source>"
                 raw = opf(slug, extra)
+                if slug == cover:
+                    raw = raw.replace(b"</package>", b'<manifest><item properties="cover-image"/></manifest></package>')
                 (self.data / "opf" / (slug.replace("/", "_") + ".opf")).write_bytes(raw)
                 serialize_length_prefixed(catalog.parse_book(slug, raw), stream)
         with gzip.open(self.csv, "wt", encoding="utf-8-sig", newline="") as stream:
@@ -33,6 +36,21 @@ class AnalysisTest(unittest.TestCase):
             for number, title, author, *media in rows:
                 writer.writerow([number, title, author, *(media or ["Text", "en"]), ""])
         return analyze.analyze(self.data, self.csv)
+
+    def test_study_matches_generated_groups_and_edition_order(self):
+        report = self.report([("j/b", []), ("j/a", [])], [
+            (2, "The Book", "Austen, Jane"),
+            (3, "Other", "Doe, Jo"),
+            (4, "Other", "Doe, Jo"),
+        ], cover="j/b")
+        asset = self.data / "catalog.pb.gz"
+        build.publish(self.data / catalog.SNAPSHOT, analyze.gutenberg(self.csv), asset)
+        entries = catalog.read_records(asset, build.CatalogEntry)
+        expected = [[analyze.edition(book)["id"] for book in entry.editions]
+                    for entry in entries if len(entry.editions) > 1]
+        actual = [[edition["id"] for edition in group["editions"]] for group in report["groups"]]
+        self.assertEqual(actual, expected)
+        self.assertEqual(actual[0][0], catalog.BASE + "j/b")
 
     def test_citations_and_groups_are_independent(self):
         report = self.report([("j/c", []), ("j/b", [2, 2]), ("j/a", [2, 3, 4, 99])], [

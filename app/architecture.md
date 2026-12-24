@@ -1,23 +1,27 @@
 # Morsebook Android app architecture
 
-This draft covers the three-screen, on-device MVP in the [functional requirements](functional-requirements.md). The proposed Android app has one activity for navigation and a foreground service for active playback. Screens can disappear while the listener keeps hearing Morse and the app keeps saving their place.
+One activity presents the five [screens](../GLOSSARY.md). Playback and library state belong to the application process. A foreground service keeps active playback running while the activity is off screen.
 
 ## Modules and ownership
 
-Gradle builds the Android app and CLI against the shared Kotlin core and its generated Protobuf classes. The [standalone Python builder](../tools/catalog/README.md) uses the same schema to prepare the Android catalog. Keep Compose, Android audio APIs and persistence in `:app`, with packages for UI, data and playback. Use constructor injection and share repository instances between the activity and service through an application-scoped container. [Android architecture recommendations](https://developer.android.com/topic/architecture/recommendations)
+The Android app and CLI depend on `:core`. Synthesis and word boundaries live in the core root package. Search, provider normalization and the reader live in its catalog package. The CLI writes WAV files and the independent Python validator measures them. Synthesis and catalog code share a Gradle module, so the CLI distribution also carries the protobuf runtime.
+
+Source records store provider facts and omit scores. The [Python builder](../tools/catalog/README.md) and offline analysis both call `generate_groups()` to create scored `Book` records and order groups. The published catalog retains those scores. The neutral `:catalog` project resolves the pinned compressed asset once for the JVM audit and Android. Android adds it after asset merging and checks APK and bundle entries.
 
 | State | Owner | Lifetime |
 | --- | --- | --- |
-| Book IDs, titles, chapter order and chapter text | Application-scoped local library of installed chapter files | App installation. Give each book and chapter a stable ID across updates. |
-| Chapter status and bookmark | Reading repository backed by Room | Across launches. A missing row means unread. The only persisted position is the integer source offset of the audible word’s start. |
-| Last book and chapter actually played | Reading repository, in the same Room database | Across launches. Update when audio starts, including automatic continuation. Both Now Playing icons use this record. |
-| CW speed and tone frequency | Settings repository backed by Preferences DataStore | Across launches. Save each change and expose the pair as a flow. Use core defaults on first launch. |
+| Book IDs, titles, chapter order and chapter text | Application-scoped local library of installed chapter files | Until deletion or replacement. Compatible repairs preserve chapter IDs. |
+| Chapter status and bookmark | Room reading DAO | Across launches. A missing row means unread. The only persisted position is the integer source offset of the audible word’s start. |
+| Last book and chapter actually played | Room reading DAO | Across launches. Update when audio starts, including automatic continuation. Both Now Playing icons use this record. |
+| CW speed and tone frequency | PlaybackSettings backed by Preferences DataStore | Across launches. The runtime queues the latest pair for saving. Use core defaults on first launch. |
 | Selected chapter, playback phase (paused, starting, playing), current audible word | Playback controller shared by UI and service in one process | Live session. Initialize paused from durable state on cold start. |
-| Back stack, expanded menus and scrolling | Navigation host and Compose | UI lifetime, with saved UI state for recreation. |
+| Route, expanded menus and scrolling | MainActivity and Compose | Saveable route state survives same-process recreation. Menus are transient. |
 
-Storage returns a reading snapshot containing committed bookmarks, read chapters, Last Played and load status. Playback initializes its paused selection from Last Played and merges repaired history without changing the live selection or phase. Room groups a chapter's transition to partially read and its last-played update in one transaction when playback starts. The controller uses a pure Kotlin function to select the next eligible chapter at completion. [Data layer](https://developer.android.com/topic/architecture/data-layer) · [Domain layer](https://developer.android.com/topic/architecture/domain-layer)
+MorseApplication lazily creates the Room DAO, LocalLibrary and PlaybackRuntime. The library exposes separate flows for installed, unavailable and pending-deletion books. The runtime loads a reading snapshot with one-shot reads and publishes a PlaybackState flow.
 
-Keep reading history and settings on the originating device. Configure Android backup rules for the supported OS versions to exclude the Room database and DataStore files from cloud backup and device-to-device transfer. [Android backup rules](https://developer.android.com/identity/data/autobackup)
+The snapshot contains committed bookmarks, read chapters, Last Played and load status. Playback initializes its paused selection from Last Played and merges repaired history without changing the live selection or phase. Room commits the partially read status, starting word and last-played IDs together when audio first advances.
+
+Android backup rules exclude the Room database and DataStore files from cloud backup and device-to-device transfer.
 
 ### Catalog and installed books
 
@@ -29,20 +33,23 @@ The Library reopens these files independently of search. Room keys remain the bo
 
 ## Screens and data flow
 
-Each destination has a ViewModel that combines repository flows and live playback state into an immutable `StateFlow` of screen state. The route collects with `collectAsStateWithLifecycle()` and passes values and callbacks to the screen composable. A tap invokes a ViewModel action. Playback actions reach the controller, and the resulting state flows back to every observing screen. A screen may stop collecting at any time. The service keeps playback and checkpointing active independently. [Guide to app architecture](https://developer.android.com/topic/architecture) · [UI layer](https://developer.android.com/topic/architecture/ui-layer)
+LibraryBrowser collects playback state and uses saveable IDs and flags for navigation. ChapterViewport is activity-scoped. Find Books and Book Details share a CatalogBrowserModel scoped to the open browser. Closing the browser clears that scope.
 
 - **Library** lists installed books and marks the book last played. Opening a book changes only the route. Its plus button opens **Find Books**.
-- **Find Books** searches the title and authors of the first supported edition in each entry and displays that edition. Selecting a result opens **Book Details**. Adding an edition publishes its chapters to the local library and opens **Book**.
+- **Find Books** searches the title and authors of the first supported edition in each entry and displays that edition. Selecting a result opens Book Details.
+- **Book Details** shows the edition and provider. Adding or repairing an edition publishes its chapters to the local library and opens Book.
 - **Book** takes a book ID and joins the ordered chapters with reading progress. Unread rows have no progress indicator, partially read rows show the audible or saved word’s position within the chapter text, and read rows show a checkmark. The last-played icon is independent of status. Tapping a chapter selects it and opens Now Playing. Long-press actions send explicit mark-read or mark-unread commands.
-- **Now Playing** follows the controller's selected chapter, including automatic transitions. It renders Play/Pause, Restart and the two app-wide settings. For example, playing chapter 2 and then opening chapter 5 shows chapter 5 paused. Chapter 2 keeps its icon until another chapter actually plays.
+- **Now Playing** follows the controller's selected chapter, including automatic transitions. It renders Play/Pause, Restart, Next and the two app-wide settings. For example, playing chapter 2 and then opening chapter 5 shows chapter 5 paused. Chapter 2 keeps its icon until another chapter actually plays.
 
-On cold start, load installed metadata, settings and reading state before choosing the initial route. Open Now Playing paused if the stored chapter exists, otherwise open Library. Restore the back stack and reconnect to the live selection when the activity is recreated in the same process. After process death, the cold-start rule takes precedence even if Android supplies saved navigation state. Recreating the UI must never issue a select, pause or play command as a side effect of drawing a screen.
+At startup LocalLibrary discards unfinished staging, retries confirmed repairs and validates installed folders. Damaged copies remain visible for repair or deletion and are excluded from playback. An incompatible repair needs confirmation to reset reading history. PlaybackRuntime retries pending deletions before loading history and settings, including when a service starts the process. See [library recovery](library-decisions.md).
+
+The UI waits for history loading to finish. It opens Now Playing paused for a restored selection or Library otherwise. A failed history read surfaces a warning. Activity recreation keeps a selected but unplayed chapter. After process death MainActivity discards saved routes from the previous process and uses durable history instead.
 
 ## Playback and recovery
 
-A user-initiated Play starts a foreground service of type `mediaPlayback` with a playback notification. Declare the foreground-service permissions for media playback. The service owns audio focus, a streaming `AudioTrack`, and the worker that pulls PCM from `MorsePcmStream`. Route UI commands, notification controls, focus loss and playback completion through one serialized controller. Whenever active playback pauses, persist the source offset of the audible word’s start and release audio resources when idle. Keep the paused selection available while the process lives. The choice of a higher-level player remains open. [Foreground service types](https://developer.android.com/develop/background-work/services/fgs/service-types#media)
+Play starts PlaybackService in the foreground with a media notification. It forwards requests to PlaybackRuntime, whose single worker serializes controller commands, focus changes, audio ticks and checkpoints. AndroidAudio handles focus and AudioTrack output. Pausing releases audio resources. The runtime, paused selection and settings writer survive service teardown until process exit.
 
-Play enters the starting phase while the service acquires focus and prepares output. When the playback head first advances into this chapter’s frames, the controller enters playing and commits the chapter status, starting word and last-played IDs together. Apply the same rule to automatic continuation. If focus is denied or output initialization fails before that point, release the attempt’s resources and return to paused with the attempted chapter selected. Its prior status, resume position and the last-played record survive the failure.
+Play enters the starting phase while the runtime acquires focus and prepares output. When the playback head first advances into this chapter’s frames, the controller enters playing and commits the chapter status, starting word and last-played IDs together. Apply the same rule to automatic continuation. If focus is denied or output initialization fails before that point, release the attempt’s resources and return to paused with the attempted chapter selected. Its prior status, resume position and the last-played record survive the failure.
 
 Pause or a chapter switch during startup samples the playback head before flushing. If a frame already played, process the start transition before checkpointing. Otherwise cancel the attempt without a reading-state write. Ignore late events from the canceled attempt.
 
@@ -51,12 +58,13 @@ Pause or a chapter switch during startup samples the playback head before flushi
 | Play | Resume a partially read chapter at its saved word. Start an unread or read chapter at the first playable word. As audio starts, mark the chapter partially read and record it as last played. |
 | Pause or select another chapter | Capture the audible word before flushing queued audio. Pause saves that position. Switching also selects the destination paused and preserves both chapters' statuses. Selecting the current chapter leaves the session as it is. |
 | Seek | A tap seeks to the selected word and checkpoints it. Restart seeks to the first playable word and updates any existing bookmark. Both preserve playing or paused mode. |
+| Next | Select the next eligible chapter, continuing playback if active. |
 | Mark read or unread | Persist the chosen status and clear the bookmark. Marking the playing chapter read pauses it and keeps it selected. Editing another chapter leaves playback running. |
 | Final audio frame heard | Mark the chapter read. Start the first later unread or partially read chapter in this book at its usual starting position. If there is none, keep the finished chapter selected and paused. Its next Play starts at the first playable word. |
 
 ### From PCM frames to saved words
 
-Request a 500 ms mono PCM16 AudioTrack buffer, respecting the platform minimum. The worker renders into one reusable array sized to the actual track buffer and retries any unwritten portion before reading again. Pad each nonempty partial final read with silence, including a chapter that fits in its first read. Complete playback when the head reaches the last real frame. If word 12 is audible while word 13 is queued, Pause saves word 12 and Resume begins at its first mark. The Book ViewModel computes the progress ratio on demand for display by dividing the audible or saved word’s source offset by the catalog’s chapter text length using floating-point division. Both values use UTF-16 code units, so the Book screen can draw the bar without opening the chapter text file.
+Request a 500 ms mono PCM16 AudioTrack buffer, respecting the platform minimum. The worker renders into one reusable array sized to the actual track buffer and retries any unwritten portion before reading again. Pad each nonempty partial final read with silence, including a chapter that fits in its first read. Complete playback when the head reaches the last real frame. If word 12 is audible while word 13 is queued, Pause saves word 12 and Resume begins at its first mark. PlaybackState.progress computes the progress ratio on demand for display by dividing the audible or saved word’s source offset by the catalog’s chapter text length using floating-point division. Both values use UTF-16 code units, so the Book screen can draw the bar without opening the chapter text file.
 
 Publish each speed or tone edit immediately. Settings changes use the current AudioTrack and leave the playback session and reading history intact. A text seek attempts to save the resolved word on the playback worker, resets the checkpoint interval, and leaves a paused chapter paused. If saving fails, show the warning and keep the selected word as the in-memory bookmark.
 
@@ -76,15 +84,8 @@ The worker adds the read’s starting frame to each reported frame offset. The l
 
 For highlighting, each word supplies the half-open UTF-16 range `[sourceStart, sourceEndExclusive)`. The range covers the printed word, including any straight or curly apostrophe directly between ASCII letters. Playback skips that apostrophe and uses the usual letter gap. Any other run of unplayable characters between words produces one seven-unit gap. [Word definition](../GLOSSARY.md#language)
 
-## Implementation references and checks
+## Verification
 
-In the inspected Now in Android checkout, `ForYouViewModel` uses `stateIn` to expose observable screen state. The outer `ForYouScreen` collects it with lifecycle awareness and passes callbacks to a content composable. Its user-data repository hides the preferences data source, and its ViewModel tests supply fake repositories. Those are direct models for Morsebook's Book screen, settings repository and screen tests. [ViewModel][nia-vm] · [Screen][nia-screen] · [Repository][nia-repo] · [ViewModel tests][nia-test]
+Root `check` runs module checks, validator tests and CLI audio acceptance. The JVM playback tests use a controllable playback head to separate rendered frames from audible progress. The [local script](../local_test.sh) adds buildSrc tests, the JVM catalog audit, debug assembly, screenshots and device checks. Run the [Python catalog fixtures and pair check](../tools/catalog/README.md#catalog-verification) separately.
 
-Test chapter selection and status transitions on the JVM with a fake catalog, reading repository and audio output whose played-frame count advances independently of queued frames. Cover pause mid-word, skipped read chapters, stale completion after a switch, and finishing the last eligible chapter. With later words staged locally, test settings changes immediately before and after the device accepts the first frame of a word. Verify continuous PCM, device-head highlighting, and that only eligible words use the new settings. Exercise focus denial, output initialization failure and cancellation before the first frame. Check that a stale start callback cannot move the last-played icon. Use Android integration tests for Room transactions and routing. Play chapter 2, select chapter 5 without playing it, and recreate the activity. Expect chapter 5 paused. Repeat with process death and task restoration. Expect chapter 2 paused. On a device, verify that locking the screen preserves audio and checkpoints, then kill the process and check that reopening restores the saved word paused.
-
-The planned Now Playing bar can observe the same controller. Catalog search and normalization live in the core catalog package. The app catalog package owns browsing, downloading, and publishing local chapters.
-
-[nia-vm]: https://github.com/android/nowinandroid/blob/2982e63cb691ad49cd009aab43dc206fee6699c2/feature/foryou/impl/src/main/kotlin/com/google/samples/apps/nowinandroid/feature/foryou/impl/ForYouViewModel.kt
-[nia-screen]: https://github.com/android/nowinandroid/blob/2982e63cb691ad49cd009aab43dc206fee6699c2/feature/foryou/impl/src/main/kotlin/com/google/samples/apps/nowinandroid/feature/foryou/impl/ForYouScreen.kt
-[nia-repo]: https://github.com/android/nowinandroid/blob/2982e63cb691ad49cd009aab43dc206fee6699c2/core/data/src/main/kotlin/com/google/samples/apps/nowinandroid/core/data/repository/OfflineFirstUserDataRepository.kt
-[nia-test]: https://github.com/android/nowinandroid/blob/2982e63cb691ad49cd009aab43dc206fee6699c2/feature/foryou/impl/src/test/kotlin/com/google/samples/apps/nowinandroid/feature/foryou/impl/ForYouViewModelTest.kt
+[PR CI](../.github/workflows/ci.yml) also generates Python bindings, runs offline catalog fixtures and compares the staged pin with the committed source snapshot. Device checks cover instrumentation, captured audio, lock-screen checkpoints, process loss and Maestro journeys. See the [test plan](test-plan.md) for manual and release checks.

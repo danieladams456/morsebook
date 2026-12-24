@@ -9,7 +9,8 @@ import sys
 import xml.etree.ElementTree as ET
 
 import catalog
-from grouping import fold, group_key, gutenberg, key, preference
+from grouping import fold, generate_groups, key
+from gutenberg import gutenberg
 
 GUTENBERG = catalog.DATA.parent / "build/gutenberg/pg_catalog.csv.gz"
 RISKS = {
@@ -49,23 +50,21 @@ def standard_ebooks(data):
 def analyze(data, csv_path):
     pg, excluded = gutenberg(csv_path)
     se = list(standard_ebooks(data))
-    buckets = defaultdict(list)
+    ordered = generate_groups([*pg.values(), *(book for book, _, _ in se)])
+    buckets = {}
     translations = {book.id for book, _, translated in se if translated}
 
     def describe(book):
         return edition(book, book.id in translations or any("[Translator]" in a for a in book.authors))
 
-    for book in list(pg.values()) + [book for book, _, _ in se]:
-        if k := group_key(book):
-            buckets[k].append(book)
-
     groups = []
     savings = Counter()
     origins = Counter()
-    for (title, names), members in sorted(buckets.items()):
+    for members in ordered:
         if len(members) < 2:
             continue
-        members.sort(key=preference)
+        title, names = key(members[0])
+        buckets[title, names] = members
         providers = {book.source.type for book in members}
         if len(providers) > 1:
             origins["mixed"] += 1
