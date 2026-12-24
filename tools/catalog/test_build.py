@@ -10,6 +10,7 @@ import build
 import catalog
 import grouping
 import manifest
+import release
 import verify_pin
 from gutenberg import gutenberg
 from test_catalog import A, B, opf, sitemap
@@ -18,6 +19,7 @@ from test_catalog import A, B, opf, sitemap
 class BuildTest(unittest.TestCase):
     def setUp(self):
         self.data = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict("os.environ", GITHUB_STEP_SUMMARY=str(self.data / "summary")))
         self.enterContext(patch("build.BUILD", self.data / "build"))
         self.enterContext(patch("build.ASSET", build.BUILD / "catalog.pb.gz"))
         self.snapshot = self.data / catalog.SNAPSHOT
@@ -34,6 +36,48 @@ Waves","Marín, Alex; Doe, Jane",
 5,Text,en,Unknown,Anonymous,
 6,Text,en,Unknown,Anonymous,
 ''')
+
+    def test_dry_run_framed_stream_and_removal_policy(self):
+        books = [catalog.parse_book(slug, opf(slug)) for slug in (A, B)]
+        catalog.write_records(self.snapshot, books)
+        inputs = gutenberg(self.csv)
+        baseline = self.data / "baseline.gz"
+        stats = build.publish(self.snapshot, inputs, baseline)
+        pin = self.data / "pin.json"
+        pin.write_text(json.dumps(manifest.create("2026.12.21.1", baseline, stats)))
+        snapshot = build.BUILD / catalog.SNAPSHOT
+        build.BUILD.mkdir(exist_ok=True)
+
+        def candidate():
+            stats = build.publish(snapshot, inputs, self.output)
+            (build.BUILD / "manifest.json").write_text(json.dumps(
+                manifest.create("2026.12.21.2", self.output, stats)))
+
+        with patch.object(release, "PIN", pin), patch.object(release, "TRACKED", (pin, self.snapshot)), \
+                patch.object(release, "api") as api:
+            snapshot.write_bytes(self.snapshot.read_bytes())
+            candidate()
+            self.output.write_bytes(gzip.compress(gzip.decompress(self.output.read_bytes()), mtime=1))
+            (build.BUILD / "manifest.json").write_text(json.dumps(
+                manifest.create("2026.12.21.2", self.output, stats)))
+            self.assertFalse(release.validate_candidate(build.BUILD, baseline, False)[0])
+            inputs[0][4].title = "Changed"
+            candidate()
+            self.assertTrue(release.validate_candidate(build.BUILD, baseline, False)[0])
+            catalog.write_records(snapshot, books[:1])
+            candidate()
+            with self.assertRaisesRegex(ValueError, "Review catalog"):
+                release.validate_candidate(build.BUILD, baseline, False)
+            removal, = json.loads((build.BUILD / "removals.json").read_text())
+            self.assertEqual(removal["id"], books[1].id)
+            self.assertEqual(removal["source"], books[1].source.external_id)
+            self.assertTrue(release.validate_candidate(build.BUILD, baseline, True)[0])
+            snapshot.write_bytes(self.snapshot.read_bytes())
+            with self.assertRaisesRegex(ValueError, "Missing snapshot"):
+                release.validate_candidate(build.BUILD, baseline, True)
+            for name in ("removals.json", "decision.json"):
+                self.assertFalse((build.BUILD / name).exists())
+            api.assert_not_called()
 
     def test_all_editions_in_preference_order_and_repeatable_bytes(self):
         extra = """<dc:creator>Writer</dc:creator>

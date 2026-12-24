@@ -8,7 +8,7 @@ on:
       publish:
         description: Publish the tested release and open or update the promotion PR
         type: boolean
-        default: false
+        default: true
       allow_removals:
         description: Accept reviewed provider removals
         type: boolean
@@ -55,18 +55,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          args=()
-          if [[ "$ALLOW_REMOVALS" == true ]]; then
-            echo "::warning::Provider removals approved"
-            args+=(--allow-removals)
-          fi
+          # Defer the standalone SE guard to the edition-level policy below.
           version=$(python tools/catalog/release.py version)
-          python tools/catalog/build.py --version "$version" "${args[@]}"
+          python tools/catalog/build.py --version "$version" --allow-removals
       - id: files
         shell: bash
         run: |
+          ./gradlew :catalog:resolveCatalog
+          cp catalog/build/generated/offlineCatalog/catalog.pb.gz tools/catalog/build/baseline.pb.gz
           python tools/catalog/release.py verify | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
-          echo "Removal override $ALLOW_REMOVALS" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always() && hashFiles('tools/catalog/build/removals.json') != ''
+        with:
+          name: catalog-removals
+          path: tools/catalog/build/removals.json
+      - name: Summarize candidate
+        run: |
           cat tools/catalog/build/manifest.json >> "$GITHUB_STEP_SUMMARY"
       - name: Stage the candidate pin in this disposable checkout
         if: steps.files.outputs.action == 'publish'
@@ -93,6 +97,7 @@ jobs:
           if-no-files-found: error
           path: |
             tools/catalog/build/catalog.pb.gz
+            tools/catalog/build/decision.json
             tools/catalog/build/manifest.json
             tools/catalog/build/standardebooks.pb.gz
 
