@@ -29,4 +29,4 @@ echo "Waiting until $(date -d "@$target" '+%F %R %Z') to comment on PR #$pr. Ctr
 while (( (remaining = target - $(date +%s)) > 0 )); do
     sleep "$((remaining > 60 ? 60 : remaining))"
 done
-exec gh pr comment "$pr" --body '[**@coderabbitai**](https://github.com/coderabbitai) review'
+exec gh pr comment "$pr" --body '@coderabbitai review'
