@@ -12,6 +12,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import zlib
 
 import manifest
 
@@ -195,6 +196,28 @@ def download(asset, destination):
                         "-H", "Accept: application/octet-stream"], stdout=output, check=True)
 
 
+def verify_pending(release, work, candidate, digest, snapshot):
+    assets = release["assets"]
+    by_name = {a["name"]: a for a in assets}
+    if len(assets) != len(FILES) or set(by_name) != set(FILES):
+        raise ValueError("Unexpected asset names")
+    download(by_name[FILES[1]], work / FILES[1])
+    pin = manifest.validate(json.loads((work / FILES[1]).read_text()))
+    if release["tag_name"] != "catalog-" + pin["version"]:
+        raise ValueError("Manifest version differs from tag")
+    if any(pin[key] != candidate[key] for key in ("entries", "editions", "providers")):
+        return None
+    for name in (FILES[0], FILES[2]):
+        download(by_name[name], work / name)
+    hashes = {name: manifest.digest(work / name) for name in FILES}
+    if not valid_assets(assets, work, hashes):
+        raise ValueError("Pending release asset integrity mismatch")
+    manifest.verify_files(pin, work / FILES[0], work / FILES[2])
+    if stream_digest(work / FILES[0]) == digest and stream_digest(work / FILES[2]) == snapshot:
+        return pin
+    return None
+
+
 def matching_release(directory, work, candidate):
     current = tuple(map(int, json.loads(PIN.read_text())["version"].split(".")))
     digest = stream_digest(directory / FILES[0])
@@ -211,22 +234,13 @@ def matching_release(directory, work, candidate):
                 continue
             if tuple(map(int, version.split("."))) <= current:
                 continue
-            assets = release["assets"]
-            by_name = {a["name"]: a for a in assets}
-            if len(assets) != len(FILES) or set(by_name) != set(FILES):
+            try:
+                pin = verify_pending(release, work, candidate, digest, snapshot)
+            except (KeyError, TypeError, AttributeError, ValueError, gzip.BadGzipFile,
+                    EOFError, zlib.error, subprocess.CalledProcessError) as error:
+                print(f"Skipping invalid pending release {tag}: {error}", file=sys.stderr)
                 continue
-            download(by_name[FILES[1]], work / FILES[1])
-            pin = manifest.validate(json.loads((work / FILES[1]).read_text()))
-            if tag != "catalog-" + pin["version"] or any(
-                    pin[key] != candidate[key] for key in ("entries", "editions", "providers")):
-                continue
-            for name in (FILES[0], FILES[2]):
-                download(by_name[name], work / name)
-            hashes = {name: manifest.digest(work / name) for name in FILES}
-            if not valid_assets(assets, work, hashes):
-                raise ValueError("Pending release asset integrity mismatch")
-            manifest.verify_files(pin, work / FILES[0], work / FILES[2])
-            if stream_digest(work / FILES[0]) == digest and stream_digest(work / FILES[2]) == snapshot:
+            if pin:
                 return release, pin
         if len(releases) < 100:
             return None

@@ -156,8 +156,9 @@ its number.
 Compare SHA-256 of the uncompressed framed catalog with main. Compressed
 size and digest still protect the release, cache and archive. An identical
 stream clears the automation branch if present. For changes, reuse a published
-release newer than the main pin with matching catalog and snapshot streams after verifying all three
-assets. Retry publication or branch failures by running the workflow again.
+release newer than the main pin with matching catalog and snapshot streams
+after verifying all three assets. The publisher logs invalid pending releases
+and continues looking for a verified match.
 A closed PR allows a fresh proposal. Dry runs leave releases, branches and PRs untouched.
 
 Reserve `automation/catalog-update` for the publication App and allow it to
@@ -182,9 +183,30 @@ cp tools/catalog/build/manifest.json catalog/manifest.json
 ```
 
 If promotion fails, inspect the release URL in Actions and rerun the workflow.
-The next eligible run checks the current pin, candidate, published releases and
-branch before repairing the proposal. Leave failed drafts and occupied tags for
-maintainer review.
+Each retry fetches fresh provider inputs. Changes since publication can produce
+a different candidate and a new release. Leave failed drafts and occupied tags
+for maintainer review.
+
+### Recover a specific published release
+
+1. Check the release URL and original validation run. Inspect any existing
+   automation branch and proposal. Start a separate recovery branch from current
+   main and download all three assets into a fresh directory outside the checkout.
+   Check each file's SHA-256 and size against the GitHub release asset metadata.
+   Confirm the manifest version and URL match the release tag and verify the
+   compressed catalog digest and length against the manifest.
+2. With the Python bindings and dependencies installed, resolve the main pin
+   with `./gradlew :catalog:resolveCatalog`. From the repository root, run
+   `PYTHONPATH=tools/catalog python -c 'import release, sys; from pathlib import Path; release.validate_candidate(Path(sys.argv[1]), Path("catalog/build/generated/offlineCatalog/catalog.pb.gz"), False)' /path/to/downloads`.
+   Review the removal summary and any `removals.json` against current main.
+   If the removal limit blocks recovery, obtain explicit maintainer approval
+   for those removals before repeating the check with `True`. Resolve all
+   other validation failures before proceeding.
+3. Copy only the verified manifest to `catalog/manifest.json` and the snapshot
+   to `tools/catalog/standardebooks.pb.gz`. Open a PR linking the release and
+   validation run. Disclose actual removals and any override. Resolve stale
+   proposals and repeat the comparison if main changes. Require full CI and
+   human review before merging.
 
 ### Roll back a promotion
 

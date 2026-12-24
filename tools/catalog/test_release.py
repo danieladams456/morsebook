@@ -1,5 +1,5 @@
 import io
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import date
 import gzip
 import json
@@ -181,6 +181,44 @@ class ReleaseTest(unittest.TestCase):
             self.publish()
         self.assertFalse(self.writes)
 
+    def test_invalid_pending_assets_skip_to_verified_match(self):
+        assets = self.fake_api("releases/42/assets")
+        good = dict(tag_name="catalog-" + self.pin["version"], draft=False, prerelease=False,
+                    assets=assets, html_url="verified")
+        bad = dict(good, tag_name="catalog-2026.12.21.2",
+                   assets=[dict(asset, bad=True) for asset in assets])
+        self.releases = [bad, good]
+
+        def copy(asset, destination):
+            content = (self.directory / asset["name"]).read_bytes()
+            if asset.get("bad") and asset["name"] == "manifest.json":
+                if invalid is None:
+                    raise subprocess.CalledProcessError(1, "gh")
+                content = invalid
+            destination.write_bytes(content)
+
+        with patch("release.download", side_effect=copy):
+            malformed = json.dumps(dict(self.pin, providers=["gutenberg", "standardEbooks"])).encode()
+            for invalid in (None, b"{", b"{}", b"[]", b'{"version": 1}', malformed):
+                self.writes.clear()
+                diagnostic = io.StringIO()
+                with redirect_stderr(diagnostic):
+                    self.publish()
+                self.assertIn(bad["tag_name"], diagnostic.getvalue())
+                self.assertIn("verified", dict(self.writes)["pulls"]["body"])
+                self.assertNotIn("releases", dict(self.writes))
+
+    def test_listing_and_local_failures_are_fatal(self):
+        with patch("release.api", side_effect=RuntimeError("listing")):
+            with self.assertRaisesRegex(RuntimeError, "listing"):
+                release.matching_release(self.directory, self.directory, self.pin)
+        self.releases = [dict(tag_name="catalog-" + self.pin["version"], draft=False, prerelease=False,
+                              assets=self.fake_api("releases/42/assets"))]
+        with patch("release.download", side_effect=OSError("disk")):
+            with self.assertRaisesRegex(OSError, "disk"):
+                self.publish()
+        self.assertFalse(self.writes)
+
     def test_repair_pending_release(self):
         pending = self.directory / "pending"
         pending.mkdir()
@@ -214,11 +252,17 @@ class ReleaseTest(unittest.TestCase):
             self.assertIn("pending", dict(self.writes)["pulls"]["body"])
             self.assertIn(version, dict(self.writes)["pulls"]["title"])
             assets[0]["digest"] = "bad"
-            with self.assertRaisesRegex(ValueError, "integrity"):
-                self.publish()
+            self.publish()
+            self.assertIn("releases", dict(self.writes))
+            self.writes.clear()
 
             assets[0]["digest"] = "sha256:" + pin["sha256"]
             snapshot = pending / release.FILES[2]
+            snapshot.write_bytes(gzip.compress(b"broken")[:-3])
+            assets[2].update(size=snapshot.stat().st_size, digest="sha256:" + manifest.digest(snapshot))
+            self.publish()
+            self.assertIn("releases", dict(self.writes))
+            self.writes.clear()
             snapshot.write_bytes(gzip.compress(b"different snapshot"))
             assets[2].update(size=snapshot.stat().st_size, digest="sha256:" + manifest.digest(snapshot))
             self.publish()
