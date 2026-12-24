@@ -193,11 +193,11 @@ class PlaybackController(
 
     private fun open(chapter: ChapterKey) {
         state = state.copy(startupError = null)
-        if (!device.acquireFocus()) {
-            state = state.copy(phase = Phase.Paused, startupError = StartupError.FocusDenied)
-            return
-        }
         try {
+            if (!device.acquireFocus()) {
+                state = state.copy(phase = Phase.Paused, startupError = StartupError.FocusDenied)
+                return
+            }
             val stream = streamFor(chapter)
             stream.pcm.seekToWord(state.bookmarks[chapter] ?: 0)
             val track = device.open()
@@ -261,9 +261,14 @@ class PlaybackController(
             if (track == null) state = state.copy(startupError = StartupError.PlaybackFailed)
             else release(StartupError.PlaybackFailed)
         } finally {
-            state = state.copy(completedSeekId = requestId)
+            completeSeek(requestId)
         }
         return generation
+    }
+
+    // A rejected seek also settles the passage UI's wait for this request.
+    internal fun completeSeek(requestId: Long) {
+        state = state.copy(completedSeekId = requestId)
     }
 
     fun changeSettings(settings: SynthesisOptions): Long {

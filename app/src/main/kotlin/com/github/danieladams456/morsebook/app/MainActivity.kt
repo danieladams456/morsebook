@@ -1,6 +1,8 @@
 package com.github.danieladams456.morsebook.app
 
 import android.os.Bundle
+import android.widget.Toast
+import com.github.danieladams456.morsebook.app.catalog.PendingCleanup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -25,13 +27,11 @@ import com.github.danieladams456.morsebook.app.catalog.CatalogBrowser
 import com.github.danieladams456.morsebook.app.catalog.CatalogBrowserModel
 import com.github.danieladams456.morsebook.app.catalog.ProviderImporter
 import com.github.danieladams456.morsebook.app.catalog.openCatalog
-import com.github.danieladams456.morsebook.app.catalog.LocalLibrary
+import com.github.danieladams456.morsebook.app.catalog.LibraryCoordinator
 import com.github.danieladams456.morsebook.app.playback.*
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 private const val TONE_STEP_HZ = 10
 
@@ -53,11 +53,22 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState?.takeIf { it.getString(PROCESS_KEY) == processId })
         val app = application as MorseApplication
         setContent {
-            val library by produceState<LocalLibrary?>(null) {
-                value = withContext(Dispatchers.IO) { app.library }
+            val library by produceState<Result<LibraryCoordinator>?>(null) {
+                value = try {
+                    app.coordinator.ready.await()
+                    Result.success(app.coordinator)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    android.util.Log.e("Library", "Library recovery failed", failure)
+                    Result.failure(failure)
+                }
             }
-            val installed = library ?: run {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            val installed = library?.getOrNull() ?: run {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    if (library == null) CircularProgressIndicator()
+                    else Text("Couldn’t open your library. Restart the app to try again.")
+                }
                 return@setContent
             }
             val books by installed.books.collectAsState()
@@ -66,7 +77,14 @@ class MainActivity : ComponentActivity() {
             MaterialTheme {
                 LibraryBrowser(books, app.playback, passageViewport, catalogFactory = {
                     CatalogBrowserModel(installed, { openCatalog(app) }, ProviderImporter())
-                }, deleteBook = app.playback::deleteBook, unavailable = unavailable, pending = pending)
+                }, deleteBook = { id ->
+                    try {
+                        installed.deleteBook(id)
+                    } catch (failure: PendingCleanup) {
+                        android.util.Log.w("Library", "Book deletion pending recovery", failure)
+                        Toast.makeText(app, "Deletion incomplete. Will retry at startup.", Toast.LENGTH_LONG).show()
+                    }
+                }, unavailable = unavailable, pending = pending)
             }
         }
     }

@@ -1,6 +1,7 @@
 package com.github.danieladams456.morsebook.app.playback
 
 import android.app.Notification
+import com.github.danieladams456.morsebook.app.data.Book
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -17,9 +18,12 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** The system card follows the same process-scoped selection as Now Playing. */
-internal class PlaybackMedia(private val context: Context, private val controls: PlaybackControls) {
+internal class PlaybackMedia(
+    private val context: Context,
+    private val controls: PlaybackControls,
+    private val lookupBook: (String) -> Book?
+) {
     private val manager = context.getSystemService(NotificationManager::class.java)
-    private val books get() = (context.applicationContext as MorseApplication).library.books.value
     private val activity = PendingIntent.getActivity(context, 0,
         Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
         PendingIntent.FLAG_IMMUTABLE)
@@ -52,7 +56,7 @@ internal class PlaybackMedia(private val context: Context, private val controls:
     fun notification(key: ChapterKey?, phase: Phase): Notification {
         // The foreground notification can precede library recovery on a cold start.
         val book = if (controls.state.value.historyStatus == HistoryStatus.Loading) null
-            else books.firstOrNull { it.id == key?.book }
+            else key?.book?.let(lookupBook)
         val chapter = book?.chapters?.firstOrNull { it.id == key?.chapter }
         val title = chapter?.title ?: context.applicationInfo.loadLabel(context.packageManager).toString()
         val artist = book?.title

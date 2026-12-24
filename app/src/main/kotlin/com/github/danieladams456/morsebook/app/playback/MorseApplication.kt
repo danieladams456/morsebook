@@ -1,0 +1,31 @@
+package com.github.danieladams456.morsebook.app.playback
+
+import android.app.Application
+import androidx.room.Room
+import com.github.danieladams456.morsebook.app.data.ReadingDatabase
+import com.github.danieladams456.morsebook.app.data.loadReading
+import com.github.danieladams456.morsebook.app.catalog.LocalLibrary
+import com.github.danieladams456.morsebook.app.catalog.LibraryCoordinator
+import com.github.danieladams456.morsebook.app.catalog.LibraryPlayback
+
+open class MorseApplication : Application() {
+    internal val reading by lazy { Room.databaseBuilder(this, ReadingDatabase::class.java, "reading.db").build().reading() }
+    internal val library by lazy { LocalLibrary(filesDir.resolve("books"), repairHistory = { book, reset, text ->
+        reading.repairBook(book, reset, text)
+    }) }
+    internal val coordinator get() = playback.coordinator
+    val playback by lazy { PlaybackRuntime(this) }
+
+    internal fun createCoordinator(
+        commands: LibraryPlayback,
+        clearHistory: (String) -> Unit,
+        repaired: (ReadingSnapshot) -> Unit,
+        restore: suspend (ReadingSnapshot) -> Unit
+    ) = LibraryCoordinator({ library }, clearHistory, commands, prepareRepair = { book, text ->
+        val snapshot = loadReading(listOf(book), reading) { text(it.chapter) }
+        check(snapshot.historyStatus == HistoryStatus.Loaded) { "Reading history unavailable" }
+        fun() { repaired(snapshot) }
+    }) { installed ->
+        restore(loadReading(installed.books.value, reading) { installed.loadChapterText(it.book, it.chapter) })
+    }
+}

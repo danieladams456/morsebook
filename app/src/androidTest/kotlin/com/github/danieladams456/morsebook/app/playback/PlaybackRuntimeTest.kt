@@ -85,6 +85,7 @@ class PlaybackRuntimeTest {
         }
         val settings = PlaybackSettings(store)
         val runtime = PlaybackRuntime(capture, worker, settings, audio)
+        kotlinx.coroutines.runBlocking { runtime.ready.await() }
         val owner = PlaybackService()
         fun drain() { worker.submit {}.get(5, TimeUnit.SECONDS) }
         fun play(chapter: ChapterKey) {
@@ -156,6 +157,7 @@ class PlaybackRuntimeTest {
             }
             val worker = Executors.newSingleThreadScheduledExecutor()
             val runtime = PlaybackRuntime(capture, worker)
+            kotlinx.coroutines.runBlocking { runtime.ready.await() }
             val old = PlaybackService()
             val current = PlaybackService()
             fun drain() { worker.submit {}.get(5, TimeUnit.SECONDS) }

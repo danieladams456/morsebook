@@ -66,6 +66,7 @@ class PlaybackSettingsTest {
         val worker = Executors.newSingleThreadScheduledExecutor()
         try {
             val runtime = PlaybackRuntime(context, worker, PlaybackSettings(context.testStore))
+            runBlocking { runtime.ready.await() }
             worker.submit {}.get(10, TimeUnit.SECONDS)
             assertEquals(HistoryStatus.Loaded, runtime.state.value.historyStatus)
             runtime.adjustSettings(wpmDelta = 1)
@@ -119,6 +120,7 @@ class PlaybackSettingsTest {
             assertEquals(expected, runBlocking { settings.load() })
         }
         try {
+            runBlocking { runtime.ready.await() }
             runtime.select(chapter)
             runtime.adjustSettings(wpmDelta = 1)
             started(1)

@@ -7,6 +7,8 @@ import morsebook.v1.Source
 import morsebook.v1.SourceType
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
 
@@ -139,6 +141,41 @@ class GutenbergTest {
         val raw = "\n".repeat(32000) + "  *** START OF THE PROJECT GUTENBERG EBOOK TEST ***\n" +
             "\n".repeat(32000) + "Story."
         assertEquals(listOf(NormalizedChapter("Book", "Story.")), GutenbergBookNormalizer().normalize(raw, "Book"))
+    }
+
+    @Test fun htmlPreamblesCannotHideAFakeGutenbergEnvelope() {
+        val normalizer = GutenbergBookNormalizer()
+        val preambles = listOf(
+            " \t\r\n",
+            "<!-- first -->\n<!-- second\ncomment -->\n",
+            "<?xml version=\"1.0\"?>\n",
+            "\uFEFF  <!-- first -->\n<?xml version=\"1.0\"?>\n<!-- second\ncomment -->\n"
+        )
+        for (preamble in preambles) {
+            val text = preamble + "<HTML><body>\n*** START OF THE PROJECT GUTENBERG EBOOK Guide ***\n" +
+                "Unavailable\n*** END OF THE PROJECT GUTENBERG EBOOK Guide ***\n</body></HTML>"
+            assertFalse(normalizer.hasEnvelope(text), preamble)
+            assertEquals(emptyList(), normalizer.normalize(text, "Guide"), preamble)
+        }
+    }
+
+    @Test fun literalHtmlTagsInAnEnvelopedBookRemainReadable() {
+        val normalizer = GutenbergBookNormalizer()
+        val body = "The <html> tag contains <head> and <body>."
+        val text = "*** START OF THE PROJECT GUTENBERG EBOOK Guide ***\n$body\n" +
+            "*** END OF THE PROJECT GUTENBERG EBOOK Guide ***"
+        assertTrue(normalizer.hasEnvelope(text))
+        assertEquals(body, normalizer.normalize(text, "Guide").single().text)
+        assertEquals(body, normalizer.normalize(body, "Guide").single().text)
+    }
+
+    @Test fun envelopeAndBodyRecognizeTheSameIndentedCrLfMarkersAfterBom() {
+        val normalizer = GutenbergBookNormalizer()
+        val text = "\uFEFF  *** START OF THE PROJECT GUTENBERG EBOOK Verse ***\r\n" +
+            "One line\r\n\t*** END OF THE PROJECT GUTENBERG EBOOK Verse ***\r\nFooter"
+        assertTrue(normalizer.hasEnvelope(text))
+        assertEquals("One line", normalizer.normalize(text, "Verse").single().text)
+        assertFalse(normalizer.hasEnvelope("<HTML><body>$text</body></HTML>"))
     }
 
     @Test fun unheadedTextKeepsVerseAndRejectsAnEmptyBody() {

@@ -6,6 +6,10 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
+import java.util.concurrent.CountDownLatch
 import morsebook.v1.Book
 import morsebook.v1.Source
 import morsebook.v1.SourceType
@@ -21,6 +25,17 @@ class LocalLibraryTest {
     @get:Rule val temp = TemporaryFolder()
     private val entry = catalogBook(11, "Alice", "Carroll", "")
 
+    @Test fun htmlResponseWithBomAndIndentedCrLfTriggersFallback() = runBlocking {
+        val group = CatalogBook(entry.metadata, listOf(entry.metadata, standardEntry().metadata))
+        val importer = ProviderImporter(GutenbergImporter {
+            "\uFEFF  \r\n  <!DOCTYPE html>\r\n<html><body>Unavailable</body></html>"
+        }, fixtureImporter())
+        val library = LocalLibrary(temp.newFolder())
+        val result = LibraryCoordinator(library).addFirstAvailable(group, importer)
+        assertEquals("se-alice", result.id)
+        assertFalse(library.contains(entry.id))
+    }
+
     @Test fun unknownDownloadRevisionClearsAnyCatalogRevision() {
         val stale = CatalogBook(entry.metadata.toBuilder().setRevision("stale").build())
         val library = LocalLibrary(temp.newFolder())
@@ -33,10 +48,10 @@ class LocalLibraryTest {
         val group = CatalogBook(first, listOf(first, entry.metadata, standardEntry().metadata))
         val attempts = mutableListOf<String>()
         val library = LocalLibrary(temp.newFolder())
-        val result = library.addFirstAvailable(group, BookImporter { book ->
+        val result = LibraryCoordinator(library).addFirstAvailable(group, BookImporter { book ->
             attempts += book.id
             if (attempts.size == 1) throw java.io.IOException("Offline")
-            if (attempts.size == 2) throw IllegalArgumentException("Invalid text")
+            if (attempts.size == 2) throw ConversionFailure("Invalid text")
             fixtureImporter().importBook(book)
         })
         assertEquals(listOf("pg-21", "pg-11", "se-alice"), attempts)
@@ -44,21 +59,52 @@ class LocalLibraryTest {
         assertEquals(result.id, library.books.value.single().id)
     }
 
+    @Test fun damagedFallbackCanFailWithoutPreventingNextEditionButExplicitRepairStaysExact() = runBlocking {
+        val directory = temp.newFolder()
+        LocalLibrary(directory).addGutenberg(entry) { "Old." }
+        assertTrue(directory.resolve("${entry.id}/1.txt").delete())
+        val library = LocalLibrary(directory)
+        val coordinator = LibraryCoordinator(library)
+        val first = catalogBook(21, "Alice", "Carroll", "").metadata
+        val last = standardEntry().metadata
+        val group = CatalogBook(first, listOf(first, entry.metadata, last))
+        val attempts = mutableListOf<String>()
+        val importer = BookImporter { book ->
+            attempts += book.id
+            if (book.id != last.id) throw java.io.IOException("Offline")
+            fixtureImporter().importBook(book)
+        }
+        assertEquals(last.id, coordinator.openOrAdd(group, importer).id)
+        assertEquals(listOf(first.id, entry.id, last.id), attempts)
+        assertTrue(entry.id in library.unavailableTitles.value)
+        attempts.clear()
+        assertFailsWith<java.io.IOException> { coordinator.openOrAdd(entry.preferred, importer) }
+        assertEquals(listOf(entry.id), attempts)
+    }
+
     @Test fun cancellationAndStorageFailuresStopFallback() = runBlocking {
         val folder = temp.newFolder()
         val library = LocalLibrary(folder)
         val attempts = mutableListOf<String>()
         assertFailsWith<CancellationException> {
-            library.addFirstAvailable(standardEntry(), BookImporter {
+            LibraryCoordinator(library).addFirstAvailable(standardEntry(), BookImporter {
                 attempts += it.id
                 throw CancellationException()
             })
         }
         assertEquals(listOf("se-alice"), attempts)
         attempts.clear()
+        assertFailsWith<IllegalArgumentException> {
+            LibraryCoordinator(library).addFirstAvailable(standardEntry(), BookImporter {
+                attempts += it.id
+                throw IllegalArgumentException("Importer bug")
+            })
+        }
+        assertEquals(listOf("se-alice"), attempts)
+        attempts.clear()
         folder.resolve("pending").writeText("Block staging")
         assertFailsWith<IllegalStateException> {
-            library.addFirstAvailable(standardEntry(), BookImporter {
+            LibraryCoordinator(library).addFirstAvailable(standardEntry(), BookImporter {
                 attempts += it.id
                 fixtureImporter().importBook(it)
             })
@@ -312,6 +358,45 @@ class LocalLibraryTest {
         assertFailsWith<IllegalStateException> { library.addGutenberg(entry) { "Too soon." } }
     }
 
+    @Test fun coordinatorSerializesDeletesWhileDownloadWaitsOutsideMutationLock() = runBlocking {
+        val library = LocalLibrary(temp.newFolder())
+        val first = library.addGutenberg(catalogBook(21, "First", "", "")) { "First." }
+        val second = library.addGutenberg(catalogBook(22, "Second", "", "")) { "Second." }
+        val downloading = CountDownLatch(1)
+        val releaseDownload = CountDownLatch(1)
+        val clearing = CountDownLatch(1)
+        val releaseClear = CountDownLatch(1)
+        val coordinator = LibraryCoordinator({ library }, { id ->
+            if (id == first.id) {
+                clearing.countDown()
+                check(releaseClear.await(10, TimeUnit.SECONDS))
+            }
+        }, null, null, {})
+        val addition = async(Dispatchers.IO) {
+            coordinator.addFirstAvailable(entry, GutenbergImporter {
+                downloading.countDown()
+                check(releaseDownload.await(10, TimeUnit.SECONDS))
+                "New."
+            })
+        }
+        try {
+            assertTrue(downloading.await(5, TimeUnit.SECONDS))
+            val deletion = async(Dispatchers.IO) { coordinator.deleteBook(first.id) }
+            assertTrue(clearing.await(5, TimeUnit.SECONDS))
+            val queued = async(start = CoroutineStart.UNDISPATCHED) { coordinator.deleteBook(second.id) }
+            assertFalse(queued.isCompleted)
+            assertTrue(library.contains(second.id))
+            releaseClear.countDown()
+            deletion.await()
+            queued.await()
+            assertTrue(library.books.value.isEmpty())
+        } finally {
+            releaseClear.countDown()
+            releaseDownload.countDown()
+        }
+        assertEquals(entry.id, addition.await().id)
+    }
+
     @Test fun downloadAllowsConcurrentDeletionAndRechecksInstallation() {
         val library = LocalLibrary(temp.newFolder())
         val starter = library.addGutenberg(catalogBook(215, "Wild", "", "")) { "First." }
@@ -334,3 +419,13 @@ class LocalLibraryTest {
 
 internal fun LocalLibrary.addGutenberg(entry: CatalogBook, cover: Cover? = null, download: (Int) -> String) =
     add(entry, cover, ProviderImporter(GutenbergImporter(download)))
+
+internal fun LocalLibrary.add(
+    entry: CatalogBook,
+    cover: Cover? = null,
+    importer: BookImporter,
+    resetApproved: Boolean = false
+): com.github.danieladams456.morsebook.app.data.Book {
+    val repairing = prepare(entry.preferred) ?: return books.value.single { it.id == entry.id }
+    return commit(entry.preferred, importer.importBook(entry.metadata), repairing, resetApproved, cover)
+}
