@@ -105,24 +105,31 @@ def main():
     args = parser.parse_args()
     source = (args.snapshot or SNAPSHOT).resolve()
     args.gutenberg = args.gutenberg.resolve()
-    if args.output.is_symlink():
-        parser.error("Output must not be a symlink")
+    # Resolve directory aliases, but never follow an output file link during cleanup.
+    directory = BUILD.resolve()
+    asset = directory / ASSET.name
+    refreshed = directory / catalog.SNAPSHOT
+    metadata = directory / "manifest.json"
+    outputs = {asset, refreshed, metadata}
+    if any(path.is_symlink() for path in outputs | {args.output}):
+        parser.error("Output files must not be symlinks")
     args.output = args.output.resolve()
-    refreshed = BUILD / catalog.SNAPSHOT
-    metadata = BUILD / "manifest.json"
-    outputs = {ASSET, refreshed, metadata, args.output}
-    if (args.output in (refreshed, metadata) or args.output.is_relative_to(PUBLISH_CACHE)
-            or outputs.intersection({source, SNAPSHOT, args.gutenberg, GUTENBERG})
-            or args.gutenberg in (source, SNAPSHOT) or args.gutenberg.is_relative_to(PUBLISH_CACHE)):
+    cache = PUBLISH_CACHE.resolve()
+    inputs = {source, SNAPSHOT.resolve()}
+    destinations = outputs | {args.output}
+    if (args.output in (refreshed, metadata)
+            or destinations.intersection(inputs | {args.gutenberg, GUTENBERG.resolve()})
+            or args.gutenberg in inputs
+            or any(path.is_relative_to(cache) for path in destinations | {args.gutenberg})):
         parser.error("Catalog inputs, caches and candidate outputs must be separate")
     with candidates(outputs):
         args.output.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=args.output.parent) as directory:
-            stats = build_candidate(args, source, Path(directory))
+        with tempfile.TemporaryDirectory(dir=args.output.parent) as work:
+            stats = build_candidate(args, source, Path(work), publish_default=args.output == asset)
     print(json.dumps(stats, indent=2))
 
 
-def build_candidate(args, source, work):
+def build_candidate(args, source, work, *, publish_default):
     snapshot = work / catalog.SNAPSHOT
     shutil.copyfile(source, snapshot)
     if not args.offline and not args.skip_se_refresh:
@@ -137,7 +144,7 @@ def build_candidate(args, source, work):
             inputs = gutenberg(Path(tmp.name))
     asset = work / "catalog.pb.gz"
     stats = publish(snapshot, inputs, asset)
-    if args.output == ASSET:
+    if publish_default:
         pin = manifest.create(args.version, asset, stats)
         (BUILD / "manifest.json").write_text(json.dumps(pin, indent=2) + "\n")
         snapshot.replace(BUILD / catalog.SNAPSHOT)

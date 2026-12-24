@@ -6,7 +6,7 @@ One activity presents the five [screens](../GLOSSARY.md). Playback and library s
 
 The Android app and CLI depend on `:core`. Synthesis and word boundaries live in the core root package. Search, provider normalization and the reader live in its catalog package. The CLI writes WAV files and the independent Python validator measures them. Synthesis and catalog code share a Gradle module, so the CLI distribution also carries the protobuf runtime.
 
-The [Python builder](../tools/catalog/README.md) and offline study generate the same ordered groups from provider facts. Only published books carry scores. The neutral `:catalog` project resolves the pinned compressed asset once for the JVM audit and Android. Android adds it after asset merging and checks APK and bundle entries.
+Source records store provider facts and omit scores. The [Python builder](../tools/catalog/README.md) and offline analysis both call `generate_groups()` to create scored `Book` records and order groups. The published catalog retains those scores. The neutral `:catalog` project resolves the pinned compressed asset once for the JVM audit and Android. Android adds it after asset merging and checks APK and bundle entries.
 
 | State | Owner | Lifetime |
 | --- | --- | --- |

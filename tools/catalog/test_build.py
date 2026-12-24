@@ -186,6 +186,64 @@ Waves","Marín, Alex; Doe, Jane",
                 build.main()
             self.assertEqual(path.read_bytes(), before)
 
+    def test_symlinked_build_rejects_canonical_snapshot_collision(self):
+        target = self.data / "real-build"
+        target.mkdir()
+        build.BUILD.symlink_to(target, target_is_directory=True)
+        source = target / catalog.SNAPSHOT
+        catalog.write_records(source, [catalog.parse_book(A, opf(A))])
+        before = source.read_bytes()
+        self.output.write_bytes(b"previous")
+        args = ["build.py", "--offline", "--gutenberg", str(self.csv), "--snapshot", str(source)]
+        with (patch("sys.argv", args), patch("sys.stderr", io.StringIO()),
+              self.assertRaises(SystemExit)):
+            build.main()
+        self.assertEqual(source.read_bytes(), before)
+        self.assertEqual(self.output.read_bytes(), b"previous")
+
+    def test_default_publication_through_symlinked_build_directory(self):
+        target = self.data / "real-build"
+        target.mkdir()
+        build.BUILD.symlink_to(target, target_is_directory=True)
+        catalog.write_records(self.snapshot, [catalog.parse_book(A, opf(A))])
+        args = ["build.py", "--offline", "--gutenberg", str(self.csv)]
+        with (patch("build.SNAPSHOT", self.snapshot), patch("sys.argv", args),
+              patch("builtins.print")):
+            build.main()
+        asset = target / self.output.name
+        build.verify_snapshot(target / catalog.SNAPSHOT, asset)
+        pin = json.loads((target / "manifest.json").read_text())
+        self.assertEqual(pin["compressedBytes"], asset.stat().st_size)
+
+    def test_aliased_publish_cache_protects_cached_files(self):
+        cache = self.data / "cache"
+        cache.mkdir()
+        alias = self.data / "alias"
+        alias.symlink_to(cache, target_is_directory=True)
+        cached = cache / "cached.opf"
+        cached.write_bytes(b"cached")
+        catalog.write_records(self.snapshot, [catalog.parse_book(A, opf(A))])
+        args = ["build.py", "--offline", "--gutenberg", str(self.csv), "--output", str(cached)]
+        with (patch("build.PUBLISH_CACHE", alias), patch("build.SNAPSHOT", self.snapshot),
+              patch("sys.argv", args), patch("sys.stderr", io.StringIO()),
+              self.assertRaises(SystemExit)):
+            build.main()
+        self.assertEqual(cached.read_bytes(), b"cached")
+
+    def test_custom_export_survives_missing_snapshot_and_failed_generation(self):
+        custom = self.data / "export.pb.gz"
+        custom.write_bytes(b"previous")
+        args = ["build.py", "--offline", "--gutenberg", str(self.csv), "--output", str(custom)]
+        with patch("build.SNAPSHOT", self.snapshot), patch("sys.argv", args):
+            with self.assertRaises(FileNotFoundError):
+                build.main()
+            self.assertEqual(custom.read_bytes(), b"previous")
+            catalog.write_records(self.snapshot, [catalog.parse_book(A, opf(A))])
+            with (patch("build.publish", side_effect=OSError("disk full")),
+                  self.assertRaisesRegex(OSError, "disk full")):
+                build.main()
+            self.assertEqual(custom.read_bytes(), b"previous")
+
     def test_failed_asset_replace_discards_already_written_candidates(self):
         catalog.write_records(self.snapshot, [catalog.parse_book(A, opf(A))])
         baseline = self.snapshot.read_bytes()

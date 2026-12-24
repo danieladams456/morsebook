@@ -58,9 +58,11 @@ Every build discards the previous candidate in `build/` before reading
 inputs. The default outputs are `catalog.pb.gz`, `standardebooks.pb.gz` and
 `manifest.json`. The manifest records the compressed digest and length,
 counts and prospective release URL. Only publication creates that URL.
-An alternate `--output FILE` clears the default candidate and writes only
-the combined stream to FILE. A failed build removes its partial outputs.
-Use one writer at a time.
+An alternate `--output FILE` still clears the default candidate. It replaces
+FILE only after the combined stream passes verification. A failed build
+discards partial outputs and preserves any previous export. Use one writer
+at a time. Directory symlinks are resolved before checking for collisions
+with inputs and caches. Output files themselves cannot be symlinks.
 
 The committed snapshot and download caches survive. A successfully parsed
 CSV can be reused even if a later step fails. Offline builds always start
@@ -186,8 +188,19 @@ the next refresh. Leave failed drafts and occupied tags for maintainer review.
 
 ### Roll back a promotion
 
-On a branch from main, revert the data-only squash commit and verify the old
-catalog in the rebuilt APK. Use the actual promotion commit in place of `SHA`.
+First identify a compatible source snapshot for the target release. For
+`2026.12.23.1`, use the migrated snapshot from #77 with its unchanged pin.
+Earlier `Book` snapshots lack the explicit cover flag and fail current CI.
+If no migrated snapshot exists, rebuild the target edition set from its
+original OPFs, preserving the canonical URL order. Never infer cover flags
+from scores. If those OPFs are unavailable, restore the matching historical
+tooling, verifier and snapshot together on a recovery branch and run that
+revision's checks.
+
+For a data-only promotion between compatible snapshots, revert the squash
+commit on a branch from main. Use the actual promotion commit in place of
+`SHA`. For a mixed commit, restore only the target manifest and compatible
+snapshot instead of running `git revert`. Then verify the pair and rebuilt APK.
 
 ```sh
 git revert SHA
@@ -197,8 +210,7 @@ unzip -p app/build/outputs/apk/debug/app-debug.apk assets/catalog.pb.gz | sha256
 ```
 
 Compare with the restored manifest, then submit the rollback for full CI and
-review. If the commit includes implementation changes, restore just the pin
-and snapshot from the last known good commit instead. Keep both releases.
+review. Keep both releases.
 Installed apps retain their bundled catalog until the app is updated.
 
 ## Full OPF cache for analysis
