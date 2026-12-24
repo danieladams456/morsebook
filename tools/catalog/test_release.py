@@ -1,8 +1,10 @@
-import subprocess
+import io
+from contextlib import redirect_stdout
 from datetime import date
 import gzip
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -14,6 +16,7 @@ import release
 class ReleaseTest(unittest.TestCase):
     def setUp(self):
         self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict("os.environ", GITHUB_STEP_SUMMARY=str(self.directory / "summary")))
         self.asset = self.directory / "catalog.pb.gz"
         self.asset.write_bytes(gzip.compress(b"catalog"))
         (self.directory / "standardebooks.pb.gz").write_bytes(gzip.compress(b"snapshot"))
@@ -22,7 +25,12 @@ class ReleaseTest(unittest.TestCase):
         (self.directory / "manifest.json").write_text(json.dumps(self.pin))
         baseline = self.directory / "baseline.json"
         self.enterContext(patch.object(release, "PIN", baseline))
-        baseline.write_text(json.dumps(dict(self.pin, sha256="a" * 64)))
+        version = "2026.12.20.9"
+        baseline.write_text(json.dumps(dict(self.pin, sha256="a" * 64, version=version,
+                                           url=manifest.url(version))))
+        self.decision = self.directory / "decision.json"
+        self.decision.write_text(json.dumps(dict(changed=True, summary="Removal override **False**")))
+        self.releases = []
         self.previous = []
         self.ahead = 1
         self.pr_queries = []
@@ -50,8 +58,10 @@ class ReleaseTest(unittest.TestCase):
             return self.refs.get(path, [])
         if path == "git/ref/heads/main":
             return {"object": {"sha": self.main}}
+        if path.startswith("releases?"):
+            return self.releases
         if path == "releases/42/assets":
-            return [dict(name=k, digest="sha256:" + v) for k, v in self.hashes.items()]
+            return [dict(name=k, size=(self.directory / k).stat().st_size, digest="sha256:" + v) for k, v in self.hashes.items()]
         if path == "releases":
             return dict(id=42, upload_url="https://uploads.github.com/test{?name,label}")
         if path in ("git/commits/tested", "git/commits/old"):
@@ -127,17 +137,101 @@ class ReleaseTest(unittest.TestCase):
             self.publish()
         self.assertEqual([path for path, _ in self.writes], ["releases"])
 
-    def test_provider_floor_and_override(self):
-        for provider in self.pin["providers"]:
-            def candidate(n):
-                return dict(self.pin, sha256="a" * 64, editions=n + 10000,
-                            providers={**self.pin["providers"], provider: n})
-            release.check_baseline(candidate(9900), self.pin, False)
-            with self.assertRaisesRegex(ValueError, provider):
-                release.check_baseline(candidate(9899), self.pin, False)
-            release.check_baseline(candidate(9899), self.pin, True)
-            with self.assertRaises(ValueError):
-                release.check_baseline(candidate(0), self.pin, True)
+    def test_removal_limits_and_substitutions(self):
+        for provider, count, blocked in (("Gutenberg", 100, False), ("Gutenberg", 101, True),
+                                         ("Standard Ebooks", 1, True)):
+            old = {(provider, i): dict(id=i, provider=provider, title="Book", author="Author", source="url")
+                   for i in range(count)}
+            new = {(provider, i + count): row for i, row in enumerate(old.values())}
+            if blocked:
+                with self.assertRaisesRegex(ValueError, "Review catalog"):
+                    release.report(self.directory, old, new, False)
+            else:
+                release.report(self.directory, old, new, False)
+            self.assertEqual(json.loads((self.directory / "removals.json").read_text()), list(old.values()))
+            summary = release.report(self.directory, old, new, True)
+            self.assertIn("override **True**", summary)
+
+    def test_failed_report_keeps_actions_outputs_clean(self):
+        summary = self.directory / "summary"
+        output = io.StringIO()
+        with patch.dict("os.environ", GITHUB_STEP_SUMMARY=str(summary)), redirect_stdout(output):
+            with self.assertRaisesRegex(ValueError, "Review catalog"):
+                release.report(self.directory, {("Standard Ebooks", "id"): {"provider": "Standard Ebooks"}}, {}, False)
+        self.assertEqual(output.getvalue(), "")
+        self.assertIn("catalog-removals", summary.read_text())
+
+    def test_skip_historical_releases(self):
+        version = "2026.12.20.10"
+        release.PIN.write_text(json.dumps(dict(self.pin, version=version, url=manifest.url(version))))
+        self.releases = [dict(tag_name="catalog-2026.12.20.9", draft=False, prerelease=False)]
+        self.publish()
+        self.assertIn("releases", dict(self.writes))
+
+    def test_stream_identity(self):
+        digest = release.stream_digest(self.asset)
+        self.asset.write_bytes(gzip.compress(b"catalog", mtime=1))
+        self.assertEqual(release.stream_digest(self.asset), digest)
+        self.asset.write_bytes(gzip.compress(b"catalog changed"))
+        self.assertNotEqual(release.stream_digest(self.asset), digest)
+
+    def test_decision_tampering(self):
+        self.decision.write_text(json.dumps(dict(changed=False)))
+        with self.assertRaisesRegex(ValueError, "files changed"):
+            self.publish()
+        self.assertFalse(self.writes)
+
+    def test_repair_pending_release(self):
+        pending = self.directory / "pending"
+        pending.mkdir()
+        for name in (release.FILES[0], release.FILES[2]):
+            raw = gzip.decompress((self.directory / name).read_bytes())
+            (pending / name).write_bytes(gzip.compress(raw, mtime=1))
+        version = "2026.12.20.10"
+        pin = dict(self.pin, version=version, url=manifest.url(version),
+                   sha256=manifest.digest(pending / release.FILES[0]))
+        (pending / "manifest.json").write_text(json.dumps(pin))
+        assets = [dict(name=name, size=(pending / name).stat().st_size,
+                       digest="sha256:" + manifest.digest(pending / name)) for name in release.FILES]
+        published = dict(tag_name="catalog-" + version, draft=False, prerelease=False,
+                         assets=assets, html_url="pending")
+
+        def copy(asset, destination):
+            destination.write_bytes((pending / asset["name"]).read_bytes())
+
+        with patch("release.download", side_effect=copy):
+            with patch("release.promote", side_effect=RuntimeError("after publication")):
+                with self.assertRaisesRegex(RuntimeError, "after publication"):
+                    self.publish()
+            self.releases = [published]
+            self.writes.clear()
+            with patch("release.update_pr", side_effect=RuntimeError("after push")):
+                with self.assertRaisesRegex(RuntimeError, "after push"):
+                    self.publish()
+            self.setup_branch()
+            self.publish()
+            self.assertNotIn("releases", dict(self.writes))
+            self.assertIn("pending", dict(self.writes)["pulls"]["body"])
+            self.assertIn(version, dict(self.writes)["pulls"]["title"])
+            assets[0]["digest"] = "bad"
+            with self.assertRaisesRegex(ValueError, "integrity"):
+                self.publish()
+
+            assets[0]["digest"] = "sha256:" + pin["sha256"]
+            snapshot = pending / release.FILES[2]
+            snapshot.write_bytes(gzip.compress(b"different snapshot"))
+            assets[2].update(size=snapshot.stat().st_size, digest="sha256:" + manifest.digest(snapshot))
+            self.publish()
+            self.assertIn("releases", dict(self.writes))
+
+    def test_override_disclosed_and_integrity_enforced(self):
+        self.decision.write_text(json.dumps(dict(changed=True, summary="Removal override **True**")))
+        fingerprint = release.verify(self.directory, True)[2]
+        release.publish(self.directory, "tested", "run", True, fingerprint)
+        self.assertIn("override **True**", dict(self.writes)["pulls"]["body"])
+        self.asset.write_bytes(b"invalid")
+        with self.assertRaisesRegex(ValueError, "differ"):
+            release.publish(self.directory, "tested", "run", True, fingerprint)
 
     def test_manifest_integer_bounds(self):
         maximum = 2**31 - 1
@@ -155,7 +249,7 @@ class ReleaseTest(unittest.TestCase):
         for change in [dict(url="https://example.org"), dict(schemaVersion=2), dict(sha256="bad"),
                        dict(entries=-1), dict(editions=1), dict(version="2026.02.30.1")]:
             with self.assertRaises(ValueError):
-                release.check_baseline(dict(self.pin, **change), self.pin, True)
+                manifest.validate(dict(self.pin, **change))
 
     def test_alternate_mondays_across_year_and_month(self):
         for day in ("2026-12-21", "2027-01-04", "2027-01-18", "2027-02-01"):
@@ -185,7 +279,8 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("state=open", self.pr_queries[0])
 
     def test_return_to_main_deletes_only_existing_bot_branch(self):
-        release.PIN.write_text(json.dumps(self.pin))
+        self.decision.write_text(json.dumps(dict(changed=False)))
+        self.fingerprint = release.verify(self.directory, False)[2]
         self.publish()
         self.command.assert_not_called()
         self.setup_branch()
@@ -202,7 +297,8 @@ class ReleaseTest(unittest.TestCase):
         for attr, value in [("author", "maintainer"), ("paths", ["app/build.gradle.kts"]), ("ahead", 2)]:
             with patch.object(self, attr, value), self.assertRaisesRegex(RuntimeError, "Unexpected"):
                 self.publish()
-        release.PIN.write_text(json.dumps(self.pin))
+        self.decision.write_text(json.dumps(dict(changed=False)))
+        self.fingerprint = release.verify(self.directory, False)[2]
         self.author = "maintainer"
         with self.assertRaisesRegex(RuntimeError, "Unexpected"):
             self.publish()

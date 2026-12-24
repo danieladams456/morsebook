@@ -3,11 +3,15 @@
 import argparse
 import base64
 from datetime import date, datetime, UTC
+import gzip
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
+import sys
+import tempfile
 
 import manifest
 
@@ -45,22 +49,82 @@ def version():
     return next_version(day, tags)
 
 
-def check_baseline(pin, baseline, allow_removals):
-    manifest.validate(pin)
-    manifest.validate(baseline)
-    for provider, old in baseline["providers"].items():
-        if pin["providers"][provider] * 100 < old * 99 and not allow_removals:
-            raise ValueError(f"{provider} declined by more than 1%")
+def stream_digest(path):
+    with gzip.open(path) as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def verify(directory, allow_removals):
-    pin = json.loads((directory / "manifest.json").read_text())
-    check_baseline(pin, json.loads(PIN.read_text()), allow_removals)
+def verify(directory, override):
+    pin = manifest.validate(json.loads((directory / "manifest.json").read_text()))
+    manifest.validate(json.loads(PIN.read_text()))
     asset = directory / "catalog.pb.gz"
     manifest.verify_files(pin, asset, directory / "standardebooks.pb.gz")
     hashes = {name: manifest.digest(directory / name) for name in FILES}
-    fingerprint = hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
+    decision = (directory / "decision.json").read_bytes()
+    fingerprint = hashlib.sha256(json.dumps([hashes, override], sort_keys=True).encode() + decision).hexdigest()
     return pin, hashes, fingerprint
+
+
+def editions(asset):
+    import catalog
+    from morsebook.v1.book_pb2 import CatalogEntry, PROJECT_GUTENBERG
+
+    result = {}
+    for entry in catalog.read_records(asset, CatalogEntry):
+        for book in entry.editions:
+            if book.source.type == PROJECT_GUTENBERG:
+                provider = "Gutenberg"
+                link = "https://www.gutenberg.org/ebooks/" + book.source.external_id
+            elif book.source.type == catalog.STANDARD_EBOOKS:
+                provider = "Standard Ebooks"
+                link = book.source.external_id
+            else:
+                raise ValueError("Unknown provider")
+            key = (provider, book.id)
+            if key in result:
+                raise ValueError(f"Duplicate edition {key}")
+            result[key] = dict(provider=provider, id=book.id, title=book.title,
+                               author=", ".join(book.authors), source=link)
+    return result
+
+
+def report(directory, previous, candidate, override):
+    removed = [previous[key] for key in sorted(previous.keys() - candidate.keys())]
+    gutenberg = sum(row["provider"] == "Gutenberg" for row in removed)
+    standard = len(removed) - gutenberg
+    summary = (f"Removed {gutenberg} Gutenberg and {standard} Standard Ebooks editions. "
+               f"Removal override **{override}**.")
+    details = summary
+    if removed:
+        (directory / "removals.json").write_text(json.dumps(removed, indent=2, ensure_ascii=False))
+        details += " Download the catalog-removals artifact for the full report."
+    if path := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(path, "a") as output:
+            print(details, file=output)
+    else:
+        print(details, file=sys.stderr)
+    if not override and (gutenberg > 100 or standard):
+        raise ValueError("Review catalog removals before dispatching with allow_removals=true")
+    return summary
+
+
+def validate_candidate(directory, baseline, override):
+    from build import verify_snapshot
+
+    for name in ("removals.json", "decision.json"):
+        (directory / name).unlink(missing_ok=True)
+
+    asset = directory / "catalog.pb.gz"
+    snapshot = directory / "standardebooks.pb.gz"
+    current = manifest.validate(json.loads(PIN.read_text()))
+    manifest.verify_files(current, baseline, Path(TRACKED[1]))
+    verify_snapshot(Path(TRACKED[1]), baseline)
+    verify_snapshot(snapshot, asset)
+    summary = report(directory, editions(baseline), editions(asset), override)
+    changed = stream_digest(baseline) != stream_digest(asset)
+    (directory / "decision.json").write_text(json.dumps(dict(changed=changed, summary=summary)))
+    _, _, fingerprint = verify(directory, override)
+    return changed, fingerprint
 
 
 def promotion_head(main):
@@ -120,6 +184,55 @@ def update_pr(head, title, body):
     return api(f"pulls/{pr['number']}", "PATCH", title=title, body=body)
 
 
+def valid_assets(assets, directory, hashes):
+    return len(assets) == len(FILES) and {a["name"]: (a["digest"], a["size"]) for a in assets} == {
+        name: ("sha256:" + digest, (directory / name).stat().st_size) for name, digest in hashes.items()}
+
+
+def download(asset, destination):
+    with destination.open("wb") as output:
+        subprocess.run(["gh", "api", f"{ROOT}/releases/assets/{asset['id']}",
+                        "-H", "Accept: application/octet-stream"], stdout=output, check=True)
+
+
+def matching_release(directory, work, candidate):
+    current = tuple(map(int, json.loads(PIN.read_text())["version"].split(".")))
+    digest = stream_digest(directory / FILES[0])
+    snapshot = stream_digest(directory / FILES[2])
+    page = 1
+    while True:
+        releases = api(f"releases?per_page=100&page={page}")
+        for release in releases:
+            tag = release["tag_name"]
+            if release["draft"] or release["prerelease"] or not tag.startswith("catalog-"):
+                continue
+            version = tag.removeprefix("catalog-")
+            if not re.fullmatch(r"[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[1-9][0-9]*", version):
+                continue
+            if tuple(map(int, version.split("."))) <= current:
+                continue
+            assets = release["assets"]
+            by_name = {a["name"]: a for a in assets}
+            if len(assets) != len(FILES) or set(by_name) != set(FILES):
+                continue
+            download(by_name[FILES[1]], work / FILES[1])
+            pin = manifest.validate(json.loads((work / FILES[1]).read_text()))
+            if tag != "catalog-" + pin["version"] or any(
+                    pin[key] != candidate[key] for key in ("entries", "editions", "providers")):
+                continue
+            for name in (FILES[0], FILES[2]):
+                download(by_name[name], work / name)
+            hashes = {name: manifest.digest(work / name) for name in FILES}
+            if not valid_assets(assets, work, hashes):
+                raise ValueError("Pending release asset integrity mismatch")
+            manifest.verify_files(pin, work / FILES[0], work / FILES[2])
+            if stream_digest(work / FILES[0]) == digest and stream_digest(work / FILES[2]) == snapshot:
+                return release, pin
+        if len(releases) < 100:
+            return None
+        page += 1
+
+
 def publish(directory, sha, run, override, expected):
     pin, hashes, fingerprint = verify(directory, override)
     if fingerprint != expected:
@@ -127,19 +240,32 @@ def publish(directory, sha, run, override, expected):
     current = json.loads(PIN.read_text())
     check_main(sha)
     head = promotion_head(sha)
-    if pin["sha256"] == current["sha256"]:
+    decision = json.loads((directory / "decision.json").read_text())
+    if not decision["changed"]:
         if head:
             update_branch(sha, head)
         return
 
+    with tempfile.TemporaryDirectory() as work:
+        pending = matching_release(directory, Path(work), pin)
+        if pending:
+            release, pin = pending
+            directory = Path(work)
+        notes = (f"Validated at {sha} in [Actions]({run}). {decision['summary']}\n\n"
+                 f"{pin['entries']:,} works, {pin['editions']:,} editions "
+                 f"({pin['providers']['gutenberg']:,} Gutenberg, "
+                 f"{pin['providers']['standardEbooks']:,} Standard Ebooks). "
+                 f"{pin['compressedBytes']:,} compressed bytes.\n\nSHA-256 `{pin['sha256']}`")
+        if not pending:
+            release = create_release(directory, pin, hashes, sha, notes)
+        print("Catalog release", release["html_url"], flush=True)
+        promote(directory, sha, head, current, pin, release, notes)
+
+
+def create_release(directory, pin, hashes, sha, notes):
     tag = "catalog-" + pin["version"]
     if any(ref["ref"] == f"refs/tags/{tag}" for ref in api(f"git/matching-refs/tags/{tag}")):
         raise RuntimeError(f"Tag collision: {tag}")
-    notes = (f"Validated at {sha} in [Actions]({run}). Removal override **{override}**.\n\n"
-             f"{pin['entries']:,} works, {pin['editions']:,} editions "
-             f"({pin['providers']['gutenberg']:,} Gutenberg, "
-             f"{pin['providers']['standardEbooks']:,} Standard Ebooks). "
-             f"{pin['compressedBytes']:,} compressed bytes.\n\nSHA-256 `{pin['sha256']}`")
     draft = api("releases", "POST", tag_name=tag, target_commitish=sha, name=tag,
                 body=notes, draft=True, make_latest="false")
     endpoint = f"releases/{draft['id']}"
@@ -148,14 +274,16 @@ def publish(directory, sha, run, override, expected):
                         "--method", "POST", "-H", "Content-Type: application/octet-stream",
                         "--input", str(directory / name), "--silent"], check=True)
     assets = api(endpoint + "/assets")
-    if len(assets) != len(FILES) or {a["name"]: a["digest"] for a in assets} != {
-            name: "sha256:" + digest for name, digest in hashes.items()}:
+    if not valid_assets(assets, directory, hashes):
         raise ValueError("Draft assets differ from tested files")
     check_main(sha)
     # Creating a ref fails atomically on collision. Never retarget an existing tag.
     api("git/refs", "POST", ref=f"refs/tags/{tag}", sha=sha)
     release = api(endpoint, "PATCH", draft=False, make_latest="false")
-    print("Published", release["html_url"], flush=True)
+    return release
+
+
+def promote(directory, sha, head, current, pin, release, notes):
     check_main(sha)
     tree = []
     for path in TRACKED:
@@ -183,11 +311,7 @@ if __name__ == "__main__":
     elif args.action == "version":
         print(version())
     elif args.action == "verify":
-        # Only the read-only validation job has generated Python protobuf bindings.
-        from build import verify_snapshot
-        verify_snapshot(BUILD / "standardebooks.pb.gz", BUILD / "catalog.pb.gz")
-        pin, _, fingerprint = verify(BUILD, override)
-        changed = pin["sha256"] != json.loads(PIN.read_text())["sha256"]
+        changed, fingerprint = validate_candidate(BUILD, BUILD / "baseline.pb.gz", override)
         print("action=publish" if changed else "action=unchanged")
         print(f"fingerprint={fingerprint}")
     else:
