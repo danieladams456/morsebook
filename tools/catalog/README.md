@@ -114,9 +114,11 @@ Ordinary verification needs neither OPFs nor provider access.
 **Publish catalog** runs at 09:17 UTC on alternate Mondays, counting whole
 weeks from 2026-12-21. Off weeks stop before setup. Manual runs bypass the
 calendar. Only a manual run can approve removals. Both modes refresh from
-the tracked snapshot and compare each provider with the pin on main. A
-decline over 1% or any missing Standard Ebooks URL requires approval.
-Scheduled runs publish eligible changes. Manual runs default to a dry run.
+the tracked snapshot and compare each provider with the pin on main. More than 100 missing Gutenberg IDs or any missing Standard Ebooks ID blocks publication.
+Additions never offset removals. Check the Actions summary and download the
+catalog-removals JSON artifact for provider, ID, title, author and source.
+A manual rerun with allow_removals enabled applies to its fresh inputs.
+Scheduled and manual runs publish eligible changes by default. Disable publish for a dry run.
 
 Ordinary CI runs offline Python fixtures and checks the committed pair after Gradle resolution.
 PRs that change the proto directory, Buf configuration or CI workflow download
@@ -151,11 +153,13 @@ its number.
    `catalog/manifest.json` and, when changed, `tools/catalog/standardebooks.pb.gz`
    should appear. Squash-merge after full CI passes. There is no automatic merge.
 
-Only the catalog digest on the tested main commit determines whether to publish.
-If it matches, the publisher removes the automation branch if present and
-publishes nothing. Otherwise it publishes a new version, even if an identical
-catalog is pending or a maintainer closed an earlier proposal. Dry runs leave
-releases, branches and PRs untouched.
+Compare SHA-256 of the uncompressed framed catalog with main. Compressed
+size and digest still protect the release, cache and archive. An identical
+stream clears the automation branch if present. For changes, reuse a published
+release newer than the main pin with matching catalog and snapshot streams
+after verifying all three assets. The publisher logs invalid pending releases
+and continues looking for a verified match.
+A closed PR allows a fresh proposal. Dry runs leave releases, branches and PRs untouched.
 
 Reserve `automation/catalog-update` for the publication App and allow it to
 force-push and delete that branch. Each promotion replaces the branch with
@@ -169,7 +173,8 @@ Before validation, the workflow compares the candidate to the committed baseline
 It then runs the following from the root of a **disposable checkout** with a
 job-local Gradle home. The future URL need not exist. Seeding verifies the exact
 candidate before the regular resolver runs. Publication uses a clean checkout
-of the tested commit and rechecks the original baseline.
+of the tested commit and verifies the fingerprint covering the candidate files,
+removal override and validation decision.
 
 ```sh
 cp tools/catalog/build/manifest.json catalog/manifest.json
@@ -177,14 +182,31 @@ cp tools/catalog/build/manifest.json catalog/manifest.json
 ./gradlew :core:validateCatalog :app:assembleDebug
 ```
 
-If publication succeeds but promotion fails, use the release URL printed
-in Actions. Check for a partially created branch before making any edits.
-Download all three assets into an empty directory, compare the catalog's
-`sha256sum` and byte count with the manifest and check the release asset
-digests. Restore only `catalog/manifest.json` and
-`tools/catalog/standardebooks.pb.gz` on a recovery branch from main and open
-a PR linking the release and validation run. Resolve any stale proposal before
-the next refresh. Leave failed drafts and occupied tags for maintainer review.
+If promotion fails, inspect the release URL in Actions and rerun the workflow.
+Each retry fetches fresh provider inputs. Changes since publication can produce
+a different candidate and a new release. Leave failed drafts and occupied tags
+for maintainer review.
+
+### Recover a specific published release
+
+1. Check the release URL and original validation run. Inspect any existing
+   automation branch and proposal. Start a separate recovery branch from current
+   main and download all three assets into a fresh directory outside the checkout.
+   Check each file's SHA-256 and size against the GitHub release asset metadata.
+   Confirm the manifest version and URL match the release tag and verify the
+   compressed catalog digest and length against the manifest.
+2. With the Python bindings and dependencies installed, resolve the main pin
+   with `./gradlew :catalog:resolveCatalog`. From the repository root, run
+   `PYTHONPATH=tools/catalog python -c 'import release, sys; from pathlib import Path; release.validate_candidate(Path(sys.argv[1]), Path("catalog/build/generated/offlineCatalog/catalog.pb.gz"), False)' /path/to/downloads`.
+   Review the removal summary and any `removals.json` against current main.
+   If the removal limit blocks recovery, obtain explicit maintainer approval
+   for those removals before repeating the check with `True`. Resolve all
+   other validation failures before proceeding.
+3. Copy only the verified manifest to `catalog/manifest.json` and the snapshot
+   to `tools/catalog/standardebooks.pb.gz`. Open a PR linking the release and
+   validation run. Disclose actual removals and any override. Resolve stale
+   proposals and repeat the comparison if main changes. Require full CI and
+   human review before merging.
 
 ### Roll back a promotion
 

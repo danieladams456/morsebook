@@ -144,3 +144,7 @@ The flows in `.maestro/` clear app data and require debug fixtures. On the signe
 4. Resume playback, background the app and lock the screen. Verify continued audio and notification controls. Mark another chapter read and unread, then delete the book and confirm the Library is empty.
 
 Implement in vertical slices. Start with the catalog, core adapter and Play/Pause controller; add durable bookmarks and cold start; then implement selection, settings and completion. With each slice, the implementer owns its host tests and adds the first integration assertion at the Android boundary it introduces. Add the matching Maestro flow when the interaction is usable. A release passes when the existing audio acceptance, MVP behavior cases, device recovery checks and candidate flows pass, and any intended visual changes have reviewed baselines.
+
+## Catalog publication
+
+Run the offline catalog fixtures for gzip equivalence, changed editions, equal-count substitutions, removal thresholds, override integrity and pending release recovery. Check a manual dry run for the removal summary and downloadable report. Confirm a retry after publication or branch update repairs the proposal without creating another release.

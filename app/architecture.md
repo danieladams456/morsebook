@@ -91,3 +91,7 @@ For highlighting, each word supplies the half-open UTF-16 range `[sourceStart, s
 Root `check` runs module checks, validator tests and CLI audio acceptance. The JVM playback tests use a controllable playback head to separate rendered frames from audible progress. The [local script](../local_test.sh) adds buildSrc tests, the JVM catalog audit, debug assembly, screenshots and device checks. Run the [Python catalog fixtures and pair check](../tools/catalog/README.md#catalog-verification) separately.
 
 [PR CI](../.github/workflows/ci.yml) also generates Python bindings, runs offline catalog fixtures and compares the staged pin with the committed source snapshot. Device checks cover instrumentation, captured audio, lock-screen checkpoints, process loss and Maestro journeys. See the [test plan](test-plan.md) for manual and release checks.
+
+## Catalog publication
+
+The publication workflow compares uncompressed framed streams and exact provider IDs against main. It verifies compressed assets and the companion snapshot before reusing a release. A signed branch and human-reviewed PR promote the pin.
