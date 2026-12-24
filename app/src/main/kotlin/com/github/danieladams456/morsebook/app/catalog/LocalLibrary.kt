@@ -161,8 +161,11 @@ internal class LocalLibrary(
             val target = directory.resolve(book.id)
             fun stagedText(chapter: String) = folder.resolve("$chapter.txt").readText()
             val replacing = target.exists()
-            if (replacing) {
-                repairHistory(book, folder.resolve(".reset").exists(), ::stagedText)
+            val reset = folder.resolve(".reset").exists()
+            // Older builds could move the old directory after only clamping bookmarks.
+            // Word alignment is safe to repeat, but a completed reset must stay committed.
+            if (replacing || !reset) {
+                repairHistory(book, reset, ::stagedText)
             }
             val publish = prepareRepair?.invoke(book, ::stagedText)
             if (replacing) {

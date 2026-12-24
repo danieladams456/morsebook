@@ -27,9 +27,9 @@ class RepairPlaybackTest {
 
     @After fun stop() { worker.shutdownNow() }
 
-    private fun seed() {
+    private fun seed(offset: Int = 6) {
         LocalLibrary(books).addGutenberg(entry) { "Hello world." }
-        worker.submit { app.reading.started(key, 6) }.get(10, TimeUnit.SECONDS)
+        worker.submit { app.reading.started(key, offset) }.get(10, TimeUnit.SECONDS)
     }
 
     private fun drain() { worker.submit {}.get(10, TimeUnit.SECONDS) }
@@ -50,6 +50,23 @@ class RepairPlaybackTest {
         assertEquals(6, runtime.state.value.bookmarks[key])
     }
 
+    @Test fun startupRealignsLegacyBookmarkAfterOldDirectoryWasMoved() {
+        seed(offset = 9) // The old repair left the bookmark inside "world".
+        assertTrue(target.renameTo(replacement))
+        val runtime = PlaybackRuntime(app, worker, PlaybackSettings(app.store))
+        drain()
+
+        val state = runtime.state.value
+        assertEquals(key, state.selected)
+        assertEquals(Phase.Paused, state.phase)
+        val saved = worker.submit<Int?> { app.reading.chapters().single().offset }.get(10, TimeUnit.SECONDS)
+        assertEquals(6, saved)
+        assertEquals(6, state.bookmarks[key])
+        assertEquals(6f / "Hello world.".length, state.progress(key, "Hello world.".length))
+        val preview = kotlinx.coroutines.runBlocking { runtime.preview(key, state.bookmarks.getValue(key)) }
+        assertEquals(WordRange(6, 11), preview.word)
+    }
+
     @Test fun failedHistoryReadKeepsReplacementForOfflineRetry() {
         seed()
         val staged = app.filesDir.resolve("replacement")
@@ -60,8 +77,7 @@ class RepairPlaybackTest {
         assertTrue(target.delete())
         assertTrue(staged.renameTo(replacement))
 
-        // After the old target was moved, only the adoption reads remain. Room rejects both
-        // on the main thread. A failed read must not publish the book with an empty bookmark.
+        // Room rejects the history read on the main thread. Keep the staged book retryable.
         val library = app.library
         assertFailsWith<RepairPending> { library.addGutenberg(entry) { error("Unexpected download") } }
         assertTrue(replacement.exists())
