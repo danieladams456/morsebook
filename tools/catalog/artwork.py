@@ -1,5 +1,4 @@
 """Prepare textless Standard Ebooks portraits during online catalog refresh."""
-from concurrent.futures import ThreadPoolExecutor
 from http.client import IncompleteRead
 from io import BytesIO
 import time
@@ -77,10 +76,13 @@ def refresh(books, cache, force=False):
                 stream.write(data)
         return encoded
 
-    pending = [book for book in books if force or not book.cover_art.thumbnail_webp]
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        for book, encoded in zip(pending, pool.map(load, pending)):
-            if encoded:
-                book.cover_art.thumbnail_webp = encoded
-            else:
-                book.ClearField("cover_art")
+    # After the backfill, few covers need fetching. Download one at a time
+    # to reduce the chance of hitting GitHub's rate limits.
+    for book in books:
+        if not force and book.cover_art.thumbnail_webp:
+            continue
+        encoded = load(book)
+        if encoded:
+            book.cover_art.thumbnail_webp = encoded
+        else:
+            book.ClearField("cover_art")
