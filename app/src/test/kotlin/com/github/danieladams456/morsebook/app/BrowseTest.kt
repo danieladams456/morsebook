@@ -10,6 +10,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import com.github.danieladams456.morsebook.app.playback.MorseApplication
+import com.github.danieladams456.morsebook.app.playback.PlaybackService
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -23,6 +26,33 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], application = TestApplication::class)
 class BrowseTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+
+    class BlockedLibraryApplication : MorseApplication() {
+        val stopped = CountDownLatch(1)
+
+        override fun onCreate() {
+            super.onCreate()
+            filesDir.resolve("books").writeText("blocks the library directory")
+            playback.start(playback.nextRequest(), null, PlaybackService()) { stopped.countDown() }
+        }
+    }
+
+    @Config(application = BlockedLibraryApplication::class)
+    @Test fun serviceFirstFailureShowsRetryAndReopensLibraryInPlace() {
+        val app = ui.activity.application as BlockedLibraryApplication
+        assertTrue(app.stopped.await(5, TimeUnit.SECONDS))
+        ui.waitUntil(10000) { ui.onAllNodesWithText("Retry").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Couldn’t open your library.").assertIsDisplayed()
+        ui.onNodeWithText("Your library is empty", substring = true).assertDoesNotExist()
+        val root = app.filesDir.resolve("books")
+        assertTrue(root.delete())
+        java.io.File("src/fixtures/assets/books").copyRecursively(root)
+        ui.onNodeWithText("Retry").performClick()
+        ui.waitUntil(10000) { ui.onAllNodesWithText("Library").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Retry").assertDoesNotExist()
+        ui.onNodeWithText("The Call of the Wild").performClick()
+        ui.onNodeWithText("Chapter I. Into the Primitive").assertIsDisplayed()
+    }
 
     class DamagedLibraryApplication : TestApplication() {
         override fun onCreate() {

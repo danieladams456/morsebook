@@ -5,6 +5,8 @@ import com.github.danieladams456.morsebook.app.TestApplication
 import android.os.Looper
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.test.core.app.ApplicationProvider
 import com.github.danieladams456.morsebook.DEFAULT_TONE_HZ
@@ -36,6 +38,22 @@ import org.robolectric.shadows.ShadowToast
 class PlaybackSettingsTest {
     private val defaults = SynthesisOptions(DEFAULT_WPM, DEFAULT_TONE_HZ)
     private val Context.testStore by playbackSettingsStore()
+
+    @Test fun outOfRangeValuesDefaultIndependently() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settings = PlaybackSettings(context.testStore)
+        suspend fun load(speed: Int, tone: Int): SynthesisOptions {
+            context.testStore.edit {
+                it[intPreferencesKey("wpm")] = speed
+                it[intPreferencesKey("tone_hz")] = tone
+            }
+            return settings.load()
+        }
+        assertEquals(SynthesisOptions(DEFAULT_WPM, 300), load(4, 300))
+        assertEquals(SynthesisOptions(DEFAULT_WPM, 1200), load(101, 1200))
+        assertEquals(SynthesisOptions(5, DEFAULT_TONE_HZ), load(5, 299))
+        assertEquals(SynthesisOptions(100, DEFAULT_TONE_HZ), load(100, 1201))
+    }
 
     @Test fun corruptPreferencesRecoverAndAcceptTheNextEdit() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()

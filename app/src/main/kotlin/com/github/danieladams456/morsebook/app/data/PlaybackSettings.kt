@@ -8,6 +8,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.github.danieladams456.morsebook.TONE_HZ_RANGE
+import com.github.danieladams456.morsebook.WPM_RANGE
 import com.github.danieladams456.morsebook.DEFAULT_TONE_HZ
 import com.github.danieladams456.morsebook.DEFAULT_WPM
 import com.github.danieladams456.morsebook.SynthesisOptions
@@ -31,7 +33,10 @@ internal class PlaybackSettings(private val store: DataStore<Preferences>) {
         } catch (_: IOException) {
             emptyPreferences()
         }
-        return SynthesisOptions(preferences[wpm] ?: DEFAULT_WPM, preferences[toneHz] ?: DEFAULT_TONE_HZ)
+        return SynthesisOptions(
+            preferences[wpm]?.takeIf { it in WPM_RANGE } ?: DEFAULT_WPM,
+            preferences[toneHz]?.takeIf { it in TONE_HZ_RANGE } ?: DEFAULT_TONE_HZ
+        )
     }
 
     suspend fun save(settings: SynthesisOptions) {

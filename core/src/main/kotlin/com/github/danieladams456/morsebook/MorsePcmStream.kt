@@ -1,6 +1,9 @@
 package com.github.danieladams456.morsebook
 
 const val DEFAULT_SAMPLE_RATE_HZ = 48_000
+val WPM_RANGE = 5..100
+val TONE_HZ_RANGE = 300..1200
+
 const val DEFAULT_WPM = 20
 const val DEFAULT_TONE_HZ = 500
 
@@ -16,8 +19,8 @@ data class StreamOptions(val text: String, val sampleRateHz: Int, val textStartO
 
 data class SynthesisOptions(val wpm: Int, val toneHz: Int) {
     init {
-        require(wpm in 5..100) { "WPM must be between 5 and 100" }
-        require(toneHz in 300..1200) { "tone must be between 300 and 1200 Hz" }
+        require(wpm in WPM_RANGE) { "WPM must be between 5 and 100" }
+        require(toneHz in TONE_HZ_RANGE) { "tone must be between 300 and 1200 Hz" }
     }
 }
 
