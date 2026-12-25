@@ -19,6 +19,8 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/catalog-setup
         id: sdk
+      - name: Test catalog fixtures
+        run: invoke fixtures
       - name: Check book schema compatibility
         if: github.event_name == 'pull_request'
         env:
@@ -42,14 +44,11 @@ jobs:
       - name: Install validator dependencies
         run: python -m pip install -r validator/requirements-dev.txt
       - name: Run host checks
-        run: ./gradlew check :core:validateCatalog :app:assembleDebug --continue
-
-      - name: Compare the resolved pin with the committed Standard Ebooks snapshot
-        run: python tools/catalog/verify_pin.py catalog/build/generated/offlineCatalog/catalog.pb.gz
+        run: invoke checks
 
       - name: Verify Compose screenshots
         if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
-        run: ./gradlew :app:testDebugScreenshotTestDefaultTestSuite
+        run: invoke screenshots
 
       - name: Boot Android emulator
         id: emulator
@@ -61,16 +60,17 @@ jobs:
         run: bash .github/scripts/emulator.sh
 
       - name: Run Android instrumentation tests
+        id: instrumentation
         if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
-        run: ./gradlew :app:connectedDebugAndroidTest
+        run: invoke instrumentation
 
       - name: Measure captured Android audio
-        if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
-        run: |
-          set -o pipefail
-          mkdir -p build/device-evidence
-          python app/tools/verify_audio_fixture.py build/device-evidence/ae-t.wav \
-            | tee build/device-evidence/audio.txt
+        # Keep audio diagnostics if an unrelated test failed after captures were produced.
+        if: >-
+          ${{ !cancelled() && steps.emulator.outcome == 'success' &&
+          (steps.instrumentation.outcome == 'success' ||
+           hashFiles('app/build/outputs/connected_android_test_additional_output/**/*.pcm') != '') }}
+        run: invoke audio
 
       - name: Verify lock and process-loss recovery
         if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}

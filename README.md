@@ -46,3 +46,76 @@ If you already have the pinned release asset, seed the cache offline instead.
 
 The file must match the committed pin. See [catalog publication](tools/catalog/README.md#catalog-publication)
 for refreshing and testing a new catalog.
+
+## Run host and device tests
+
+Run `invoke --list` from the repository root to see the [test tasks](tasks.py).
+
+| Command | What runs |
+| --- | --- |
+| `invoke host --offline` | All host stages with Gradle offline, including screenshots. No Maestro or device required. |
+| `invoke host` | The same stages with dependency downloads enabled. |
+| `invoke device` | Only the disposable emulator journeys. |
+| `invoke full` | Host checks followed by device journeys. |
+
+The existing `./local_test.sh --host-only` and `./local_test.sh` commands forward
+to `invoke host --offline` and `invoke full` respectively.
+
+Device tests **clear app data and uninstall the app**. They require Maestro
+2.13.0 and `adb` on your PATH. For automatic startup and cleanup, install the
+[Android CLI](https://developer.android.com/tools/agents/android-cli) and put
+`android` on your PATH. Create the disposable Pixel 6 AVD once using the SDK
+command-line tools (Linux x86-64 example matching CI).
+
+```sh
+image='system-images;android-34;google_apis;x86_64'
+sdkmanager "emulator" "platform-tools" "$image"
+avdmanager create avd --name morsebook-pixel6-api34 --package "$image" --device pixel_6
+```
+
+To skip the launcher and reuse a running disposable Pixel 6 API 34 emulator, set `ANDROID_SERIAL`
+to its serial. The runner leaves that emulator running.
+
+On a freshly prepared disposable emulator, `invoke instrumentation` runs the
+Android tests alone. Then `invoke audio` checks their PCM captures and writes
+measurements to `build/device-evidence/audio.txt`. These are the same two
+stages CI uses. Use `invoke device` for automatic setup and the full journey.
+
+### One-time setup and cache warmup
+
+Install JDK 25, Android SDK platform 37.1, Python 3.11+ and
+[protoc 37.1](tools/catalog/README.md#setup). Set `ANDROID_HOME` to the SDK
+path or set `sdk.dir` in this worktree's `local.properties`. Use one Python environment
+for catalog tests and Gradle's validator. Repeat binding generation in each
+new worktree and whenever either schema changes.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install -r requirements-dev.txt -r tools/catalog/requirements.txt -r validator/requirements-dev.txt
+protoc -Icore/src/main/proto -Itools/catalog/proto --python_out=tools/catalog \
+  morsebook/v1/book.proto morsebook/v1/snapshot.proto
+```
+
+Before going offline, run all three stages online once to cache the Gradle
+distribution, build and screenshot dependencies, Robolectric SDKs and
+[pinned catalog asset](#build-android-with-the-offline-catalog).
+
+```sh
+invoke host
+```
+
+Reactivate the environment in new shells. To retry one stage offline, use
+`invoke checks --offline`, substituting `fixtures` or `screenshots` as needed.
+The comparison reads the resolved asset and committed Standard Ebooks
+snapshot directly. It needs no provider refresh, CSV or OPF cache.
+
+| Stage | Local and PR/main CI | Catalog publication |
+| --- | --- | --- |
+| `fixtures` | Runner tests, buildSrc tests and Python catalog tests | Once before refresh |
+| `checks` | Gradle check (including validator and CLI audio), reader validation, debug APK and snapshot comparison | Separate candidate verification, reader, catalog tests and APK gates |
+| `screenshots` | Compose verification, independently runnable in CI after failures | Skipped |
+| Device journeys | Local `invoke device` manages the emulator. CI provisions its own emulator. Both use `invoke instrumentation` and `invoke audio`, then check process loss and run Maestro. | Candidate offline search journey |
+
+PR CI also checks schema compatibility with Buf when relevant. CI collects
+test reports and device evidence even after failures.

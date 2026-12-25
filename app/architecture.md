@@ -88,9 +88,9 @@ For highlighting, each word supplies the half-open UTF-16 range `[sourceStart, s
 
 ## Verification
 
-Root `check` runs module checks, validator tests and CLI audio acceptance. The JVM playback tests use a controllable playback head to separate rendered frames from audible progress. The [local script](../local_test.sh) adds buildSrc tests, the JVM catalog audit, debug assembly, screenshots and device checks. Run the [Python catalog fixtures and pair check](../tools/catalog/README.md#catalog-verification) separately.
+Root `check` runs module checks, validator tests and CLI audio acceptance. The JVM playback tests use a controllable playback head to separate rendered frames from audible progress. [Local and CI host checks](../README.md#run-host-and-device-tests) add buildSrc and Python catalog fixtures, the JVM catalog audit, debug assembly, the pin and snapshot comparison and Compose screenshots.
 
-[PR CI](../.github/workflows/ci.yml) also generates Python bindings, runs offline catalog fixtures and compares the staged pin with the committed source snapshot. Device checks cover instrumentation, captured audio, lock-screen checkpoints, process loss and Maestro journeys. See the [test plan](test-plan.md) for manual and release checks.
+[PR CI](../.github/workflows/ci.yml) and the full local suite also cover instrumentation, captured audio, lock-screen checkpoints, process loss and Maestro journeys. See the [test plan](test-plan.md) for manual and release checks.
 
 ## Catalog publication
 
