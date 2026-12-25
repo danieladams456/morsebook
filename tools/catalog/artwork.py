@@ -11,6 +11,15 @@ from PIL import Image, ImageOps
 import catalog
 import github
 
+MAX_COVER_BYTES = 4 * 1024 * 1024
+
+
+def read_cover(stream):
+    data = stream.read(MAX_COVER_BYTES + 1)
+    if len(data) > MAX_COVER_BYTES:
+        return None
+    return data
+
 
 def thumbnail(data):
     with Image.open(BytesIO(data), formats=["JPEG"]) as image:
@@ -28,7 +37,11 @@ def download(slug):
     for attempt in range(4):
         try:
             with urlopen(url, timeout=60) as response:
-                return response.read()
+                data = read_cover(response)
+                # A bounded HTTPResponse.read can return early without raising.
+                if data is not None and response.length:
+                    raise IncompleteRead(data, response.length)
+                return data
         except HTTPError as exc:
             if exc.code == 404:
                 return None
@@ -45,13 +58,17 @@ def refresh(books, cache, force=False):
         slug = book.source.external_id.removeprefix(catalog.BASE)
         path = cache / (book.id + ".jpg")
         cached = path.exists() and not force
-        data = path.read_bytes() if cached else download(slug)
+        if cached:
+            with path.open("rb") as stream:
+                data = read_cover(stream)
+        else:
+            data = download(slug)
         if data is None:
             path.unlink(missing_ok=True)
             return None
         try:
             encoded = thumbnail(data)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, Image.DecompressionBombError) as exc:
             path.unlink(missing_ok=True)
             print(f"Skipping unreadable cover for {slug}: {exc}", flush=True)
             return None

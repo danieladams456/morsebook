@@ -42,8 +42,9 @@ GitHub. The publisher caches OPFs under `build/standardebooks/`.
 For editions without a thumbnail, the publisher fetches the textless portrait
 from `images/cover.jpg` in the edition's Standard Ebooks repository. It caches
 JPEGs in `build/standardebooks/covers/` and encodes 48 × 72 px lossy WebP
-at quality 20 without metadata. A 404 or unreadable image leaves the edition
-text-only. Transport failures stop the refresh after retries. Use `--force`
+at quality 20 without metadata. A 404, an unreadable image, or a JPEG larger
+than 4 MiB leaves the edition text-only. The limit applies to downloads and
+cached files. Transport failures stop the refresh after retries. Use `--force`
 to refresh existing artwork and OPFs. The candidate snapshot carries the
 encoded thumbnails, so offline replay from that snapshot needs no JPEG cache.
 Older snapshots replay without artwork. Neither `--offline` nor

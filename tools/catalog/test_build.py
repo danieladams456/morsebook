@@ -1,11 +1,11 @@
 import gzip
-from http.client import IncompleteRead
+from http.client import HTTPResponse, IncompleteRead
 import io
 import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import call, patch
+from unittest.mock import Mock, call, patch
 
 from PIL import Image
 
@@ -21,14 +21,39 @@ from test_catalog import A, B, opf, sitemap
 
 
 class CoverDownloadTest(unittest.TestCase):
+    @patch("artwork.MAX_COVER_BYTES", 8)
+    @patch("artwork.urlopen")
+    def test_download_reads_at_most_one_byte_past_limit(self, open_url):
+        response = open_url.return_value.__enter__.return_value
+        response.length = None
+        response.read.side_effect = [b"12345678", b"123456789"]
+        self.assertEqual(artwork.download(A), b"12345678")
+        self.assertIsNone(artwork.download(B))
+        self.assertEqual(response.read.call_args_list, [call(9), call(9)])
+
     @patch("artwork.time.sleep")
     @patch("artwork.urlopen")
     def test_retries_interrupted_reads(self, open_url, sleep):
         response = open_url.return_value.__enter__.return_value
         response.read.side_effect = [IncompleteRead(b"partial"), ConnectionResetError(), b"complete"]
+        response.length = 0
         self.assertEqual(artwork.download(A), b"complete")
         self.assertEqual(open_url.call_count, 3)
         self.assertEqual(sleep.call_args_list, [call(1), call(2)])
+
+    @patch("artwork.time.sleep")
+    @patch("artwork.urlopen")
+    def test_retries_short_bounded_read(self, open_url, sleep):
+        def response(body):
+            sock = Mock()
+            sock.makefile.return_value = io.BytesIO(b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\n" + body)
+            result = HTTPResponse(sock)
+            result.begin()
+            return result
+
+        open_url.side_effect = [response(b"part"), response(b"complete")]
+        self.assertEqual(artwork.download(A), b"complete")
+        sleep.assert_called_once_with(1)
 
     @patch("artwork.time.sleep")
     @patch("artwork.urlopen")
@@ -91,6 +116,24 @@ Waves","Marín, Alex; Doe, Jane",
         catalog.write_records(self.snapshot, [source])
         with self.assertRaisesRegex(ValueError, "snapshot mismatch"):
             build.verify_snapshot(self.snapshot, self.output)
+
+    def test_oversized_cached_cover_only_skips_affected_edition(self):
+        jpeg = io.BytesIO()
+        Image.new("RGB", (96, 144)).save(jpeg, "JPEG")
+        data = jpeg.getvalue()
+        small_jpeg = io.BytesIO()
+        Image.new("RGB", (16, 24)).save(small_jpeg, "JPEG")
+        for limit, pixels in [(len(data) - 1, Image.MAX_IMAGE_PIXELS), (len(data), 1000)]:
+            with self.subTest(limit=limit, pixels=pixels):
+                large, small = [catalog.parse_book(slug, opf(slug)) for slug in (A, B)]
+                path = self.data / (large.id + ".jpg")
+                path.write_bytes(data)
+                (self.data / (small.id + ".jpg")).write_bytes(small_jpeg.getvalue())
+                with patch("artwork.MAX_COVER_BYTES", limit), patch.object(Image, "MAX_IMAGE_PIXELS", pixels):
+                    artwork.refresh([large, small], self.data)
+                self.assertFalse(path.exists())
+                self.assertFalse(large.HasField("cover_art"))
+                self.assertTrue(small.cover_art.thumbnail_webp)
 
     def test_unreadable_cover_evicts_corrupt_or_superseded_cache(self):
         jpeg = io.BytesIO()
