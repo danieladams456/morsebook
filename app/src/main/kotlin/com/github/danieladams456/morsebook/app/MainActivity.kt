@@ -12,6 +12,9 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -124,7 +127,7 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
             viewport?.clear()
         }
     }
-    val libraryScroll = rememberScrollState()
+    val libraryScroll = rememberLazyListState()
     val bookScroll = key(bookId) { rememberScrollState() }
     val back: () -> Unit = {
         if (chapterId != null) {
@@ -234,22 +237,23 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
                         HorizontalDivider()
                     }
                 }
-                else -> Column(Modifier.verticalScroll(libraryScroll)) {
-                    if (books.isEmpty() && unavailable.isEmpty() && pending.isEmpty()) Text("Your library is empty. Use Find Books to add a book.")
-                    pending.values.forEach { title ->
+                else -> LazyColumn(state = libraryScroll) {
+                    if (books.isEmpty() && unavailable.isEmpty() && pending.isEmpty()) {
+                        item { Text("Your library is empty. Use Find Books to add a book.") }
+                    }
+                    items(pending.entries.toList(), key = { "pending:${it.key}" }) { (_, title) ->
                         ListItem(headlineContent = { Text(title) },
                             supportingContent = { Text("Deletion pending. Will retry at startup.") })
                         HorizontalDivider()
                     }
-                    unavailable.forEach { (id, title) ->
-                        key(id) {
-                            if (deleteBook != null) DeleteBookAction(id, title, deleteBook, unavailable = true,
-                                repair = if (catalogFactory != null) ({ repairId = id }) else null)
-                            HorizontalDivider()
-                        }
+                    items(unavailable.entries.toList(), key = { "unavailable:${it.key}" }) { (id, title) ->
+                        if (deleteBook != null) DeleteBookAction(id, title, deleteBook, unavailable = true,
+                            repair = if (catalogFactory != null) ({ repairId = id }) else null)
+                        HorizontalDivider()
                     }
-                    books.forEach { item ->
-                        BrowseRow(item.title, playbackState.lastPlayed?.book == item.id) { bookId = item.id }
+                    items(books, key = { it.id }) { item ->
+                        BrowseRow(item.title, playbackState.lastPlayed?.book == item.id,
+                            leadingContent = coverThumbnail(item.metadata.coverArt)) { bookId = item.id }
                         HorizontalDivider()
                     }
                 }
@@ -307,9 +311,11 @@ private fun DeleteBookAction(id: String, title: String, deleteBook: suspend (Str
 
 @Composable
 private fun BrowseRow(title: String, lastPlayed: Boolean, progress: Float? = null, read: Boolean = false,
+                      leadingContent: (@Composable () -> Unit)? = null,
                       onLongClick: (() -> Unit)? = null, open: () -> Unit) {
     ListItem(
         headlineContent = { Text(title) },
+        leadingContent = leadingContent,
         supportingContent = when {
             read -> ({ Text("✓", Modifier.semantics { contentDescription = "Read" }) })
             progress != null -> ({

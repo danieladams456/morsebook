@@ -74,6 +74,8 @@ def generate_groups(sources):
         book = Book(id=source.id, title=source.title, authors=source.authors,
                     subjects=source.subjects, source=source.source,
                     quality=book_quality(has_cover=source.has_cover))
+        if source.HasField("cover_art"):
+            book.cover_art.CopyFrom(source.cover_art)
         groups[group_key(book) or book.id].append(book)
     for group in groups.values():
         group.sort(key=preference)

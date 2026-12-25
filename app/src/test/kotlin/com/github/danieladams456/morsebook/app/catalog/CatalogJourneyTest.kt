@@ -1,5 +1,6 @@
 package com.github.danieladams456.morsebook.app.catalog
 
+import android.graphics.Bitmap
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -7,7 +8,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
+import com.google.protobuf.ByteString
+import morsebook.v1.CoverArt
 import androidx.room.Room
 import com.github.danieladams456.morsebook.DEFAULT_SAMPLE_RATE_HZ
 import com.github.danieladams456.morsebook.DEFAULT_TONE_HZ
@@ -45,12 +49,66 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class CatalogJourneyTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
     @get:Rule val temp = TemporaryFolder()
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w360dp-h800dp-xxhdpi")
+    fun thumbnailsFollowTheInstalledEditionOffline() {
+        val app = RuntimeEnvironment.getApplication() as MorseApplication
+        val bytes = ByteString.newOutput().apply {
+            check(Bitmap.createBitmap(48, 72, Bitmap.Config.RGB_565)
+                .compress(Bitmap.CompressFormat.WEBP_LOSSY, 20, this))
+        }.toByteString()
+        val alice = standardEntry()
+        val edition = alice.metadata.toBuilder()
+            .setCoverArt(CoverArt.newBuilder().setThumbnailWebp(bytes)).build()
+        val corrupt = edition.toBuilder().setId("se-broken").setTitle("Broken")
+            .setCoverArt(CoverArt.newBuilder().setThumbnailWebp(ByteString.copyFromUtf8("bad"))).build()
+        val index = temp.newFile()
+        GZIPOutputStream(index.outputStream()).use { output ->
+            CatalogBook(edition, listOf(edition, alice.editions.last())).writeEntryTo(output)
+            CatalogBook(corrupt).writeEntryTo(output)
+            for (number in 1..20) catalogBook(number, "Title $number", "Author", "").writeEntryTo(output)
+            CatalogBook(edition.toBuilder().setId("se-long").setTitle("Long title ".repeat(10)).build())
+                .writeEntryTo(output)
+        }
+        ui.setContent {
+            MaterialTheme {
+                LibraryBrowser(app.library.books.collectAsState().value, app.playback, catalogFactory = {
+                    CatalogBrowserModel(app.coordinator, { ContentSearch.open(index.inputStream()) }, fixtureImporter())
+                })
+            }
+        }
+        waitFor("Library")
+        ui.onNodeWithContentDescription("Find Books").performClick()
+        ui.onNodeWithText("Search by title or author").performTextInput("author")
+        waitFor("Alice")
+        val cover = ui.onNodeWithTag("cover-thumbnail", useUnmergedTree = true)
+        cover.assertWidthIsEqualTo(32.dp).assertHeightIsEqualTo(48.dp)
+        ui.onNodeWithText("Alice").assertHeightIsEqualTo(72.dp)
+        ui.onNodeWithText("Broken").assertIsDisplayed()
+        ui.onNode(hasScrollToIndexAction()).performScrollToIndex(10)
+        cover.assertDoesNotExist()
+        ui.onNode(hasScrollToIndexAction()).performScrollToIndex(22)
+        cover.assertIsDisplayed()
+        ui.onNodeWithText("Long title ", substring = true).assertHeightIsAtLeast(73.dp)
+        ui.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+        ui.onNodeWithText("Alice").performClick()
+        ui.onNodeWithText("Add to Library").performClick()
+        waitFor("Two")
+        cover.assertDoesNotExist()
+        ui.onNodeWithText("Back").performClick()
+        waitFor("Library")
+        cover.assertIsDisplayed()
+        assertEquals(bytes, app.library.books.value.single().metadata.coverArt.thumbnailWebp)
+    }
 
     @Test fun searchAddStandardEditionAndReadSecondChapter() {
         val app = RuntimeEnvironment.getApplication() as MorseApplication

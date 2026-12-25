@@ -38,9 +38,20 @@ python build.py --offline          # use the committed SE baseline and cached CS
 The maintainer command checks the sitemap and reuses records from the tracked
 `standardebooks.pb.gz`. Only new URLs need an OPF from the local cache or
 GitHub. The publisher caches OPFs under `build/standardebooks/`.
+
+For editions without a thumbnail, the publisher fetches the textless portrait
+from `images/cover.jpg` in the edition's Standard Ebooks repository. It caches
+JPEGs in `build/standardebooks/covers/` and encodes 48 × 72 px lossy WebP
+at quality 20 without metadata. A 404, an unreadable image, or a JPEG larger
+than 4 MiB leaves the edition text-only. The limit applies to downloads and
+cached files. Transport failures stop the refresh after retries. Use `--force`
+to refresh existing artwork and OPFs. The candidate snapshot carries the
+encoded thumbnails, so offline replay from that snapshot needs no JPEG cache.
+Older snapshots replay without artwork. Neither `--offline` nor
+`--skip-se-refresh` fetches covers.
+
 Only the diagnostic CLI writes the sitemap and OPFs in `data/`.
-The tracked snapshot stays unchanged. Use `--force`
-to fetch corrections to existing OPFs and `--allow-removals` after reviewing
+The tracked snapshot stays unchanged. Use `--allow-removals` after reviewing
 disappearing URLs. CI needs no GitHub credentials.
 
 The online modes download the [Gutenberg CSV](https://www.gutenberg.org/cache/epub/feeds/pg_catalog.csv.gz)
@@ -96,13 +107,13 @@ python tools/catalog/verify_pin.py catalog/build/generated/offlineCatalog/catalo
 | Gate | Responsibility |
 | --- | --- |
 | Gradle resolution | Validate the v1 manifest, stage the selected release and check compressed length and SHA-256. Python and Gradle require counts and byte length in 1–2,147,483,647. |
-| Python in PR CI and release validation | Require one complete gzip member per file with no trailing bytes. Match the exact Standard Ebooks ID set, provider, canonical URL, title and ordered author and subject lists. Reject duplicate Standard Ebooks IDs and installed fields. |
+| Python in PR CI and release validation | Require one complete gzip member per file with no trailing bytes. Match the exact Standard Ebooks ID set, provider, canonical URL, title, ordered author and subject lists, and thumbnail bytes. Reject duplicate Standard Ebooks IDs and installed fields. |
 | Python generation | Read the encoded candidate back and compare scores with the builder inputs. Verify every edition and result tie-break using the producer sort keys. |
 | Kotlin reader and audit | Decode complete frames and reject empty entries and installed fields. The audit checks that edition IDs are unique across both providers and verifies supported identities, counts and non-increasing scores. Run the named search and preference examples separately. |
 | Android packaging | Check the exact compressed bytes in APKs and bundles against the pin. APKs must store the asset without recompression. |
 
 The source snapshot requires an explicit OPF cover flag and rejects legacy
-fields. The pair check compares only shared provider facts. Cover declarations
+fields. The pair check compares shared metadata and thumbnail bytes. Cover declarations
 exist only in the snapshot and quality exists only in the catalog, so a policy
 change can precede the next release. For the one-time migration, all 1,557
 original OPFs from the study and publisher caches matched the shared fields
@@ -303,10 +314,12 @@ URL order with no gzip timestamp. Each record contains
   Missing authors or subjects produce empty lists and are counted in the log
 - a single source with the STANDARD_EBOOKS provider and canonical URL
 - `has_cover`, true when a manifest item declares `cover-image`
+- optional `cover_art.thumbnail_webp` in publisher snapshots, copied to the
+  matching catalog edition and preserved in the installed `book.pb`
 
 Generation scores every edition from scratch. A declared cover scores 60.
-All other editions, including Gutenberg CSV records, score 40. No artwork
-is downloaded. The resulting `Book.quality` travels in the published catalog.
+All other editions, including Gutenberg CSV records, score 40. Thumbnail availability
+does not affect ranking. The resulting `Book.quality` travels in the published catalog.
 The app reads an absent score as zero. Scoring changes apply to retained and
 new records together without a forced refresh. Only the diagnostic analysis
 reads Gutenberg citations from the raw OPFs. They do not determine membership.

@@ -3,7 +3,7 @@
 ## MVP
 
 ### Screens
-1. Library: shows the books stored on device. New installations start empty and direct listeners to Find Books. A Now Playing icon marks the book containing the last chapter played. Tapping a book opens its Book view.
+1. Library: shows the books stored on device. Library and Find Books rows show the edition’s embedded portrait thumbnail at 32 × 48 dp when available. Missing or invalid artwork leaves a text-only row. Neither list downloads images. New installations start empty and direct listeners to Find Books. A Now Playing icon marks the book containing the last chapter played. Tapping a book opens its Book view.
 2. Book: always shows the full chapter list in book order. Unread chapters have no progress indicator, partially read chapters have a progress bar, and read chapters have a checkmark. A separate Now Playing icon marks the last chapter played. Both the book and chapter icons remain visible while paused. Opening the list leaves playback uninterrupted. Tapping a chapter opens Now Playing for that chapter.
 3. Now Playing shows the selected chapter title, tappable chapter text, Play/Pause, Restart chapter, and app-wide controls for CW speed and tone frequency. Android’s system media controls also support Play and Pause. Playback continues when the listener navigates away, switches apps, or locks the device.
 

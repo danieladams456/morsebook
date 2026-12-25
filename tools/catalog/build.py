@@ -9,6 +9,7 @@ import shutil
 import tempfile
 from urllib.request import urlopen
 
+import artwork
 import catalog
 import grouping
 import manifest
@@ -64,7 +65,7 @@ def verify_generated(asset, scores):
 
 def provider_facts(book):
     return (book.source.type, book.source.external_id, book.title,
-            tuple(book.authors), tuple(book.subjects))
+            tuple(book.authors), tuple(book.subjects), book.cover_art.thumbnail_webp)
 
 
 def verify_snapshot(snapshot, asset):
@@ -135,6 +136,9 @@ def build_candidate(args, source, work, *, publish_default):
     if not args.offline and not args.skip_se_refresh:
         catalog.refresh(PUBLISH_CACHE, output=snapshot, force=args.force,
                         allow_removals=args.allow_removals)
+        books = list(catalog.snapshot_books(snapshot))
+        artwork.refresh(books, PUBLISH_CACHE / "covers", args.force)
+        catalog.write_records(snapshot, books)
     if args.offline:
         inputs = gutenberg(args.gutenberg)
     else:

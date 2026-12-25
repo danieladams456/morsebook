@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.github.danieladams456.morsebook.app.coverThumbnail
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.danieladams456.morsebook.catalog.ContentSearch
@@ -214,6 +215,7 @@ internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open:
                     else -> LazyColumn(state = scroll) {
                         items(model.results.take(100), key = { it.id }) { book ->
                             ListItem(headlineContent = { Text(book.title) },
+                                leadingContent = coverThumbnail(book.metadata.coverArt),
                                 supportingContent = { Text(book.authors.ifBlank { "Unknown author" }) },
                                 modifier = Modifier.clickable { model.select(book) })
                             HorizontalDivider()

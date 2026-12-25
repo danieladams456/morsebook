@@ -1,11 +1,15 @@
 import gzip
+from http.client import HTTPResponse, IncompleteRead
 import io
 import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
+from PIL import Image
+
+import artwork
 import build
 import catalog
 import grouping
@@ -16,12 +20,58 @@ from gutenberg import gutenberg
 from test_catalog import A, B, opf, sitemap
 
 
+class CoverDownloadTest(unittest.TestCase):
+    @patch("artwork.MAX_COVER_BYTES", 8)
+    @patch("artwork.urlopen")
+    def test_download_reads_at_most_one_byte_past_limit(self, open_url):
+        response = open_url.return_value.__enter__.return_value
+        response.length = None
+        response.read.side_effect = [b"12345678", b"123456789"]
+        self.assertEqual(artwork.download(A), b"12345678")
+        self.assertIsNone(artwork.download(B))
+        self.assertEqual(response.read.call_args_list, [call(9), call(9)])
+
+    @patch("artwork.time.sleep")
+    @patch("artwork.urlopen")
+    def test_retries_interrupted_reads(self, open_url, sleep):
+        response = open_url.return_value.__enter__.return_value
+        response.read.side_effect = [IncompleteRead(b"partial"), ConnectionResetError(), b"complete"]
+        response.length = 0
+        self.assertEqual(artwork.download(A), b"complete")
+        self.assertEqual(open_url.call_count, 3)
+        self.assertEqual(sleep.call_args_list, [call(1), call(2)])
+
+    @patch("artwork.time.sleep")
+    @patch("artwork.urlopen")
+    def test_retries_short_bounded_read(self, open_url, sleep):
+        def response(body):
+            sock = Mock()
+            sock.makefile.return_value = io.BytesIO(b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\n" + body)
+            result = HTTPResponse(sock)
+            result.begin()
+            return result
+
+        open_url.side_effect = [response(b"part"), response(b"complete")]
+        self.assertEqual(artwork.download(A), b"complete")
+        sleep.assert_called_once_with(1)
+
+    @patch("artwork.time.sleep")
+    @patch("artwork.urlopen")
+    def test_stops_after_four_interrupted_reads(self, open_url, sleep):
+        open_url.return_value.__enter__.return_value.read.side_effect = ConnectionResetError()
+        with self.assertRaises(ConnectionResetError):
+            artwork.download(A)
+        self.assertEqual(open_url.call_count, 4)
+        self.assertEqual(sleep.call_args_list, [call(1), call(2), call(4)])
+
+
 class BuildTest(unittest.TestCase):
     def setUp(self):
         self.data = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.dict("os.environ", GITHUB_STEP_SUMMARY=str(self.data / "summary")))
         self.enterContext(patch("build.BUILD", self.data / "build"))
         self.enterContext(patch("build.ASSET", build.BUILD / "catalog.pb.gz"))
+        self.download = self.enterContext(patch("artwork.download", return_value=None))
         self.snapshot = self.data / catalog.SNAPSHOT
         self.csv = self.data / "pg.csv.gz"
         self.output = build.ASSET
@@ -36,6 +86,85 @@ Waves","Marín, Alex; Doe, Jane",
 5,Text,en,Unknown,Anonymous,
 6,Text,en,Unknown,Anonymous,
 ''')
+
+    def test_textless_thumbnail_cache_and_offline_publication(self):
+        jpeg = io.BytesIO()
+        Image.new("RGB", (200, 300), "orange").save(jpeg, "JPEG", exif=b"Exif\x00\x00private")
+        self.download.return_value = jpeg.getvalue()
+        cache = self.data / "covers"
+        source = catalog.parse_book(A, opf(A))
+        artwork.refresh([source], cache)
+        encoded = source.cover_art.thumbnail_webp
+        with Image.open(io.BytesIO(encoded)) as image:
+            image.load()
+            self.assertEqual((image.format, image.size), ("WEBP", (48, 72)))
+            self.assertNotIn("exif", image.info)
+            self.assertIn(b"VP8 ", encoded)
+        # A restarted refresh reuses the JPEG. A clean checkout reuses the snapshot.
+        retry = catalog.parse_book(A, opf(A))
+        artwork.refresh([retry], cache)
+        self.assertEqual(retry, source)
+        catalog.write_records(self.snapshot, [source])
+        artwork.refresh(list(catalog.snapshot_books(self.snapshot)), self.data / "empty")
+        self.download.assert_called_once_with(A)
+        build.publish(self.snapshot, gutenberg(self.csv), self.output)
+        build.verify_snapshot(self.snapshot, self.output)
+        books = [b for e in catalog.read_records(self.output, build.CatalogEntry) for b in e.editions]
+        self.assertEqual([(b.id, b.cover_art.thumbnail_webp) for b in books if b.HasField("cover_art")],
+                         [(source.id, encoded)])
+        source.ClearField("cover_art")
+        catalog.write_records(self.snapshot, [source])
+        with self.assertRaisesRegex(ValueError, "snapshot mismatch"):
+            build.verify_snapshot(self.snapshot, self.output)
+
+    def test_oversized_cached_cover_only_skips_affected_edition(self):
+        jpeg = io.BytesIO()
+        Image.new("RGB", (96, 144)).save(jpeg, "JPEG")
+        data = jpeg.getvalue()
+        small_jpeg = io.BytesIO()
+        Image.new("RGB", (16, 24)).save(small_jpeg, "JPEG")
+        for limit, pixels in [(len(data) - 1, Image.MAX_IMAGE_PIXELS), (len(data), 1000)]:
+            with self.subTest(limit=limit, pixels=pixels):
+                large, small = [catalog.parse_book(slug, opf(slug)) for slug in (A, B)]
+                path = self.data / (large.id + ".jpg")
+                path.write_bytes(data)
+                (self.data / (small.id + ".jpg")).write_bytes(small_jpeg.getvalue())
+                with patch("artwork.MAX_COVER_BYTES", limit), patch.object(Image, "MAX_IMAGE_PIXELS", pixels):
+                    artwork.refresh([large, small], self.data)
+                self.assertFalse(path.exists())
+                self.assertFalse(large.HasField("cover_art"))
+                self.assertTrue(small.cover_art.thumbnail_webp)
+
+    def test_unreadable_cover_evicts_corrupt_or_superseded_cache(self):
+        jpeg = io.BytesIO()
+        Image.new("RGB", (96, 144), "green").save(jpeg, "JPEG")
+        for force in (False, True):
+            with self.subTest(force=force):
+                source = catalog.parse_book(A, opf(A))
+                path = self.data / (source.id + ".jpg")
+                path.write_bytes(jpeg.getvalue() if force else b"broken")
+                if force:
+                    source.cover_art.thumbnail_webp = artwork.thumbnail(jpeg.getvalue())
+                self.download.return_value = b"broken"
+                artwork.refresh([source], self.data, force=force)
+                self.assertFalse(path.exists())
+                self.assertFalse(source.HasField("cover_art"))
+                self.download.reset_mock()
+                self.download.return_value = jpeg.getvalue()
+                artwork.refresh([source], self.data)
+                self.download.assert_called_once_with(A)
+                self.assertTrue(source.cover_art.thumbnail_webp)
+                self.assertEqual(path.read_bytes(), jpeg.getvalue())
+
+    def test_missing_or_corrupt_art_does_not_change_cover_score(self):
+        for data in (None, b"broken"):
+            source = catalog.parse_book(A, opf(A))
+            source.has_cover = True
+            self.download.return_value = data
+            artwork.refresh([source], self.data / "covers")
+            book = grouping.generate_groups([source])[0][0]
+            self.assertFalse(book.HasField("cover_art"))
+            self.assertEqual(book.quality, 60)
 
     def test_dry_run_framed_stream_and_removal_policy(self):
         books = [catalog.parse_book(slug, opf(slug)) for slug in (A, B)]

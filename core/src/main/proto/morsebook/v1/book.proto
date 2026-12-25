@@ -19,6 +19,11 @@ message Book {
   int32 quality = 7;
   // Absent when the provider's text revision is unknown.
   string revision = 8;
+  CoverArt cover_art = 9;
+}
+
+export message CoverArt {
+  bytes thumbnail_webp = 1;
 }
 
 export message Source {

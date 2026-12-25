@@ -13,4 +13,5 @@ message SourceEdition {
   reserved 5, 7, 8; // Legacy Book chapters, quality and revision.
   Source source = 6;
   bool has_cover = 9;
+  CoverArt cover_art = 10;
 }
