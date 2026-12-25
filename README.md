@@ -115,7 +115,7 @@ snapshot directly. It needs no provider refresh, CSV or OPF cache.
 | `fixtures` | Runner tests, buildSrc tests and Python catalog tests | Once before refresh |
 | `checks` | Gradle check (including validator and CLI audio), reader validation, debug APK and snapshot comparison | Separate candidate verification, reader, catalog tests and APK gates |
 | `screenshots` | Compose verification, independently runnable in CI after failures | Skipped |
-| `device` | Full local run and CI exercise instrumentation, audio capture, process loss and Maestro | Candidate offline search journey |
+| Device journeys | Local `invoke device` manages the emulator. CI provisions its own emulator. Both use `invoke instrumentation` and `invoke audio`, then check process loss and run Maestro. | Candidate offline search journey |
 
 PR CI also checks schema compatibility with Buf when relevant. CI collects
 test reports and device evidence even after failures.
