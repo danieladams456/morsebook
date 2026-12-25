@@ -2,6 +2,8 @@ package com.github.danieladams456.morsebook.app
 
 import android.os.Bundle
 import android.widget.Toast
+import com.github.danieladams456.morsebook.TONE_HZ_RANGE
+import com.github.danieladams456.morsebook.WPM_RANGE
 import com.github.danieladams456.morsebook.app.catalog.PendingCleanup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -27,7 +29,6 @@ import com.github.danieladams456.morsebook.app.catalog.CatalogBrowser
 import com.github.danieladams456.morsebook.app.catalog.CatalogBrowserModel
 import com.github.danieladams456.morsebook.app.catalog.ProviderImporter
 import com.github.danieladams456.morsebook.app.catalog.openCatalog
-import com.github.danieladams456.morsebook.app.catalog.LibraryCoordinator
 import com.github.danieladams456.morsebook.app.playback.*
 
 import kotlinx.coroutines.CancellationException
@@ -53,24 +54,18 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState?.takeIf { it.getString(PROCESS_KEY) == processId })
         val app = application as MorseApplication
         setContent {
-            val library by produceState<Result<LibraryCoordinator>?>(null) {
-                value = try {
-                    app.coordinator.ready.await()
-                    Result.success(app.coordinator)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (failure: Exception) {
-                    android.util.Log.e("Library", "Library recovery failed", failure)
-                    Result.failure(failure)
-                }
-            }
-            val installed = library?.getOrNull() ?: run {
+            val recovery by app.playback.recovery.collectAsState()
+            if (recovery != Recovery.Ready) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    if (library == null) CircularProgressIndicator()
-                    else Text("Couldn’t open your library. Restart the app to try again.")
+                    if (recovery == Recovery.Loading) CircularProgressIndicator()
+                    else Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Couldn’t open your library.")
+                        Button(onClick = app.playback::retryRecovery) { Text("Retry") }
+                    }
                 }
                 return@setContent
             }
+            val installed = app.coordinator
             val books by installed.books.collectAsState()
             val pending by installed.pendingDeletionTitles.collectAsState()
             val unavailable by installed.unavailableTitles.collectAsState()
@@ -201,9 +196,9 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
                         Text("Some reading progress couldn’t be saved.")
                     }
                     val settings = playbackState.settings
-                    SettingControl("CW speed", "${settings.wpm} WPM", settings.wpm > 5, settings.wpm < 100,
+                    SettingControl("CW speed", "${settings.wpm} WPM", settings.wpm > WPM_RANGE.first, settings.wpm < WPM_RANGE.last,
                         { playback.adjustSettings(wpmDelta = -1) }, { playback.adjustSettings(wpmDelta = 1) })
-                    SettingControl("Tone", "${settings.toneHz} Hz", settings.toneHz > 300, settings.toneHz < 1200,
+                    SettingControl("Tone", "${settings.toneHz} Hz", settings.toneHz > TONE_HZ_RANGE.first, settings.toneHz < TONE_HZ_RANGE.last,
                         { playback.adjustSettings(toneDelta = -TONE_STEP_HZ) }, { playback.adjustSettings(toneDelta = TONE_STEP_HZ) })
                     if (selected) {
                         Spacer(Modifier.height(8.dp))

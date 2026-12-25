@@ -52,6 +52,48 @@ class PlaybackTest {
         }, reading = reading, lookupBook = { book }
     )
 
+    @Test fun headExtendsAcrossSignAndRepeatedWrapsUntilFlush() {
+        val head = PlaybackHead()
+        assertEquals(1L shl 31, head.sample(Int.MIN_VALUE))
+        assertEquals(0xffff_ffffL, head.sample(-1))
+        assertEquals(0x1_0000_0000L, head.sample(0))
+        assertEquals(0x1_ffff_ffffL, head.sample(-1))
+        assertEquals(0x2_0000_0007L, head.sample(7))
+        head.reset()
+        assertEquals(3L, head.sample(3))
+    }
+
+    @Test fun wrappedHeadAdvancesHighlightAndCheckpointThenSeekCompletesFromZero() {
+        text = "E ".repeat(24)
+        val interval = 10 * DEFAULT_SAMPLE_RATE_HZ
+        // Skip the already played prefix. The short fixture spans the counter wrap.
+        track.prefix = (1L shl 32) - interval
+        val positions = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+            .read(settings, ShortArray(interval)).wordPositions
+        player.restore(PlaybackState(selected = key, settings = settings))
+        val session = player.play()
+        repeat(600) { player.tick(session) }
+        track.head = 1
+        player.tick(session)
+        assertEquals(0, player.state.audibleWord)
+        track.head = interval
+        player.tick(session)
+        val word = positions.last().sourceStart
+        assertEquals(word, player.state.audibleWord)
+        assertEquals(Triple("pause", key, word), writes.last())
+
+        val last = text.length - 2
+        val seek = player.seek(key, last)
+        repeat(25) { player.tick(seek) }
+        assertEquals(Phase.Playing, player.state.phase)
+        assertEquals(last, player.state.audibleWord)
+        track.head = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ, last))
+            .read(settings, ShortArray(24000)).framesWritten
+        player.tick(seek)
+        assertEquals(Phase.Paused, player.state.phase)
+        assertTrue(key in player.state.readChapters)
+    }
+
     @Test fun repairedBookmarkDoesNotReplaceMoreRecentPlayback() {
         val repaired = ChapterKey("repaired", "one")
         val snapshot = ReadingSnapshot(lastPlayed = repaired, bookmarks = mapOf(repaired to 6))
@@ -920,9 +962,11 @@ class PlaybackTest {
         var acceptThrough = Int.MAX_VALUE
         var failStart = false
         var head = 0
+        var prefix = 0L
+        private val counter = PlaybackHead()
         val events = mutableListOf<String>()
         val accepted = mutableListOf<Short>()
-        override fun playedFrames(): Long { events += "head"; return head.toLong() }
+        override fun playedFrames(): Long { events += "head"; return counter.sample((prefix + head).toInt()) - prefix }
         override fun write(samples: ShortArray, offset: Int, length: Int): Int {
             if (rejectWrites) return -1
             if (blockWrites) return 0
@@ -936,7 +980,7 @@ class PlaybackTest {
             flushed = false
         }
         override fun pause() { events += "pause" }
-        override fun flush() { events += "flush"; head = 0; flushed = true }
+        override fun flush() { events += "flush"; head = 0; prefix = 0; counter.reset(); flushed = true }
         private var flushed = false
         override fun close() { events += "close" }
     }

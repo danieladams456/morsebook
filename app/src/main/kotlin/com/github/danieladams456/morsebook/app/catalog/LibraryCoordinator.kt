@@ -23,7 +23,7 @@ internal interface LibraryPlayback {
     suspend fun release(id: String, removed: Boolean)
 }
 
-/** One per application. Only the two short playback acknowledgements run on the audio worker. */
+/** Shared by the application for one recovery attempt and its successful lifetime. Only the two short playback acknowledgements run on the audio worker. */
 internal class LibraryCoordinator(
     open: () -> LocalLibrary,
     private val clearHistory: (String) -> Unit,

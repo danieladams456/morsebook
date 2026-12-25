@@ -1,6 +1,8 @@
 package com.github.danieladams456.morsebook.app.playback
 
 import android.app.*
+import com.github.danieladams456.morsebook.TONE_HZ_RANGE
+import com.github.danieladams456.morsebook.WPM_RANGE
 import com.github.danieladams456.morsebook.app.data.PlaybackSettings
 import com.github.danieladams456.morsebook.app.catalog.LibraryPlayback
 import java.io.IOException
@@ -41,12 +43,14 @@ interface PlaybackControls {
     fun adjustSettings(wpmDelta: Int = 0, toneDelta: Int = 0)
 }
 
+internal enum class Recovery { Loading, Ready, Failed }
+
 class PlaybackRuntime internal constructor(
     private val context: Context,
     private val worker: ScheduledExecutorService,
     private val settings: PlaybackSettings,
     audioDevice: AudioDevice? = null,
-    clearHistory: ((String) -> Unit)? = null
+    private val clearHistory: ((String) -> Unit)? = null
 ) : PlaybackControls {
     constructor(
         context: Context,
@@ -97,19 +101,28 @@ class PlaybackRuntime internal constructor(
 
     // Submit each command as its own worker task. A failed command cannot fail recovery
     // or prevent later commands from running. Serialize submission across the startup boundary.
-    private val deferredCommands = ArrayDeque<Runnable>()
-    private var recoverySucceeded: Boolean? = null
+    private class PendingCommand(val run: () -> Unit, val reject: () -> Unit)
+    private val deferredCommands = ArrayDeque<PendingCommand>()
+    private val mutableRecovery = MutableStateFlow(Recovery.Loading)
+    internal val recovery: StateFlow<Recovery> = mutableRecovery
 
     @Synchronized
     private fun execute(rejected: () -> Unit = {}, command: () -> Unit) {
-        val task = Runnable { if (recoverySucceeded == true) command() else rejected() }
-        if (recoverySucceeded == null) deferredCommands.addLast(task) else worker.execute(task)
+        when (recovery.value) {
+            Recovery.Loading -> deferredCommands.addLast(PendingCommand(command, rejected))
+            Recovery.Ready -> worker.execute(command)
+            Recovery.Failed -> worker.execute(rejected)
+        }
     }
 
     @Synchronized
-    private fun finishRecovery(success: Boolean) {
-        recoverySucceeded = success
-        while (deferredCommands.isNotEmpty()) worker.execute(deferredCommands.removeFirst())
+    private fun finishRecovery(failure: Throwable?) {
+        if (failure != null) Log.e("PlaybackRuntime", "Library recovery failed", failure)
+        while (deferredCommands.isNotEmpty()) {
+            val pending = deferredCommands.removeFirst()
+            worker.execute(if (failure == null) pending.run else pending.reject)
+        }
+        mutableRecovery.value = if (failure == null) Recovery.Ready else Recovery.Failed
     }
 
     @Volatile private var reserved: String? = null
@@ -132,16 +145,26 @@ class PlaybackRuntime internal constructor(
         }
     }
 
-    internal val coordinator = app.createCoordinator(libraryPlayback, clearHistory ?: reading::deleteBook,
+    private fun createCoordinator() = app.createCoordinator(libraryPlayback, clearHistory ?: reading::deleteBook,
         repaired = { snapshot -> worker.execute { controller.restoreRepaired(snapshot) } }
     ) { history ->
         val options = settings.load()
         withContext(playbackDispatcher) { controller.restore(history, settings = options) }
     }
+    @Volatile internal var coordinator = createCoordinator()
+        private set
     internal val ready get() = coordinator.ready
 
     init {
-        ready.invokeOnCompletion { failure -> finishRecovery(failure == null) }
+        ready.invokeOnCompletion(::finishRecovery)
+    }
+
+    @Synchronized
+    internal fun retryRecovery() {
+        if (recovery.value != Recovery.Failed) return
+        mutableRecovery.value = Recovery.Loading
+        coordinator = createCoordinator()
+        ready.invokeOnCompletion(::finishRecovery)
     }
 
     internal fun focusLost(focus: android.media.AudioFocusRequest? = null) {
@@ -204,8 +227,8 @@ class PlaybackRuntime internal constructor(
     override fun adjustSettings(wpmDelta: Int, toneDelta: Int) {
         execute {
             val old = controller.state.settings
-            val updated = old.copy(wpm = (old.wpm + wpmDelta).coerceIn(5, 100),
-                toneHz = (old.toneHz + toneDelta).coerceIn(300, 1200))
+            val updated = old.copy(wpm = (old.wpm + wpmDelta).coerceIn(WPM_RANGE),
+                toneHz = (old.toneHz + toneDelta).coerceIn(TONE_HZ_RANGE))
             if (updated != old) {
                 controller.changeSettings(updated)
                 pendingSettings.trySend(updated)

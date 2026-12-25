@@ -75,6 +75,7 @@ interface PcmOutput : AutoCloseable {
     val bufferSizeFrames: Int
     fun start()
     fun write(samples: ShortArray, offset: Int, length: Int): Int
+    /** Monotonic frames played since open or the most recent flush. */
     fun playedFrames(): Long
     fun pause()
     fun flush()
