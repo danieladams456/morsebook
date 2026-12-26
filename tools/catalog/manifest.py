@@ -40,14 +40,13 @@ def create(version, asset, stats):
                          editions=stats["editions"], providers=counts))
 
 
-def verify_files(pin, asset, snapshot):
+def verify_asset(pin, asset):
     if asset.stat().st_size != pin["compressedBytes"] or digest(asset) != pin["sha256"]:
         raise ValueError("Catalog bytes differ from manifest")
-    for path in (asset, snapshot):
-        # GZIPInputStream can accept concatenated members and trailing junk.
-        stream = zlib.decompressobj(wbits=31)
-        with path.open("rb") as source:
-            while block := source.read(65536):
-                stream.decompress(block)
-        if not stream.eof or stream.unused_data:
-            raise ValueError(f"Expected one complete gzip stream in {path}")
+    # GZIPInputStream can accept concatenated members and trailing junk.
+    stream = zlib.decompressobj(wbits=31)
+    with asset.open("rb") as source:
+        while block := source.read(65536):
+            stream.decompress(block)
+    if not stream.eof or stream.unused_data:
+        raise ValueError(f"Expected one complete gzip stream in {asset}")

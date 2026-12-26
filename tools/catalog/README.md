@@ -36,7 +36,7 @@ python build.py --offline          # use the committed SE baseline and cached CS
 ```
 
 The maintainer command checks the sitemap and reuses records from the tracked
-`standardebooks.pb.gz`. Only new URLs need an OPF from the local cache or
+`standardebooks.pb`. Only new URLs need an OPF from the local cache or
 GitHub. The publisher caches OPFs under `build/standardebooks/`.
 
 For editions without a thumbnail, the publisher fetches the textless portrait
@@ -66,7 +66,7 @@ first edition’s descending quality, then by its accent- and case-folded title
 and ID. Android preserves that order. No text or chapters are bundled.
 
 Every build discards the previous candidate in `build/` before reading
-inputs. The default outputs are `catalog.pb.gz`, `standardebooks.pb.gz` and
+inputs. The default outputs are `catalog.pb.gz`, `standardebooks.pb` and
 `manifest.json`. The manifest records the compressed digest and length,
 counts and prospective release URL. Only publication creates that URL.
 An alternate `--output FILE` still clears the default candidate. It replaces
@@ -107,7 +107,7 @@ python tools/catalog/verify_pin.py catalog/build/generated/offlineCatalog/catalo
 | Gate | Responsibility |
 | --- | --- |
 | Gradle resolution | Validate the v1 manifest, stage the selected release and check compressed length and SHA-256. Python and Gradle require counts and byte length in 1–2,147,483,647. |
-| Python in PR CI and release validation | Require one complete gzip member per file with no trailing bytes. Match the exact Standard Ebooks ID set, provider, canonical URL, title, ordered author and subject lists, and thumbnail bytes. Reject duplicate Standard Ebooks IDs and installed fields. |
+| Python in PR CI and release validation | Require one complete gzip member for `catalog.pb.gz` with no trailing bytes. Match the exact Standard Ebooks ID set, provider, canonical URL, title, ordered author and subject lists, and thumbnail bytes. Reject duplicate Standard Ebooks IDs and installed fields. |
 | Python generation | Read the encoded candidate back and compare scores with the builder inputs. Verify every edition and result tie-break using the producer sort keys. |
 | Kotlin reader and audit | Decode complete frames and reject empty entries and installed fields. The audit checks that edition IDs are unique across both providers and verifies supported identities, counts and non-increasing scores. Run the named search and preference examples separately. |
 | Android packaging | Check the exact compressed bytes in APKs and bundles against the pin. APKs must store the asset without recompression. |
@@ -161,7 +161,7 @@ its number.
    Keep published assets indefinitely. Publication alone leaves Android builds unchanged.
 4. Review the latest commit on `automation/catalog-update`. Check the release
    link, digest, removal override and count changes against main. Only
-   `catalog/manifest.json` and, when changed, `tools/catalog/standardebooks.pb.gz`
+   `catalog/manifest.json` and, when changed, `tools/catalog/standardebooks.pb`
    should appear. Squash-merge after full CI passes. There is no automatic merge.
 
 Compare SHA-256 of the uncompressed framed catalog with main. Compressed
@@ -214,7 +214,7 @@ for maintainer review.
    for those removals before repeating the check with `True`. Resolve all
    other validation failures before proceeding.
 3. Copy only the verified manifest to `catalog/manifest.json` and the snapshot
-   to `tools/catalog/standardebooks.pb.gz`. Open a PR linking the release and
+   to `tools/catalog/standardebooks.pb`. Open a PR linking the release and
    validation run. Disclose actual removals and any override. Resolve stale
    proposals and repeat the comparison if main changes. Require full CI and
    human review before merging.
@@ -304,9 +304,9 @@ truncate repository names to 100 characters and request only
 against the OPF. The cached `sitemap.xml` and `opf/*.opf` are the inputs
 for replay and later analysis, including zero or more Gutenberg citations.
 
-`standardebooks.pb.gz` contains length-delimited
+`standardebooks.pb` contains uncompressed length-delimited
 [SourceEdition](proto/morsebook/v1/snapshot.proto) messages in canonical
-URL order with no gzip timestamp. Each record contains
+URL order. Each record contains
 
 - an ID of `se-` followed by the first 32 hex digits of the canonical URL's
   SHA-256 digest, suitable for the app's filesystem-safe ID rules
@@ -345,7 +345,7 @@ rights for the relevant jurisdiction before distributing text or artwork.
 ## Offline grouping analysis (#55)
 
 After the Python setup above, run from `tools/catalog` with the
-virtual environment active. The default inputs are `data/standardebooks.pb.gz`,
+virtual environment active. The default inputs are `data/standardebooks.pb`,
 the matching `data/opf/` cache and `build/gutenberg/pg_catalog.csv.gz`.
 Use `--data DIR` and `--gutenberg FILE` for other snapshots.
 

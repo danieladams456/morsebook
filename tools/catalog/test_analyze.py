@@ -19,7 +19,7 @@ class AnalysisTest(unittest.TestCase):
         self.csv = self.data / "pg.csv.gz"
 
     def report(self, editions, rows, creator="Jane Áusten", cover=None):
-        with gzip.open(self.data / catalog.SNAPSHOT, "wb") as stream:
+        with (self.data / catalog.SNAPSHOT).open("wb") as stream:
             for slug, ids in editions:
                 extra = f"<dc:creator>{creator}</dc:creator>"
                 extra += "<dc:source>https://gutenberg.net.au/ebooks/77</dc:source>"
@@ -45,7 +45,7 @@ class AnalysisTest(unittest.TestCase):
         ], cover="j/b")
         asset = self.data / "catalog.pb.gz"
         build.publish(self.data / catalog.SNAPSHOT, analyze.gutenberg(self.csv), asset)
-        entries = catalog.read_records(asset, build.CatalogEntry)
+        entries = catalog.read_records(asset, build.CatalogEntry, compressed=True)
         expected = [[analyze.edition(book)["id"] for book in entry.editions]
                     for entry in entries if len(entry.editions) > 1]
         actual = [[edition["id"] for edition in group["editions"]] for group in report["groups"]]
