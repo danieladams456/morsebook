@@ -19,7 +19,7 @@ class ReleaseTest(unittest.TestCase):
         self.enterContext(patch.dict("os.environ", GITHUB_STEP_SUMMARY=str(self.directory / "summary")))
         self.asset = self.directory / "catalog.pb.gz"
         self.asset.write_bytes(gzip.compress(b"catalog"))
-        (self.directory / "standardebooks.pb.gz").write_bytes(gzip.compress(b"snapshot"))
+        (self.directory / "standardebooks.pb").write_bytes(b"snapshot")
         self.pin = manifest.create("2026.12.21.1", self.asset,
                                    dict(groups=9000, editions=20000, gutenberg=10000, standard_ebooks=10000))
         (self.directory / "manifest.json").write_text(json.dumps(self.pin))
@@ -85,7 +85,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(publication, ("releases/42", dict(draft=False, make_latest="false")))
         tree = dict(self.writes)["git/trees"]
         self.assertEqual([e["path"] for e in tree["tree"]],
-                         ["catalog/manifest.json", "tools/catalog/standardebooks.pb.gz"])
+                         ["catalog/manifest.json", "tools/catalog/standardebooks.pb"])
         self.assertIn("--force-with-lease=refs/heads/automation/catalog-update:", self.command.call_args.args[0])
         self.assertEqual(pr[1]["head"], release.BRANCH)
         self.assertFalse(pr[1].get("draft", False))
@@ -116,7 +116,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual([path for path, _ in self.writes], ["releases"])
 
     def test_corrupt_transfer_stops_before_writing(self):
-        (self.directory / "standardebooks.pb.gz").write_bytes(gzip.compress(b"changed"))
+        (self.directory / "standardebooks.pb").write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "files changed"):
             self.publish()
         self.asset.write_bytes(b"corrupt")
@@ -125,8 +125,10 @@ class ReleaseTest(unittest.TestCase):
         self.assertFalse(self.writes)
 
     def test_extra_gzip_member_rejected(self):
-        path = self.directory / "standardebooks.pb.gz"
-        path.write_bytes(path.read_bytes() * 2)
+        self.asset.write_bytes(self.asset.read_bytes() * 2)
+        self.pin = manifest.create("2026.12.21.1", self.asset,
+                                   dict(groups=9000, editions=20000, gutenberg=10000, standard_ebooks=10000))
+        (self.directory / "manifest.json").write_text(json.dumps(self.pin))
         with self.assertRaisesRegex(ValueError, "one complete gzip"):
             self.publish()
         self.assertFalse(self.writes)
@@ -222,9 +224,9 @@ class ReleaseTest(unittest.TestCase):
     def test_repair_pending_release(self):
         pending = self.directory / "pending"
         pending.mkdir()
-        for name in (release.FILES[0], release.FILES[2]):
-            raw = gzip.decompress((self.directory / name).read_bytes())
-            (pending / name).write_bytes(gzip.compress(raw, mtime=1))
+        raw = gzip.decompress((self.directory / release.FILES[0]).read_bytes())
+        (pending / release.FILES[0]).write_bytes(gzip.compress(raw, mtime=1))
+        (pending / release.FILES[2]).write_bytes((self.directory / release.FILES[2]).read_bytes())
         version = "2026.12.20.10"
         pin = dict(self.pin, version=version, url=manifest.url(version),
                    sha256=manifest.digest(pending / release.FILES[0]))
@@ -258,12 +260,7 @@ class ReleaseTest(unittest.TestCase):
 
             assets[0]["digest"] = "sha256:" + pin["sha256"]
             snapshot = pending / release.FILES[2]
-            snapshot.write_bytes(gzip.compress(b"broken")[:-3])
-            assets[2].update(size=snapshot.stat().st_size, digest="sha256:" + manifest.digest(snapshot))
-            self.publish()
-            self.assertIn("releases", dict(self.writes))
-            self.writes.clear()
-            snapshot.write_bytes(gzip.compress(b"different snapshot"))
+            snapshot.write_bytes(b"different snapshot")
             assets[2].update(size=snapshot.stat().st_size, digest="sha256:" + manifest.digest(snapshot))
             self.publish()
             self.assertIn("releases", dict(self.writes))

@@ -28,7 +28,7 @@ SOURCE = re.compile(r"https?://(?:www\.)?gutenberg\.org/ebooks/([0-9]+)/?")
 SITEMAP = "https://standardebooks.org/sitemap"
 BASE = "https://standardebooks.org/ebooks/"
 DATA = Path(__file__).resolve().parent / "data"
-SNAPSHOT = "standardebooks.pb.gz"
+SNAPSHOT = "standardebooks.pb"
 
 
 def listing(xml):
@@ -91,17 +91,22 @@ def atomic_write(path):
             Path(tmp.name).unlink(missing_ok=True)
 
 
-def read_records(path, message_type=SourceEdition):
-    with gzip.open(path) as stream:
+def read_records(path, message_type=SourceEdition, *, compressed=False):
+    opener = gzip.open if compressed else open
+    with opener(path, "rb") as stream:
         while (book := parse_length_prefixed(message_type, stream)) is not None:
             yield book
 
 
-def write_records(output, records, *, manifest=None):
+def write_records(output, records, *, manifest=None, compressed=False):
     with atomic_write(output) as stream:
-        with gzip.GzipFile(filename="", fileobj=stream, mode="wb", mtime=0) as gz:
+        if compressed:
+            with gzip.GzipFile(filename="", fileobj=stream, mode="wb", mtime=0) as gz:
+                for record in records:
+                    serialize_length_prefixed(record, gz)
+        else:
             for record in records:
-                serialize_length_prefixed(record, gz)
+                serialize_length_prefixed(record, stream)
         # Keep the previous snapshot if saving the replay manifest fails.
         if manifest is not None:
             path, xml = manifest

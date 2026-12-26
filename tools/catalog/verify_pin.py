@@ -10,7 +10,7 @@ import manifest
 
 def verify(pin_path, snapshot, asset):
     pin = manifest.validate(json.loads(pin_path.read_text()))
-    manifest.verify_files(pin, asset, snapshot)
+    manifest.verify_asset(pin, asset)
     build.verify_snapshot(snapshot, asset)
 
 

@@ -17,12 +17,12 @@ import zlib
 import manifest
 
 BUILD = Path(__file__).resolve().parent / "build"
-FILES = ("catalog.pb.gz", "manifest.json", "standardebooks.pb.gz")
+FILES = ("catalog.pb.gz", "manifest.json", "standardebooks.pb")
 BRANCH = "automation/catalog-update"
 ROOT = f"repos/{manifest.REPO}"
 BOT = "morsebook-catalog-publication[bot]"
 PIN = Path("catalog/manifest.json")
-TRACKED = (str(PIN), "tools/catalog/standardebooks.pb.gz")
+TRACKED = (str(PIN), "tools/catalog/standardebooks.pb")
 
 
 def due(day):
@@ -59,7 +59,7 @@ def verify(directory, override):
     pin = manifest.validate(json.loads((directory / "manifest.json").read_text()))
     manifest.validate(json.loads(PIN.read_text()))
     asset = directory / "catalog.pb.gz"
-    manifest.verify_files(pin, asset, directory / "standardebooks.pb.gz")
+    manifest.verify_asset(pin, asset)
     hashes = {name: manifest.digest(directory / name) for name in FILES}
     decision = (directory / "decision.json").read_bytes()
     fingerprint = hashlib.sha256(json.dumps([hashes, override], sort_keys=True).encode() + decision).hexdigest()
@@ -71,7 +71,7 @@ def editions(asset):
     from morsebook.v1.book_pb2 import CatalogEntry, PROJECT_GUTENBERG
 
     result = {}
-    for entry in catalog.read_records(asset, CatalogEntry):
+    for entry in catalog.read_records(asset, CatalogEntry, compressed=True):
         for book in entry.editions:
             if book.source.type == PROJECT_GUTENBERG:
                 provider = "Gutenberg"
@@ -116,9 +116,9 @@ def validate_candidate(directory, baseline, override):
         (directory / name).unlink(missing_ok=True)
 
     asset = directory / "catalog.pb.gz"
-    snapshot = directory / "standardebooks.pb.gz"
+    snapshot = directory / "standardebooks.pb"
     current = manifest.validate(json.loads(PIN.read_text()))
-    manifest.verify_files(current, baseline, Path(TRACKED[1]))
+    manifest.verify_asset(current, baseline)
     verify_snapshot(Path(TRACKED[1]), baseline)
     verify_snapshot(snapshot, asset)
     summary = report(directory, editions(baseline), editions(asset), override)
@@ -212,8 +212,8 @@ def verify_pending(release, work, candidate, digest, snapshot):
     hashes = {name: manifest.digest(work / name) for name in FILES}
     if not valid_assets(assets, work, hashes):
         raise ValueError("Pending release asset integrity mismatch")
-    manifest.verify_files(pin, work / FILES[0], work / FILES[2])
-    if stream_digest(work / FILES[0]) == digest and stream_digest(work / FILES[2]) == snapshot:
+    manifest.verify_asset(pin, work / FILES[0])
+    if stream_digest(work / FILES[0]) == digest and manifest.digest(work / FILES[2]) == snapshot:
         return pin
     return None
 
@@ -221,7 +221,7 @@ def verify_pending(release, work, candidate, digest, snapshot):
 def matching_release(directory, work, candidate):
     current = tuple(map(int, json.loads(PIN.read_text())["version"].split(".")))
     digest = stream_digest(directory / FILES[0])
-    snapshot = stream_digest(directory / FILES[2])
+    snapshot = manifest.digest(directory / FILES[2])
     page = 1
     while True:
         releases = api(f"releases?per_page=100&page={page}")

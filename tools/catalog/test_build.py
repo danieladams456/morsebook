@@ -109,7 +109,7 @@ Waves","Marín, Alex; Doe, Jane",
         self.download.assert_called_once_with(A)
         build.publish(self.snapshot, gutenberg(self.csv), self.output)
         build.verify_snapshot(self.snapshot, self.output)
-        books = [b for e in catalog.read_records(self.output, build.CatalogEntry) for b in e.editions]
+        books = [b for e in catalog.read_records(self.output, build.CatalogEntry, compressed=True) for b in e.editions]
         self.assertEqual([(b.id, b.cover_art.thumbnail_webp) for b in books if b.HasField("cover_art")],
                          [(source.id, encoded)])
         source.ClearField("cover_art")
@@ -218,7 +218,7 @@ Waves","Marín, Alex; Doe, Jane",
         first = self.output.read_bytes()
         self.assertEqual(stats, dict(csv_rows=7, gutenberg=5, standard_ebooks=3, editions=8,
                                      groups=5, multi_edition_groups=2, compressed_bytes=len(first)))
-        entries = list(catalog.read_records(self.output, build.CatalogEntry))
+        entries = list(catalog.read_records(self.output, build.CatalogEntry, compressed=True))
         self.assertEqual(len(entries), 5)
         self.assertEqual(sum(len(e.editions) for e in entries), 8)
         mixed = next(e for e in entries if len(e.editions) == 3)
@@ -243,12 +243,12 @@ Waves","Marín, Alex; Doe, Jane",
         inputs = gutenberg(self.csv)
         baseline = self.snapshot.read_bytes()
         build.publish(self.snapshot, inputs, self.output)
-        entries = catalog.read_records(self.output, build.CatalogEntry)
+        entries = catalog.read_records(self.output, build.CatalogEntry, compressed=True)
         mixed = next(e for e in entries if len(e.editions) == 3)
         self.assertEqual([b.quality for b in mixed.editions], [60, 40, 40])
         with patch("grouping.book_quality", side_effect=lambda *, has_cover: 10 if has_cover else 90):
             build.publish(self.snapshot, inputs, self.output)
-        entries = catalog.read_records(self.output, build.CatalogEntry)
+        entries = catalog.read_records(self.output, build.CatalogEntry, compressed=True)
         mixed = next(e for e in entries if len(e.editions) == 3)
         self.assertEqual([b.id for b in mixed.editions], [books[0].id, "pg-4", books[1].id])
         self.assertEqual([b.quality for b in mixed.editions], [90, 90, 10])
@@ -262,7 +262,7 @@ Waves","Marín, Alex; Doe, Jane",
         for n, title in [(2, "Zulu"), (4, "Éclair"), (5, "Zoo"), (6, "ECLAIR"), (10, "Alpha")]:
             inputs[0][n].title = title
         build.publish(self.snapshot, inputs, self.output)
-        entries = catalog.read_records(self.output, build.CatalogEntry)
+        entries = catalog.read_records(self.output, build.CatalogEntry, compressed=True)
         self.assertEqual([e.editions[0].id for e in entries],
                          [book.id, "pg-10", "pg-4", "pg-6", "pg-5", "pg-2"])
 
@@ -308,13 +308,13 @@ Waves","Marín, Alex; Doe, Jane",
             source = catalog.parse_book(A, opf(A))
             catalog.write_records(self.snapshot, [source])
             build.publish(self.snapshot, gutenberg(self.csv), self.output)
-            entries = catalog.read_records(self.output, build.CatalogEntry)
+            entries = catalog.read_records(self.output, build.CatalogEntry, compressed=True)
             book = next(b for entry in entries for b in entry.editions if b.id == source.id)
             if field == "revision":
                 book.revision = ""
             else:
                 book.chapters.add()
-            catalog.write_records(self.output, [build.CatalogEntry(editions=[book])])
+            catalog.write_records(self.output, [build.CatalogEntry(editions=[book])], compressed=True)
             with self.assertRaisesRegex(ValueError, "Installed content"):
                 build.verify_snapshot(self.snapshot, self.output)
             catalog.write_records(self.snapshot, [book])
@@ -329,7 +329,7 @@ Waves","Marín, Alex; Doe, Jane",
             list(catalog.snapshot_books(self.snapshot))
 
     def test_offline_uses_baseline_or_explicit_snapshot_and_clears_stale_candidates(self):
-        explicit = self.data / "explicit.pb.gz"
+        explicit = self.data / "explicit.pb"
         custom = self.data / "custom.pb.gz"
         candidates = [self.output, build.BUILD / catalog.SNAPSHOT, build.BUILD / "manifest.json"]
         build.BUILD.mkdir()
@@ -456,7 +456,7 @@ Waves","Marín, Alex; Doe, Jane",
             scores = {b.id: b.quality for group in groups for b in group}
             if error == "Incorrect quality":
                 scores["pg-4"] += 1
-            catalog.write_records(self.output, [build.CatalogEntry(editions=g) for g in groups])
+            catalog.write_records(self.output, [build.CatalogEntry(editions=g) for g in groups], compressed=True)
             with self.assertRaisesRegex(ValueError, error):
                 build.verify_generated(self.output, scores)
 
@@ -527,7 +527,7 @@ Waves","Marín, Alex; Doe, Jane",
             self.assertEqual(pin["entries"], 5)
             self.assertEqual(pin["providers"], {"gutenberg": 5, "standardEbooks": 1})
             self.assertEqual(pin["compressedBytes"], len(first))
-            entries = catalog.read_records(self.output, build.CatalogEntry)
+            entries = catalog.read_records(self.output, build.CatalogEntry, compressed=True)
             self.assertTrue(all(b.HasField("quality") for e in entries for b in e.editions))
             snapshot = list(catalog.snapshot_books(build.BUILD / catalog.SNAPSHOT))
             self.assertTrue(all(b.HasField("has_cover") for b in snapshot))
@@ -548,7 +548,7 @@ Waves","Marín, Alex; Doe, Jane",
         cached = self.csv.read_bytes()
         args = ["build.py", "--offline", "--gutenberg", str(self.csv)]
 
-        def fail_write(path, records):
+        def fail_write(path, records, **kwargs):
             path.write_bytes(b"partial")
             raise OSError("disk full")
 

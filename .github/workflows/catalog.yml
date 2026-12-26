@@ -101,7 +101,7 @@ jobs:
             tools/catalog/build/catalog.pb.gz
             tools/catalog/build/decision.json
             tools/catalog/build/manifest.json
-            tools/catalog/build/standardebooks.pb.gz
+            tools/catalog/build/standardebooks.pb
 
   publish:
     needs: validate

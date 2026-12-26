@@ -31,7 +31,7 @@ def publish(snapshot, inputs, output):
     sources = [*pg.values(), *se]
     ordered = grouping.generate_groups(sources)
     scores = {book.id: grouping.book_quality(has_cover=book.has_cover) for book in sources}
-    catalog.write_records(output, (CatalogEntry(editions=group) for group in ordered))
+    catalog.write_records(output, (CatalogEntry(editions=group) for group in ordered), compressed=True)
     verify_generated(output, scores)
     return dict(csv_rows=len(pg) + len(excluded), gutenberg=len(pg), standard_ebooks=len(se),
                 editions=len(pg) + len(se), groups=len(ordered),
@@ -42,7 +42,7 @@ def publish(snapshot, inputs, output):
 def verify_generated(asset, scores):
     """Check generation policy on the encoded candidate, never against an older pin."""
     previous = None
-    for entry in catalog.read_records(asset, CatalogEntry):
+    for entry in catalog.read_records(asset, CatalogEntry, compressed=True):
         group = entry.editions
         if not group:
             raise ValueError("Empty catalog entry")
@@ -70,7 +70,7 @@ def provider_facts(book):
 
 def verify_snapshot(snapshot, asset):
     expected = {book.id: provider_facts(book) for book in catalog.snapshot_books(snapshot)}
-    for entry in catalog.read_records(asset, CatalogEntry):
+    for entry in catalog.read_records(asset, CatalogEntry, compressed=True):
         for book in entry.editions:
             catalog.validate_metadata(book)
             if book.source.type == catalog.STANDARD_EBOOKS and expected.pop(book.id, None) != provider_facts(book):
