@@ -786,7 +786,7 @@ class PlaybackTest {
         rejectCheckpoint = true
         player.seek(key, 5, requestId = 1)
         assertEquals(setOf(key), player.state.unsavedChapters)
-        assertEquals(ChapterPassage(key, text, WordRange(5, 6)), player.state.passage)
+        assertEquals(ChapterPassage(key, text, WordRange(5, 6), WordRange(0, 1)), player.state.passage)
         assertEquals(Phase.Paused, player.state.phase)
         assertEquals(0, opens)
         assertTrue(writes.isEmpty())
@@ -1193,6 +1193,364 @@ class PlaybackTest {
         assertEquals(Phase.Playing, player.state.phase)
         assertEquals(4, player.state.audibleWord)
         assertEquals(Triple("start", key, 4), writes.last())
+    }
+
+    @Test fun completedWordAdvancesAtMarkEndAcrossMultiWordAndPartialBuffers() {
+        // At 48 kHz, 20 WPM: 1 unit = 2880 frames.
+        // E = 1u (2880), gap 7u (20160) -> TTTT starts at 8u (23040), TTTT = 21u (60480),
+        // gap 7u (20160) -> A starts at 36u (103680), A = 5u (14400) -> EOF at 41u (118080).
+        text = "E TTTT A"
+        val e = WordRange(0, 1)
+        val tttt = WordRange(2, 6)
+        val a = WordRange(7, 8)
+        // Small buffer so TTTT spans multiple RenderQueue reads.
+        track.bufferSizeFrames = 16000
+        player.restore(PlaybackState(selected = key, settings = settings))
+        val session = player.play()
+        repeat(200) { player.tick(session) }
+        assertEquals(ChapterPassage(key, text, e, null), player.state.passage)
+
+        // Word 0 starts playing: audible but not yet completed.
+        track.head = 1
+        player.tick(session)
+        assertEquals(ChapterPassage(key, text, e, null), player.state.passage)
+        track.head = 2879
+        player.tick(session)
+        assertEquals(ChapterPassage(key, text, e, null), player.state.passage)
+
+        // Word 0 finishes its final mark: completedWord updates immediately while word stays E.
+        track.head = 2880
+        player.tick(session)
+        assertEquals(ChapterPassage(key, text, e, e), player.state.passage)
+
+        // End of inter-word gap: still E, completed E.
+        track.head = 23040
+        player.tick(session)
+        assertEquals(ChapterPassage(key, text, e, e), player.state.passage)
+
+        // Word 1 (TTTT) starts playing across partial buffers: word becomes TTTT, completedWord stays E.
+        track.head = 23041
+        player.tick(session)
+        assertEquals(ChapterPassage(key, text, tttt, e), player.state.passage)
+        track.head = 50000 // Mid-word across buffer boundaries.
+        player.tick(session)
+        assertEquals(ChapterPassage(key, text, tttt, e), player.state.passage)
+        track.head = 23040 + 60480 - 1
+        player.tick(session)
+        assertEquals(ChapterPassage(key, text, tttt, e), player.state.passage)
+
+        // Word 1 finishes its final mark.
+        track.head = 23040 + 60480
+        player.tick(session)
+        assertEquals(ChapterPassage(key, text, tttt, tttt), player.state.passage)
+
+        // Final word starts playing: concealed until final mark finishes.
+        track.head = 103681
+        player.tick(session)
+        assertEquals(ChapterPassage(key, text, a, tttt), player.state.passage)
+        track.head = 118079
+        player.tick(session)
+        assertEquals(ChapterPassage(key, text, a, tttt), player.state.passage)
+
+        // Final frame completes the final word and finishes the chapter, retaining completed passage.
+        track.head = 118080
+        player.tick(session)
+        assertEquals(Phase.Paused, player.state.phase)
+        assertTrue(key in player.state.readChapters)
+        assertNull(player.state.bookmarks[key])
+        assertEquals(ChapterPassage(key, text, a, a), player.state.passage)
+    }
+
+    @Test fun midWordPauseConcealsIncompleteWordAndResumeReplaysCleanly() {
+        // E(0..1) = 2880 frames, gap = 20160 -> TTTT(2..6) starts at 23040, frameCount = 60480 -> end at 83520.
+        // A(7..8) starts at 103680, frameCount = 14400.
+        text = "E TTTT A"
+        val e = WordRange(0, 1)
+        val tttt = WordRange(2, 6)
+        track.bufferSizeFrames = 120000
+        player.restore(PlaybackState(selected = key, settings = settings))
+        val session = player.play()
+        repeat(200) { player.tick(session) }
+
+        // Advance into TTTT mid-word (before its mark-end at 83520) and pause.
+        track.head = 40000
+        player.pause()
+        assertEquals(Phase.Paused, player.state.phase)
+        assertEquals(tttt.start, player.state.bookmarks[key])
+        assertEquals(ChapterPassage(key, text, tttt, e), player.state.passage)
+
+        // Resume replays TTTT from its first mark with completedWord still initialized to E.
+        val resumed = player.play()
+        repeat(200) { player.tick(resumed) }
+        assertEquals(ChapterPassage(key, text, tttt, e), player.state.passage)
+        track.head = 1
+        player.tick(resumed)
+        assertEquals(Phase.Playing, player.state.phase)
+        assertEquals(ChapterPassage(key, text, tttt, e), player.state.passage)
+        track.head = 60479
+        player.tick(resumed)
+        assertEquals(ChapterPassage(key, text, tttt, e), player.state.passage)
+        track.head = 60480
+        player.tick(resumed)
+        assertEquals(ChapterPassage(key, text, tttt, tttt), player.state.passage)
+
+        // Pausing during the 7-unit inter-word gap after TTTT finishes keeps existing bookmark semantics
+        // (bookmarks audibleWord = TTTT) and retains completedWord = TTTT while paused.
+        track.head = 60480 + 5000
+        player.pause()
+        assertEquals(Phase.Paused, player.state.phase)
+        assertEquals(tttt.start, player.state.bookmarks[key])
+        assertEquals(ChapterPassage(key, text, tttt, tttt), player.state.passage)
+
+        // Resuming from that bookmark replays TTTT with completedWord reset to E until TTTT completes again.
+        val resumedAgain = player.play()
+        repeat(200) { player.tick(resumedAgain) }
+        assertEquals(ChapterPassage(key, text, tttt, e), player.state.passage)
+        track.head = 1
+        player.tick(resumedAgain)
+        assertEquals(ChapterPassage(key, text, tttt, e), player.state.passage)
+        track.head = 60480
+        player.tick(resumedAgain)
+        assertEquals(ChapterPassage(key, text, tttt, tttt), player.state.passage)
+    }
+
+    @Test fun speedChangeMidBufferUpdatesMarkEndTimingAtomically() {
+        text = "E EE T"
+        val e = WordRange(0, 1)
+        val ee = WordRange(2, 4)
+        val t = WordRange(5, 6)
+        val original = SynthesisOptions(20, 600) // 2880 frames/unit
+        val faster = SynthesisOptions(40, 700)   // 1440 frames/unit
+        val old = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+            .read(original, ShortArray(100000))
+        val eeStart = old.wordPositions[1].frameOffset // 8 * 2880 = 23040
+
+        // Case 1: 0 frames of EE submitted when WPM changes -> EE and T re-render at 40 WPM.
+        player.restore(PlaybackState(selected = key, settings = original))
+        track.bufferSizeFrames = 100000
+        track.acceptThrough = eeStart
+        val s1 = player.play()
+        repeat(100) { player.tick(s1) }
+        track.head = 1
+        player.tick(s1)
+        player.changeSettings(faster)
+        track.acceptThrough = Int.MAX_VALUE
+        repeat(110) { player.tick(s1) }
+
+        // E still finishes at 20 WPM (2880).
+        track.head = 2879
+        player.tick(s1)
+        assertEquals(ChapterPassage(key, text, e, null), player.state.passage)
+        track.head = 2880
+        player.tick(s1)
+        assertEquals(ChapterPassage(key, text, e, e), player.state.passage)
+
+        // EE (5 units) finishes at 40 WPM (5 * 1440 = 7200 frames after eeStart).
+        val eeEndFast = eeStart + 5 * 1440
+        track.head = eeEndFast - 1
+        player.tick(s1)
+        assertEquals(ChapterPassage(key, text, ee, e), player.state.passage)
+        track.head = eeEndFast
+        player.tick(s1)
+        assertEquals(ChapterPassage(key, text, ee, ee), player.state.passage)
+
+        // T (3 units) starts after 7-unit gap at 40 WPM and finishes at 40 WPM.
+        val tStartFast = eeEndFast + 7 * 1440
+        val tEndFast = tStartFast + 3 * 1440
+        track.head = tEndFast - 1
+        player.tick(s1)
+        assertEquals(ChapterPassage(key, text, t, ee), player.state.passage)
+        track.head = tEndFast
+        player.tick(s1)
+        assertEquals(Phase.Paused, player.state.phase)
+        assertEquals(ChapterPassage(key, text, t, t), player.state.passage)
+
+        // Case 2: 1 frame of EE already submitted -> EE keeps 20 WPM mark-end, T uses 40 WPM mark-end.
+        player.restore(PlaybackState(selected = key, settings = original))
+        track.bufferSizeFrames = 100000
+        track.acceptThrough = eeStart + 1
+        val s2 = player.play()
+        repeat(100) { player.tick(s2) }
+        track.head = 1
+        player.tick(s2)
+        player.changeSettings(faster)
+        track.acceptThrough = Int.MAX_VALUE
+        repeat(110) { player.tick(s2) }
+
+        val eeEndSlow = eeStart + 5 * 2880
+        track.head = eeEndSlow - 1
+        player.tick(s2)
+        assertEquals(ChapterPassage(key, text, ee, e), player.state.passage)
+        track.head = eeEndSlow
+        player.tick(s2)
+        assertEquals(ChapterPassage(key, text, ee, ee), player.state.passage)
+
+        val tStartAfterSlowEe = eeEndSlow + 7 * 2880
+        val tEndAfterSlowEe = tStartAfterSlowEe + 3 * 1440
+        track.head = tEndAfterSlowEe - 1
+        player.tick(s2)
+        assertEquals(ChapterPassage(key, text, t, ee), player.state.passage)
+        track.head = tEndAfterSlowEe
+        player.tick(s2)
+        assertEquals(Phase.Paused, player.state.phase)
+        assertEquals(ChapterPassage(key, text, t, t), player.state.passage)
+    }
+
+    @Test fun seekSeekByPreviewAndBookmarkRestoreInitializeCompletedWordToPrecedingWord() {
+        text = "😀 ! Alpha Beta Gamma"
+        val alpha = WordRange(text.indexOf("Alpha"), text.indexOf("Alpha") + 5)
+        val beta = WordRange(text.indexOf("Beta"), text.indexOf("Beta") + 4)
+        val gamma = WordRange(text.indexOf("Gamma"), text.indexOf("Gamma") + 5)
+        player.restore(PlaybackState(selected = key, settings = settings))
+
+        // preview() sets completedWord to preceding word (or null for first playable word even after leading emoji).
+        assertEquals(ChapterPassage(key, text, alpha, null), player.preview(key, 0))
+        assertEquals(ChapterPassage(key, text, alpha, null), player.preview(key, alpha.start + 2))
+        assertEquals(ChapterPassage(key, text, beta, alpha), player.preview(key, beta.start))
+        assertEquals(ChapterPassage(key, text, gamma, beta), player.preview(key, gamma.start + 1))
+
+        // Paused seek resets completedWord consistently.
+        player.seek(key, gamma.start)
+        assertEquals(ChapterPassage(key, text, gamma, beta), player.state.passage)
+        player.seek(key, alpha.start)
+        assertEquals(ChapterPassage(key, text, alpha, null), player.state.passage)
+
+        // Paused seekBy resets completedWord consistently.
+        player.seekBy(60.seconds) // Clamp to Gamma.
+        assertEquals(ChapterPassage(key, text, gamma, beta), player.state.passage)
+        player.seekBy((-60).seconds) // Clamp to Alpha.
+        assertEquals(ChapterPassage(key, text, alpha, null), player.state.passage)
+
+        // Playing seek backward and forward resets completedWord and conceals sought word until completed.
+        val session = player.play()
+        repeat(100) { player.tick(session) }
+        track.head = 1
+        player.tick(session)
+        assertEquals(ChapterPassage(key, text, alpha, null), player.state.passage)
+
+        // Preview during active playback does not disturb stream state.
+        assertEquals(ChapterPassage(key, text, gamma, beta), player.preview(key, gamma.start))
+
+        val soughtBeta = player.seek(key, beta.start)
+        assertEquals(ChapterPassage(key, text, beta, alpha), player.state.passage)
+        repeat(200) { player.tick(soughtBeta) }
+        val betaFrames = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ, beta.start))
+            .read(settings, ShortArray(1)).wordPositions.single().frameCount
+        track.head = betaFrames - 1
+        player.tick(soughtBeta)
+        assertEquals(ChapterPassage(key, text, beta, alpha), player.state.passage)
+        track.head = betaFrames
+        player.tick(soughtBeta)
+        assertEquals(ChapterPassage(key, text, beta, beta), player.state.passage)
+
+        // Playing seekBy backward to Alpha resets completedWord to null.
+        val soughtAlpha = player.seekBy((-60).seconds)
+        assertEquals(ChapterPassage(key, text, alpha, null), player.state.passage)
+        repeat(200) { player.tick(soughtAlpha) }
+        track.head = 1
+        player.tick(soughtAlpha)
+        assertEquals(ChapterPassage(key, text, alpha, null), player.state.passage)
+        player.pause()
+
+        // Cold bookmark restore initializes completedWord to preceding word on play.
+        player.restore(PlaybackState(selected = key, bookmarks = mapOf(key to gamma.start), settings = settings))
+        val restored = player.play()
+        repeat(200) { player.tick(restored) }
+        assertEquals(ChapterPassage(key, text, gamma, beta), player.state.passage)
+        track.head = 1
+        player.tick(restored)
+        assertEquals(ChapterPassage(key, text, gamma, beta), player.state.passage)
+    }
+
+    @Test fun chapterCompletionWithFractionalUnitsRetainsPassageAndResetsOnReplayOrExplicitStatusEdit() {
+        // Fractional unitSamples: 23 WPM at 48 kHz -> 2504.3478... frames/unit.
+        text = "E T"
+        val e = WordRange(0, 1)
+        val t = WordRange(2, 3)
+        val fractional = SynthesisOptions(23, 600)
+        val totalFrames = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+            .read(fractional, ShortArray(100000)).framesWritten
+
+        player.restore(PlaybackState(selected = key, settings = fractional))
+        val session = player.play()
+        repeat(100) { player.tick(session) }
+        track.head = totalFrames
+        player.tick(session)
+
+        // No successor: chapter completes, marked read, bookmark cleared, completed passage retained.
+        assertEquals(Phase.Paused, player.state.phase)
+        assertTrue(key in player.state.readChapters)
+        assertNull(player.state.bookmarks[key])
+        assertEquals(ChapterPassage(key, text, t, t), player.state.passage)
+
+        // Replaying from finished state starts cleanly at word 0 with completedWord = null.
+        val replay = player.play()
+        repeat(100) { player.tick(replay) }
+        assertEquals(ChapterPassage(key, text, e, null), player.state.passage)
+        track.head = 1
+        player.tick(replay)
+        assertEquals(ChapterPassage(key, text, e, null), player.state.passage)
+
+        // Pausing right at EOF also completes chapter and retains the completed passage.
+        track.head = totalFrames
+        player.pause()
+        assertEquals(Phase.Paused, player.state.phase)
+        assertTrue(key in player.state.readChapters)
+        assertEquals(ChapterPassage(key, text, t, t), player.state.passage)
+
+        // Explicit mark unread/read clears passage so UI falls back to preview(..., 0) with completedWord = null.
+        player.setRead(key, false)
+        assertNull(player.state.passage)
+        assertEquals(ChapterPassage(key, text, e, null), player.preview(key, 0))
+
+        // Finish again and verify paused restart clears retained completed passage without bookmarking.
+        val again = player.play()
+        repeat(100) { player.tick(again) }
+        track.head = totalFrames
+        player.tick(again)
+        assertEquals(ChapterPassage(key, text, t, t), player.state.passage)
+        player.restart()
+        assertNull(player.state.passage)
+        assertNull(player.state.bookmarks[key])
+        assertTrue(key in player.state.readChapters)
+
+        // Finish once more and verify paused seekBy backward to first word also clears retained completed passage.
+        val third = player.play()
+        repeat(100) { player.tick(third) }
+        track.head = totalFrames
+        player.tick(third)
+        assertEquals(ChapterPassage(key, text, t, t), player.state.passage)
+        player.seekBy((-10).seconds)
+        assertNull(player.state.passage)
+        assertNull(player.state.bookmarks[key])
+        assertTrue(key in player.state.readChapters)
+
+        // Finish again and verify re-selecting the read chapter clears the retained completed passage
+        // so reopening it from the Book screen starts at the top (preview at offset 0).
+        val fourth = player.play()
+        repeat(100) { player.tick(fourth) }
+        track.head = totalFrames
+        player.tick(fourth)
+        assertEquals(ChapterPassage(key, text, t, t), player.state.passage)
+        player.select(key)
+        assertNull(player.state.passage)
+        assertNull(player.state.bookmarks[key])
+        assertTrue(key in player.state.readChapters)
+        assertEquals(ChapterPassage(key, text, e, null), player.preview(key, 0))
+    }
+
+    @Test fun chapterCompletionWithSuccessorAdvancesToSuccessorAndResetsCompletedWord() {
+        restoreBook() // destination has bookmark at 5 ("E 😀 E T" -> word 1, preceded by word 0 at 0..1).
+        val frames = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+            .read(settings, ShortArray(100000)).framesWritten
+        val session = player.play()
+        repeat(100) { player.tick(session) }
+        track.head = frames
+        val next = player.tick(session)
+        assertEquals(destination, player.state.selected)
+        assertNull(player.state.passage)
+        repeat(100) { player.tick(next) }
+        assertEquals(ChapterPassage(destination, text, WordRange(5, 6), WordRange(0, 1)), player.state.passage)
     }
 
     private class FakeOutput : PcmOutput {

@@ -28,9 +28,19 @@ data class SynthesisOptions(val wpm: Int, val toneHz: Int) {
 
 /** A word's range in original UTF-16 offsets, including straight or curly apostrophes between ASCII letters.
  * The range starts at the first character and ends just past the last. [frameOffset] marks
- * its first frame relative to this read, independent of the destination slice.
+ * its first frame relative to this read, independent of the destination slice. [frameCount]
+ * is the number of frames from the word's first mark through its final mark (including
+ * intra-character and inter-character gaps, excluding any trailing inter-word gap), and may
+ * extend past [ReadResult.framesWritten] when a word spans multiple reads. For fractional
+ * unit sample lengths, [frameCount] rounds down (`floor`) so it never exceeds the actual
+ * synthesized frames (exact for integer unit sample lengths, at most 1 frame early otherwise).
  */
-data class WordPosition(val sourceStart: Int, val sourceEndExclusive: Int, val frameOffset: Int)
+data class WordPosition(
+    val sourceStart: Int,
+    val sourceEndExclusive: Int,
+    val frameOffset: Int,
+    val frameCount: Int
+)
 
 data class ReadResult(val framesWritten: Int, val wordPositions: List<WordPosition>)
 
@@ -41,6 +51,11 @@ interface MorsePcmStream {
     companion object {
         fun open(options: StreamOptions): MorsePcmStream = createMorsePcmStream(options)
     }
+
+    /** Resolve [sourceOffset] as in [StreamOptions] and [seekToWord] without mutating playback state.
+     * Requires `sourceOffset >= 0`. Returns null if the text has no playable words.
+     */
+    fun wordAt(sourceOffset: Int): SourceRange?
 
     /** Resolve [sourceOffset] as in [StreamOptions] and begin the next read at that word's first mark.
      * Works during playback and after EOF. Returns null if the text has no playable words.
