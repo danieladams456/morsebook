@@ -59,7 +59,8 @@ internal class PlaybackMedia(
             else key?.book?.let(lookupBook)
         val chapter = book?.chapters?.firstOrNull { it.id == key?.chapter }
         val title = chapter?.title ?: context.applicationInfo.loadLabel(context.packageManager).toString()
-        val artist = book?.title
+        val album = book?.title
+        val artist = formatMediaArtist(book)
         val active = phase != Phase.Paused
         val icon = if (active) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
         val label = if (active) "Pause" else "Play"
@@ -68,7 +69,8 @@ internal class PlaybackMedia(
             else PendingIntent.getForegroundService(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
         session.setMetadata(MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, title)
-            .putString(MediaMetadata.METADATA_KEY_ARTIST, artist).build())
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+            .putString(MediaMetadata.METADATA_KEY_ALBUM, album).build())
         session.setPlaybackState(SystemState.Builder()
             .setActions(SystemState.ACTION_PLAY or SystemState.ACTION_PAUSE or SystemState.ACTION_PLAY_PAUSE)
             .setState(if (active) SystemState.STATE_PLAYING else SystemState.STATE_PAUSED,
@@ -86,4 +88,10 @@ internal class PlaybackMedia(
         const val PAUSE = "morsebook.pause"
         private const val CHANNEL = "playback"
     }
+}
+
+internal fun formatMediaArtist(book: Book?): String? {
+    if (book == null) return null
+    val author = book.compactAuthors
+    return if (author.isNotBlank()) "${book.title} · $author" else book.title
 }

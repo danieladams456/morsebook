@@ -57,8 +57,9 @@ disappearing URLs. CI needs no GitHub credentials.
 The online modes download the [Gutenberg CSV](https://www.gutenberg.org/cache/epub/feeds/pg_catalog.csv.gz)
 to `build/gutenberg/pg_catalog.csv.gz`. Use `--gutenberg FILE` to
 change that cache location. Offline mode reads it without updating it.
-Only English Text records qualify. Python splits author and subject credits
-on semicolons, collapses whitespace, applies the [#55 rules](../../app/library-decisions.md#edition-grouping-study-55)
+Only English Text records qualify. Python normalizes Gutenberg LCNAF author
+credits and splits raw CSV titles/subtitles in `gutenberg_splitting.py`, splits
+subjects on semicolons, applies the [#55 rules](../../app/library-decisions.md#edition-grouping-study-55)
 and emits a gzip stream of length-delimited `CatalogEntry` messages. Each
 entry contains every matching `Book` in non-increasing quality order.
 Provider, URL and numeric ID break ties. The builder sorts entries by the
@@ -107,7 +108,7 @@ python tools/catalog/verify_pin.py catalog/build/generated/offlineCatalog/catalo
 | Gate | Responsibility |
 | --- | --- |
 | Gradle resolution | Validate the v1 manifest, stage the selected release and check compressed length and SHA-256. Python and Gradle require counts and byte length in 1–2,147,483,647. |
-| Python in PR CI and release validation | Require one complete gzip member for `catalog.pb.gz` with no trailing bytes. Match the exact Standard Ebooks ID set, provider, canonical URL, title, ordered author and subject lists, and thumbnail bytes. Reject duplicate Standard Ebooks IDs and installed fields. |
+| Python in PR CI and release validation | Require one complete gzip member for `catalog.pb.gz` with no trailing bytes. Match the exact Standard Ebooks ID set, provider, canonical URL, title, subtitle, ordered author and subject lists, and thumbnail bytes. Reject duplicate Standard Ebooks IDs and installed fields. |
 | Python generation | Read the encoded candidate back and compare scores with the builder inputs. Verify every edition and result tie-break using the producer sort keys. |
 | Kotlin reader and audit | Decode complete frames and reject empty entries and installed fields. The audit checks that edition IDs are unique across both providers and verifies supported identities, counts and non-increasing scores. Run the named search and preference examples separately. |
 | Android packaging | Check the exact compressed bytes in APKs and bundles against the pin. APKs must store the asset without recompression. |
@@ -310,8 +311,9 @@ URL order. Each record contains
 
 - an ID of `se-` followed by the first 32 hex digits of the canonical URL's
   SHA-256 digest, suitable for the app's filesystem-safe ID rules
-- the first Dublin Core title, ordered creators as authors, and subjects.
-  Missing authors or subjects produce empty lists and are counted in the log
+- the main Dublin Core title (plus optional `title-type="subtitle"` subtitle),
+  ordered creators as authors, and subjects. Missing authors or subjects produce
+  empty lists and are counted in the log
 - a single source with the STANDARD_EBOOKS provider and canonical URL
 - `has_cover`, true when a manifest item declares `cover-image`
 - optional `cover_art.thumbnail_webp` in publisher snapshots, copied to the

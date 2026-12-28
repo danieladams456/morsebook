@@ -61,11 +61,28 @@ class CatalogTest(unittest.TestCase):
             <dc:source>https://www.gutenberg.org/ebooks/2</dc:source>""")
         book = catalog.parse_book(A, raw)
         self.assertEqual(book.title, "The Book")
+        self.assertFalse(book.HasField("subtitle"))
         self.assertEqual(list(book.authors), ["A. Writer", "B. Writer"])
         self.assertEqual(list(book.subjects), ["Fiction"])
         self.assertRegex(book.id, r"^se-[0-9a-f]{32}$")
         self.assertEqual(book.source.type, catalog.STANDARD_EBOOKS)
         self.assertEqual(book.source.external_id, catalog.BASE + A)
+
+    def test_canonical_opf_title_and_subtitle(self):
+        raw = f"""<package xmlns="http://www.idpf.org/2007/opf"
+                       xmlns:dc="http://purl.org/dc/elements/1.1/">
+            <metadata>
+                <dc:identifier>{catalog.BASE}{A}</dc:identifier>
+                <dc:title id="fulltitle">Frankenstein, or the Modern Prometheus</dc:title>
+                <meta property="title-type" refines="#fulltitle">expanded</meta>
+                <dc:title id="title">Frankenstein</dc:title>
+                <meta property="title-type" refines="#title">main</meta>
+                <dc:title id="subtitle">Or, the Modern Prometheus</dc:title>
+                <meta property="title-type" refines="#subtitle">subtitle</meta>
+            </metadata></package>""".encode()
+        book = catalog.parse_book(A, raw)
+        self.assertEqual(book.title, "Frankenstein")
+        self.assertEqual(book.subtitle, "Or, the Modern Prometheus")
 
     def test_incremental_and_offline(self):
         self.refresh(B)

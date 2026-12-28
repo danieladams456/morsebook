@@ -216,7 +216,7 @@ internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open:
                         items(model.results.take(100), key = { it.id }) { book ->
                             ListItem(headlineContent = { Text(book.title) },
                                 leadingContent = coverThumbnail(book.metadata.coverArt),
-                                supportingContent = { Text(book.authors.ifBlank { "Unknown author" }) },
+                                supportingContent = { Text(book.compactAuthors.ifBlank { "Unknown author" }) },
                                 modifier = Modifier.clickable { model.select(book) })
                             HorizontalDivider()
                         }
@@ -225,6 +225,9 @@ internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open:
                 }
             } else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(entry.title, style = MaterialTheme.typography.titleLarge)
+                if (entry.subtitle.isNotBlank()) {
+                    Text(entry.subtitle, style = MaterialTheme.typography.titleSmall)
+                }
                 Text(entry.authors.ifBlank { "Unknown author" })
                 Text(entry.providerName + entry.number?.let { " · eBook #$it" }.orEmpty())
                 if (entry.subjects.isNotBlank()) Text(entry.subjects)

@@ -66,12 +66,33 @@ def parse_book(slug, xml):
         nodes = metadata.findall("{http://purl.org/dc/elements/1.1/}" + tag)
         return [" ".join(n.text.split()) for n in nodes if n.text and n.text.strip()]
 
+    def parse_titles():
+        nodes = metadata.findall("{http://purl.org/dc/elements/1.1/}title")
+        types = {}
+        for meta in metadata.findall("{http://www.idpf.org/2007/opf}meta"):
+            if meta.get("property") == "title-type":
+                ref = (meta.get("refines") or "").lstrip("#")
+                if ref and meta.text:
+                    types[ref] = meta.text.strip()
+        entries = [
+            (" ".join(node.text.split()), types.get(node.get("id", "")))
+            for node in nodes
+            if node.text and node.text.strip()
+        ]
+        if not entries:
+            return "", ""
+        main = next((text for text, kind in entries if kind == "main"), entries[0][0])
+        subtitle = next((text for text, kind in entries if kind == "subtitle"), "")
+        return main, subtitle
+
     url = BASE + slug
-    titles = values("title")
-    if values("identifier") != [url] or not titles:
+    title, subtitle = parse_titles()
+    if values("identifier") != [url] or not title:
         raise ValueError(f"Invalid identifier or title for {slug}: {values('identifier')}")
-    book = SourceEdition(id=edition_id(url), title=titles[0],
+    book = SourceEdition(id=edition_id(url), title=title,
                          authors=values("creator"), subjects=values("subject"))
+    if subtitle:
+        book.subtitle = subtitle
     book.source.type = STANDARD_EBOOKS
     book.source.external_id = url
     items = package.findall("{http://www.idpf.org/2007/opf}manifest/{http://www.idpf.org/2007/opf}item")

@@ -20,6 +20,8 @@ message Book {
   // Absent when the provider's text revision is unknown.
   string revision = 8;
   CoverArt cover_art = 9;
+  // Absent when the edition has no distinct subtitle.
+  string subtitle = 10;
 }
 
 export message CoverArt {

@@ -3,6 +3,7 @@
 import csv
 import gzip
 
+from gutenberg_splitting import normalize_authors, split_title
 from morsebook.v1.book_pb2 import PROJECT_GUTENBERG
 from morsebook.v1.snapshot_pb2 import SourceEdition
 
@@ -22,11 +23,14 @@ def gutenberg(path):
             if row["Type"] != "Text" or "en" not in map(str.strip, row["Language"].split(";")):
                 excluded.add(number)
                 continue
-            title = " ".join(row["Title"].split())
+            title, subtitle = split_title(row["Title"])
             if number <= 0 or not title:
                 raise ValueError(f"Invalid Gutenberg record {number}")
-            book = SourceEdition(id=f"pg-{number}", title=title, authors=credits(row["Authors"]),
+            book = SourceEdition(id=f"pg-{number}", title=title,
+                                 authors=normalize_authors(credits(row["Authors"])),
                                  subjects=credits(row["Subjects"]))
+            if subtitle:
+                book.subtitle = subtitle
             book.source.type = PROJECT_GUTENBERG
             book.source.external_id = str(number)
             books[number] = book

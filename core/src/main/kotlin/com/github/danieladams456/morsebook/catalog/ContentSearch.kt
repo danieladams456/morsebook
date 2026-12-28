@@ -30,7 +30,9 @@ sealed interface CatalogSelection {
     val metadata: Book
     val id get() = metadata.id
     val title get() = metadata.title
-    val authors get() = metadata.authorsList.joinToString("; ")
+    val subtitle get() = metadata.subtitle
+    val authors get() = formatAuthors(metadata.authorsList)
+    val compactAuthors get() = formatAuthorsCompact(metadata.authorsList)
     val subjects get() = metadata.subjectsList.joinToString("; ")
     val number get() = metadata.gutenbergNumber()
 }
@@ -80,7 +82,17 @@ private class CatalogSearch(input: InputStream, inspect: (List<Book>) -> Unit) :
             }
             inspect(editions)
             val selected = editions.firstOrNull { it.isSupportedEdition() } ?: return@mapNotNull null
-            val terms = "${selected.title} ${selected.authorsList.joinToString(" ")}"
+            val terms = buildString {
+                append(selected.title)
+                if (selected.subtitle.isNotBlank()) {
+                    append(' ')
+                    append(selected.subtitle)
+                }
+                for (author in selected.authorsList) {
+                    append(' ')
+                    append(author)
+                }
+            }
             Entry(CatalogBook(selected, editions), fold(terms))
         }.toList()
     }

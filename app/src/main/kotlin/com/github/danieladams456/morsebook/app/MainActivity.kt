@@ -157,6 +157,14 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
                     }
                 }
             }
+            if (book != null && chapter == null) {
+                if (book.subtitle.isNotBlank()) {
+                    Text(book.subtitle, style = MaterialTheme.typography.titleSmall)
+                }
+                if (book.authors.isNotBlank()) {
+                    Text(book.authors, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 8.dp))
+                }
+            }
             if (playbackState.historyStatus == HistoryStatus.Unavailable) {
                 Text("Reading history unavailable", style = MaterialTheme.typography.bodySmall)
             }
@@ -253,6 +261,7 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
                     }
                     items(books, key = { it.id }) { item ->
                         BrowseRow(item.title, playbackState.lastPlayed?.book == item.id,
+                            supportingText = item.compactAuthors.takeIf { it.isNotBlank() },
                             leadingContent = coverThumbnail(item.metadata.coverArt)) { bookId = item.id }
                         HorizontalDivider()
                     }
@@ -311,6 +320,7 @@ private fun DeleteBookAction(id: String, title: String, deleteBook: suspend (Str
 
 @Composable
 private fun BrowseRow(title: String, lastPlayed: Boolean, progress: Float? = null, read: Boolean = false,
+                      supportingText: String? = null,
                       leadingContent: (@Composable () -> Unit)? = null,
                       onLongClick: (() -> Unit)? = null, open: () -> Unit) {
     ListItem(
@@ -325,6 +335,7 @@ private fun BrowseRow(title: String, lastPlayed: Boolean, progress: Float? = nul
                     drawStopIndicator = {}
                 )
             })
+            !supportingText.isNullOrBlank() -> ({ Text(supportingText) })
             else -> null
         },
         trailingContent = if (lastPlayed) ({
