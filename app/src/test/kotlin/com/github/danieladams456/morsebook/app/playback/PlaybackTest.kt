@@ -1159,6 +1159,42 @@ class PlaybackTest {
         assertEquals(Triple("start", key, 6), writes.last())
     }
 
+    @Test fun seekByDuringStartingAfterFailedCompletionSaveAnchorsAtBookmark() {
+        // 10 "E " words (offsets 0, 2, ..., 18; each 8 units = 480ms at 20 WPM).
+        text = "E ".repeat(10)
+        player.restore(PlaybackState(selected = key, settings = settings))
+        val session = player.play()
+        repeat(250) { player.tick(session) }
+        val totalFrames = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+            .read(settings, ShortArray(300_000)).framesWritten
+        // Reach final frame with rejected completion save: passage stays at last word (18) while bookmark stays at 0.
+        rejectRead = true
+        track.head = totalFrames
+        player.tick(session)
+        assertEquals(Phase.Paused, player.state.phase)
+        assertEquals(StartupError.CompletionSaveFailed, player.state.startupError)
+        assertEquals(0, player.state.bookmarks[key])
+        assertEquals(18, player.state.audibleWord)
+
+        // Reopen playback (Phase.Starting) and seek forward 960ms (+2 words) before first tick:
+        // must anchor at bookmark 0 (0 -> 4), not stale last word 18.
+        rejectRead = false
+        val restarted = player.play()
+        assertEquals(Phase.Starting, player.state.phase)
+        val sought = player.seekBy(960.milliseconds)
+        assertEquals(Phase.Starting, player.state.phase)
+        assertEquals(4, player.state.bookmarks[key])
+        assertEquals(4, player.state.audibleWord)
+        player.tick(restarted)
+        assertTrue(track.accepted.isEmpty())
+        player.tick(sought)
+        track.head = 1
+        player.tick(sought)
+        assertEquals(Phase.Playing, player.state.phase)
+        assertEquals(4, player.state.audibleWord)
+        assertEquals(Triple("start", key, 4), writes.last())
+    }
+
     private class FakeOutput : PcmOutput {
         override var bufferSizeFrames = 24000
         var rejectWrites = false

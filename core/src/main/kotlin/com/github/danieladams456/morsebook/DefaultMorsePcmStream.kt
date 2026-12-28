@@ -1,15 +1,17 @@
 package com.github.danieladams456.morsebook
 
+import java.math.BigInteger
 import kotlin.math.PI
 import kotlin.math.cos
-import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.time.Duration
-import kotlin.time.DurationUnit
 
 @JvmSynthetic
 internal fun createMorsePcmStream(options: StreamOptions): MorsePcmStream = DefaultMorsePcmStream(options)
+
+private val NANOS_PER_SECOND = BigInteger.valueOf(1_000_000_000L)
+private val NANOS_PER_WPM_UNIT = BigInteger.valueOf(1_200_000_000L)
 
 private val codes = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".toList().zip(
     ".- -... -.-. -.. . ..-. --. .... .. .--- -.- .-.. -- -. --- .--. --.- .-. ... - ..- ...- .-- -..- -.-- --.. ----- .---- ..--- ...-- ....- ..... -.... --... ---.. ----.".split(' ')
@@ -111,14 +113,25 @@ private class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
         val targetIndex = when {
             offset.isInfinite() -> if (offset.isNegative()) 0 else words.lastIndex
             else -> {
-                val currentUnits = segmentStartUnit + if (duration > 0) segmentUnits * (position.toDouble() / duration) else 0.0
-                val targetUnits = currentUnits + offset.toDouble(DurationUnit.MILLISECONDS) * wpm / 1200.0
-                when {
-                    targetUnits <= 0.0 -> 0
-                    targetUnits >= wordStartUnits.last().toDouble() -> words.lastIndex
-                    else -> {
-                        val floorUnits = floor(targetUnits).toLong()
-                        val index = wordStartUnits.binarySearch(floorUnits)
+                val denomFrames = BigInteger.valueOf(if (duration > 0) duration.toLong() else 1L)
+                val posFrames = if (duration > 0) position.toLong() else 0L
+                val currentNum = BigInteger.valueOf(segmentStartUnit).multiply(denomFrames)
+                    .add(BigInteger.valueOf(segmentUnits.toLong() * posFrames))
+                val offsetNanos = offset.toComponents { seconds, nanoseconds ->
+                    BigInteger.valueOf(seconds).multiply(NANOS_PER_SECOND)
+                        .add(BigInteger.valueOf(nanoseconds.toLong()))
+                }
+                val num = currentNum.multiply(NANOS_PER_WPM_UNIT)
+                    .add(offsetNanos.multiply(BigInteger.valueOf(wpm.toLong())).multiply(denomFrames))
+                if (num <= BigInteger.ZERO) {
+                    0
+                } else {
+                    val floorUnits = num.divide(denomFrames.multiply(NANOS_PER_WPM_UNIT))
+                    val lastStart = BigInteger.valueOf(wordStartUnits.last())
+                    if (floorUnits >= lastStart) {
+                        words.lastIndex
+                    } else {
+                        val index = wordStartUnits.binarySearch(floorUnits.longValueExact())
                         if (index >= 0) index else (-index - 2).coerceAtLeast(0)
                     }
                 }

@@ -2,6 +2,7 @@ package com.github.danieladams456.morsebook
 
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
 class CoreChecks {
@@ -292,5 +293,18 @@ class CoreChecks {
         check(stream.seekByDuration((-1800).milliseconds, 20) == first)
         val afterEof = stream.read(options, ShortArray(unit))
         check(afterEof == ReadResult(unit, listOf(WordPosition(0, 1, 0))))
+    }
+
+    @org.junit.Test
+    fun seekByDurationPreservesExactWordBoundariesAfterPartialReads() {
+        // At 8 kHz and 40 WPM, 1 unit = 240 frames = 30 ms; word 2 starts at 8 units = 240 ms.
+        // Reading 1,008 frames advances 126 ms (4.2 units = 1 + 7 * 768 / 1680).
+        val exact = MorsePcmStream.open(StreamOptions("E E", 8000))
+        check(exact.read(SynthesisOptions(40, DEFAULT_TONE_HZ), ShortArray(1008)).framesWritten == 1008)
+        check(exact.seekByDuration(114.milliseconds, 40) == SourceRange(2, 3))
+
+        val justBefore = MorsePcmStream.open(StreamOptions("E E", 8000))
+        check(justBefore.read(SynthesisOptions(40, DEFAULT_TONE_HZ), ShortArray(1008)).framesWritten == 1008)
+        check(justBefore.seekByDuration(113_999_999.nanoseconds, 40) == SourceRange(0, 1))
     }
 }

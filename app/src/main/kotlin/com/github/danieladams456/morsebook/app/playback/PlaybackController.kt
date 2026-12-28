@@ -290,8 +290,10 @@ class PlaybackController(
                 track?.start()
                 return generation
             }
-            val anchor = if (track != null) state.audibleWord ?: state.bookmarks[chapter] ?: 0
-                else state.bookmarks[chapter] ?: 0
+            val anchor = if (track != null && state.phase == Phase.Playing)
+                state.audibleWord ?: state.bookmarks[chapter] ?: 0
+            else
+                state.bookmarks[chapter] ?: 0
             stream.pcm.seekToWord(anchor)
             val word = checkNotNull(stream.pcm.seekByDuration(offset, state.settings.wpm)).wordRange()
             if (track == null && chapter !in state.bookmarks && word.start == first) {
