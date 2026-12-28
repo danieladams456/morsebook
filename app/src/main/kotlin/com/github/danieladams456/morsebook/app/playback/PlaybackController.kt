@@ -23,6 +23,8 @@ data class ChapterPassage(
 enum class StartupError { FocusDenied, PlaybackFailed, CompletionSaveFailed }
 enum class HistoryStatus { Loading, Loaded, Unavailable }
 enum class Phase { Paused, Starting, Playing }
+enum class PlaybackTextMode { FullText, CompletedWords, Hidden }
+val DEFAULT_TEXT_MODE = PlaybackTextMode.FullText
 data class ReadingSnapshot(
     val lastPlayed: ChapterKey? = null,
     val bookmarks: Map<ChapterKey, Int> = emptyMap(),
@@ -46,6 +48,7 @@ data class PlaybackState(
     val readChapters: Set<ChapterKey> = emptySet(),
     val historyStatus: HistoryStatus = HistoryStatus.Loaded,
     val settings: SynthesisOptions = SynthesisOptions(DEFAULT_WPM, DEFAULT_TONE_HZ),
+    val textMode: PlaybackTextMode = DEFAULT_TEXT_MODE,
     val completedSeekId: Long = 0
 ) {
     val audibleWord: Int? get() = passage?.word?.start
@@ -108,8 +111,12 @@ class PlaybackController(
     private var queue: RenderQueue? = null
     private var activeStream: ChapterStream? = null
 
-    fun restore(history: ReadingSnapshot, settings: SynthesisOptions = state.settings) {
-        restore(history.playbackState().copy(settings = settings))
+    fun restore(
+        history: ReadingSnapshot,
+        settings: SynthesisOptions = state.settings,
+        textMode: PlaybackTextMode = state.textMode
+    ) {
+        restore(history.playbackState().copy(settings = settings, textMode = textMode))
     }
 
     internal fun restore(history: PlaybackState) {
@@ -338,6 +345,11 @@ class PlaybackController(
 
     fun changeSettings(settings: SynthesisOptions): Long {
         if (state.settings != settings) state = state.copy(settings = settings)
+        return generation
+    }
+
+    fun changeTextMode(textMode: PlaybackTextMode): Long {
+        if (state.textMode != textMode) state = state.copy(textMode = textMode)
         return generation
     }
 

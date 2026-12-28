@@ -43,6 +43,7 @@ class SelectionRestoreTest {
         onSeek: (ChapterKey, Int) -> Unit = { _, _ -> error("unexpected seek") },
         onRestart: () -> Unit = { error("unexpected restart") },
         onAdjust: (Int, Int) -> Unit = { _, _ -> error("unexpected edit") },
+        onTextMode: (PlaybackTextMode) -> Unit = { error("unexpected text mode") },
         onNext: (PlaybackState, ChapterKey) -> PlaybackState = { _, _ -> error("unexpected next") },
         edit: (PlaybackState, ChapterKey, Boolean) -> PlaybackState = { _, _, _ -> error("unexpected reading edit") }
     ) = object : PlaybackControls {
@@ -50,6 +51,7 @@ class SelectionRestoreTest {
         override val state = MutableStateFlow(history)
         override fun select(chapter: ChapterKey) = error("unexpected selection")
         override fun adjustSettings(wpmDelta: Int, toneDelta: Int) = onAdjust(wpmDelta, toneDelta)
+        override fun setTextMode(mode: PlaybackTextMode) = onTextMode(mode)
         override fun pause() = error("unexpected pause")
         override fun next(source: ChapterKey) { state.value = onNext(state.value, source) }
         override fun restart() = onRestart()
@@ -577,6 +579,7 @@ class SelectionRestoreTest {
             override fun select(chapter: ChapterKey) { commands += "select ${chapter.chapter}" }
             override fun requestPlay(chapter: ChapterKey) { commands += "play" }
             override fun adjustSettings(wpmDelta: Int, toneDelta: Int) { commands += "adjust $wpmDelta $toneDelta" }
+            override fun setTextMode(mode: PlaybackTextMode) { commands += "textMode $mode" }
             override fun pause() { commands += "pause" }
             override fun next(source: ChapterKey) { commands += "next" }
             override fun seek(chapter: ChapterKey, sourceOffset: Int) = error("unexpected seek")

@@ -3,6 +3,7 @@ package com.github.danieladams456.morsebook.app.playback
 import android.app.*
 import com.github.danieladams456.morsebook.TONE_HZ_RANGE
 import com.github.danieladams456.morsebook.WPM_RANGE
+import com.github.danieladams456.morsebook.app.data.PlaybackPreferences
 import com.github.danieladams456.morsebook.app.data.PlaybackSettings
 import com.github.danieladams456.morsebook.app.catalog.LibraryPlayback
 import java.io.IOException
@@ -21,7 +22,6 @@ import android.os.IBinder
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
-import com.github.danieladams456.morsebook.SynthesisOptions
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.util.concurrent.Executors
@@ -43,6 +43,7 @@ interface PlaybackControls {
     fun seekBy(offset: Duration)
     fun restart()
     fun adjustSettings(wpmDelta: Int = 0, toneDelta: Int = 0)
+    fun setTextMode(mode: PlaybackTextMode)
 }
 
 internal enum class Recovery { Loading, Ready, Failed }
@@ -68,7 +69,7 @@ class PlaybackRuntime internal constructor(
     private var tickSession = 0L
     private val audio = AndroidAudio(context, ::focusLost)
     private val playbackDispatcher = worker.asCoroutineDispatcher()
-    private val pendingSettings = Channel<SynthesisOptions>(Channel.CONFLATED)
+    private val pendingSettings = Channel<PlaybackPreferences>(Channel.CONFLATED)
     private val reading = app.reading
     private val controller = PlaybackController({ catalog.loadChapterText(it.book, it.chapter) }, audioDevice ?: audio, reading,
         lookupBook = { id -> books.find { it.id == id } },
@@ -86,9 +87,9 @@ class PlaybackRuntime internal constructor(
     init {
         // The runtime belongs to the application, so service teardown cannot cancel a save.
         CoroutineScope(Dispatchers.IO).launch {
-            for (pair in pendingSettings) {
+            for (preferences in pendingSettings) {
                 try {
-                    settings.save(pair)
+                    settings.save(preferences)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
@@ -150,8 +151,10 @@ class PlaybackRuntime internal constructor(
     private fun createCoordinator() = app.createCoordinator(libraryPlayback, clearHistory ?: reading::deleteBook,
         repaired = { snapshot -> worker.execute { controller.restoreRepaired(snapshot) } }
     ) { history ->
-        val options = settings.load()
-        withContext(playbackDispatcher) { controller.restore(history, settings = options) }
+        val preferences = settings.load()
+        withContext(playbackDispatcher) {
+            controller.restore(history, settings = preferences.synthesis, textMode = preferences.textMode)
+        }
     }
     @Volatile internal var coordinator = createCoordinator()
         private set
@@ -233,7 +236,16 @@ class PlaybackRuntime internal constructor(
                 toneHz = (old.toneHz + toneDelta).coerceIn(TONE_HZ_RANGE))
             if (updated != old) {
                 controller.changeSettings(updated)
-                pendingSettings.trySend(updated)
+                pendingSettings.trySend(PlaybackPreferences(updated, controller.state.textMode))
+            }
+        }
+    }
+
+    override fun setTextMode(mode: PlaybackTextMode) {
+        execute {
+            if (controller.state.textMode != mode) {
+                controller.changeTextMode(mode)
+                pendingSettings.trySend(PlaybackPreferences(controller.state.settings, mode))
             }
         }
     }

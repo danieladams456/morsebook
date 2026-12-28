@@ -14,11 +14,13 @@ import kotlinx.coroutines.runBlocking
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.github.danieladams456.morsebook.app.playback.AudioDevice
+import com.github.danieladams456.morsebook.app.playback.DEFAULT_TEXT_MODE
 import com.github.danieladams456.morsebook.app.playback.MorseApplication
 import com.github.danieladams456.morsebook.app.playback.ChapterKey
 import com.github.danieladams456.morsebook.app.playback.PcmOutput
 import com.github.danieladams456.morsebook.app.playback.PlaybackController
 import com.github.danieladams456.morsebook.app.playback.PlaybackState
+import com.github.danieladams456.morsebook.app.playback.PlaybackTextMode
 import org.junit.Assert.*
 import org.xmlpull.v1.XmlPullParser
 import org.junit.Test
@@ -160,14 +162,14 @@ class ReadingDatabaseTest {
         }
         try {
             withStore { settings ->
-                assertEquals(SynthesisOptions(DEFAULT_WPM, DEFAULT_TONE_HZ), settings.load())
-                settings.save(SynthesisOptions(27, DEFAULT_TONE_HZ))
+                assertEquals(PlaybackPreferences(SynthesisOptions(DEFAULT_WPM, DEFAULT_TONE_HZ), DEFAULT_TEXT_MODE), settings.load())
+                settings.save(PlaybackPreferences(SynthesisOptions(27, DEFAULT_TONE_HZ), DEFAULT_TEXT_MODE))
             }
             withStore { settings ->
-                assertEquals(SynthesisOptions(27, DEFAULT_TONE_HZ), settings.load())
-                settings.save(SynthesisOptions(27, 750))
+                assertEquals(PlaybackPreferences(SynthesisOptions(27, DEFAULT_TONE_HZ), DEFAULT_TEXT_MODE), settings.load())
+                settings.save(PlaybackPreferences(SynthesisOptions(27, 750), PlaybackTextMode.CompletedWords))
             }
-            withStore { assertEquals(SynthesisOptions(27, 750), it.load()) }
+            withStore { assertEquals(PlaybackPreferences(SynthesisOptions(27, 750), PlaybackTextMode.CompletedWords), it.load()) }
         } finally { file.delete() }
     }
 

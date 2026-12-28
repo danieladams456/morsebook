@@ -101,6 +101,7 @@ private fun Screen(playback: PlaybackState) {
             override fun seekBy(offset: Duration) = Unit
             override fun restart() = Unit
             override fun adjustSettings(wpmDelta: Int, toneDelta: Int) = Unit
+            override fun setTextMode(mode: PlaybackTextMode) = Unit
             override fun setRead(chapter: ChapterKey, read: Boolean) = Unit
         }
     }

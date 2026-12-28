@@ -29,7 +29,14 @@ class SelectionTest {
         fun awaitPlayback(predicate: (PlaybackState) -> Boolean) = runBlocking {
             withTimeout(10_000) { runtime.state.first(predicate) }
         }
+        runBlocking {
+            withTimeout(10_000) { runtime.recovery.first { it == Recovery.Ready } }
+        }
         awaitPlayback { it.historyStatus == HistoryStatus.Loaded }
+        ui.waitUntil(10_000) {
+            ui.onAllNodesWithText("Back").fetchSemanticsNodes().isNotEmpty() ||
+                ui.onAllNodesWithText(book).fetchSemanticsNodes().isNotEmpty()
+        }
         while (ui.onAllNodesWithText("Back").fetchSemanticsNodes().isNotEmpty()) {
             tap("Back")
         }
