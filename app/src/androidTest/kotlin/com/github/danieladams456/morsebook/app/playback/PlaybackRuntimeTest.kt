@@ -10,6 +10,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.github.danieladams456.morsebook.app.MainActivity
+import com.github.danieladams456.morsebook.app.data.PlaybackPreferences
 import com.github.danieladams456.morsebook.app.data.PlaybackSettings
 import com.github.danieladams456.morsebook.*
 import kotlinx.coroutines.CompletableDeferred
@@ -125,7 +126,8 @@ class PlaybackRuntimeTest {
             assertEquals(1, opened)
 
             val final = SynthesisOptions(DEFAULT_WPM + 1, DEFAULT_TONE_HZ + 10)
-            assertEquals(final, kotlinx.coroutines.runBlocking { settings.load() })
+            assertEquals(PlaybackPreferences(final, DEFAULT_TEXT_MODE),
+                kotlinx.coroutines.runBlocking { settings.load() })
             play(b)
             tick(0)
             assertEquals(a, runtime.state.value.lastPlayed)

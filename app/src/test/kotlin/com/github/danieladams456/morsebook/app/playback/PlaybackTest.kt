@@ -1553,6 +1553,77 @@ class PlaybackTest {
         assertEquals(ChapterPassage(destination, text, WordRange(5, 6), WordRange(0, 1)), player.state.passage)
     }
 
+    @Test fun textModeRestoresUpdatesImmediatelyAndLeavesPlaybackAndAudioUnchanged() {
+        val emissions = mutableListOf<PlaybackState>()
+        val observed = PlaybackController(
+            { text },
+            object : AudioDevice {
+                override fun acquireFocus() = grantsFocus
+                override fun abandonFocus() { abandoned++ }
+                override fun open(): PcmOutput {
+                    opens++
+                    return track.apply { head = 0; accepted.clear() }
+                }
+            },
+            reading = reading,
+            lookupBook = { book },
+            changed = { emissions += it }
+        )
+
+        observed.restore(ReadingSnapshot(lastPlayed = key), settings = settings, textMode = PlaybackTextMode.CompletedWords)
+        assertEquals(PlaybackTextMode.CompletedWords, observed.state.textMode)
+
+        // Setting the same text mode is a no-op and does not emit duplicate state.
+        val countBeforeNoOp = emissions.size
+        val noOpGeneration = observed.changeTextMode(PlaybackTextMode.CompletedWords)
+        assertEquals(countBeforeNoOp, emissions.size)
+
+        // Start playback and partially write the first buffer so a re-render would be observable
+        // if synthesis settings had changed (different phase/samples or re-seeking).
+        val expected = ShortArray(100000)
+        val totalFrames = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+            .read(settings, expected).framesWritten
+        val session = observed.play()
+        assertNotEquals(noOpGeneration, session)
+        track.acceptThrough = 997
+        observed.tick(session)
+        track.head = 1
+        observed.tick(session)
+        assertEquals(Phase.Playing, observed.state.phase)
+
+        // Switching text mode mid-playback updates state without changing generation, phase,
+        // bookmarks, flush count, or rendered PCM frames.
+        assertEquals(session, observed.changeTextMode(PlaybackTextMode.Hidden))
+        assertEquals(PlaybackTextMode.Hidden, observed.state.textMode)
+        assertEquals(Phase.Playing, observed.state.phase)
+        assertEquals(settings, observed.state.settings)
+        assertEquals(mapOf(key to 0), observed.state.bookmarks)
+        assertFalse("flush" in track.events)
+
+        track.acceptThrough = Int.MAX_VALUE
+        repeat(100) { observed.tick(session) }
+        assertEquals(expected.take(totalFrames), track.accepted.take(totalFrames))
+
+        // Text mode survives seek, pause, chapter selection, and chapter completion.
+        observed.seek(key, 5)
+        assertEquals(PlaybackTextMode.Hidden, observed.state.textMode)
+        observed.pause()
+        assertEquals(PlaybackTextMode.Hidden, observed.state.textMode)
+        assertEquals(session + 2, observed.changeTextMode(PlaybackTextMode.FullText))
+        assertEquals(PlaybackTextMode.FullText, observed.state.textMode)
+
+        observed.select(destination)
+        assertEquals(PlaybackTextMode.FullText, observed.state.textMode)
+        assertEquals(session + 2, observed.changeTextMode(PlaybackTextMode.CompletedWords))
+        val completionSession = observed.play()
+        repeat(100) { observed.tick(completionSession) }
+        track.head = totalFrames
+        observed.tick(completionSession)
+        assertEquals(Phase.Paused, observed.state.phase)
+        assertTrue(destination in observed.state.readChapters)
+        assertEquals(PlaybackTextMode.CompletedWords, observed.state.textMode)
+    }
+
     private class FakeOutput : PcmOutput {
         override var bufferSizeFrames = 24000
         var rejectWrites = false
