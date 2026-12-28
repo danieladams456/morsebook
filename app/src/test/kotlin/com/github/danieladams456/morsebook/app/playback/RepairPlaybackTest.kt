@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.flow.flow
+import com.github.danieladams456.morsebook.*
 import com.github.danieladams456.morsebook.app.catalog.*
 import com.github.danieladams456.morsebook.app.data.PlaybackSettings
 import com.github.danieladams456.morsebook.app.data.playbackSettingsStore
@@ -12,6 +13,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.*
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.*
 import org.junit.After
 import org.junit.runner.RunWith
@@ -240,9 +243,87 @@ class RepairPlaybackTest {
 
     @Test fun reservedSeekCompletesWithoutChangingTheBookmark() = duringFailedDeletion { runtime ->
         val seek = runtime.seek(key, 0)
+        runtime.seekBy((-15).seconds)
         drain()
         assertEquals(seek, runtime.state.value.completedSeekId)
         assertEquals(6, runtime.state.value.bookmarks[key])
+    }
+
+    @Test fun runtimeSeekByUpdatesBookmarkWhilePausedAndPlaying() = runBlocking {
+        // "E " * 20: each word + gap = 8 units = 480ms at 20 WPM.
+        val chapterText = "E ".repeat(20)
+        LocalLibrary(books).addGutenberg(entry) { chapterText }
+        worker.submit { app.reading.started(key, 20) }.get(10, TimeUnit.SECONDS)
+        val starts = java.util.concurrent.atomic.AtomicInteger()
+        val flushes = java.util.concurrent.atomic.AtomicInteger()
+        val running = java.util.concurrent.atomic.AtomicBoolean(false)
+        val head = java.util.concurrent.atomic.AtomicLong(0L)
+        val accepted = mutableListOf<Short>()
+        val audio = object : AudioDevice {
+            override fun acquireFocus() = true
+            override fun abandonFocus() = Unit
+            override fun open() = object : PcmOutput {
+                override val bufferSizeFrames = 4096
+                override fun start() {
+                    running.set(true)
+                    starts.incrementAndGet()
+                }
+                override fun write(samples: ShortArray, offset: Int, length: Int): Int {
+                    if (!running.get()) return 0
+                    synchronized(accepted) { accepted.addAll(samples.slice(offset until offset + length)) }
+                    head.set(1L)
+                    return length
+                }
+                override fun playedFrames() = head.get()
+                override fun pause() { running.set(false) }
+                override fun flush() {
+                    synchronized(accepted) { accepted.clear() }
+                    head.set(0L)
+                    flushes.incrementAndGet()
+                }
+                override fun close() { running.set(false) }
+            }
+        }
+        val runtime = PlaybackRuntime(app, worker, PlaybackSettings(app.store), audio)
+        runtime.ready.await()
+        drain()
+        assertEquals(20, runtime.state.value.bookmarks[key])
+
+        // Paused backward seek by 960ms (-2 words: 20 -> 16).
+        runtime.seekBy((-960).milliseconds)
+        drain()
+        assertEquals(Phase.Paused, runtime.state.value.phase)
+        assertEquals(16, runtime.state.value.bookmarks[key])
+        assertEquals(16, worker.submit<Int?> { app.reading.chapters().single().offset }.get(10, TimeUnit.SECONDS))
+
+        // Start playback and verify playing seekBy flushes, restarts output, and renders from the target word.
+        val owner = PlaybackService()
+        runtime.start(runtime.nextRequest(), key, owner) {}
+        drain()
+        withTimeout(5000) {
+            while (runtime.state.value.phase != Phase.Playing) delay(5)
+        }
+        val startsBefore = starts.get()
+        val flushesBefore = flushes.get()
+        runtime.seekBy((-960).milliseconds) // 16 -> 12
+        drain()
+        withTimeout(5000) {
+            while (synchronized(accepted) { accepted.size < 4096 }) delay(5)
+        }
+        assertEquals(Phase.Playing, runtime.state.value.phase)
+        assertTrue(running.get())
+        assertEquals(startsBefore + 1, starts.get())
+        assertEquals(flushesBefore + 1, flushes.get())
+        assertEquals(12, runtime.state.value.audibleWord)
+        assertEquals(12, runtime.state.value.bookmarks[key])
+        assertEquals(12, worker.submit<Int?> { app.reading.chapters().single().offset }.get(10, TimeUnit.SECONDS))
+        val expected = ShortArray(4096)
+        MorsePcmStream.open(StreamOptions(chapterText, DEFAULT_SAMPLE_RATE_HZ, 12))
+            .read(runtime.state.value.settings, expected)
+        val rendered = synchronized(accepted) { accepted.take(expected.size) }
+        assertEquals(expected.toList(), rendered)
+        runtime.destroyed(owner)
+        drain()
     }
 
     @Test fun reservedReadEditShowsToastAndPreservesProgressAfterRollback() = duringFailedDeletion { runtime ->

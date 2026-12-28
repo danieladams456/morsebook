@@ -29,6 +29,7 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.time.Duration
 
 interface PlaybackControls {
     suspend fun preview(chapter: ChapterKey, offset: Int): ChapterPassage
@@ -39,6 +40,7 @@ interface PlaybackControls {
     fun pause()
     fun next(source: ChapterKey)
     fun seek(chapter: ChapterKey, sourceOffset: Int): Long
+    fun seekBy(offset: Duration)
     fun restart()
     fun adjustSettings(wpmDelta: Int = 0, toneDelta: Int = 0)
 }
@@ -264,6 +266,13 @@ class PlaybackRuntime internal constructor(
             else controller.completeSeek(id)
         }
         return id
+    }
+
+    override fun seekBy(offset: Duration) {
+        execute {
+            val chapter = controller.state.selected
+            if (chapter != null && available(chapter.book)) tickSession = controller.seekBy(offset)
+        }
     }
 
     fun start(ticket: Long, chapter: ChapterKey?, owner: PlaybackService, stopped: () -> Unit) {

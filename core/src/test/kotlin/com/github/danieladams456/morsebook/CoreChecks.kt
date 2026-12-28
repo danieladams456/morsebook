@@ -1,5 +1,10 @@
 package com.github.danieladams456.morsebook
 
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
+import kotlin.time.Duration.Companion.seconds
+
 class CoreChecks {
     private val options = SynthesisOptions(DEFAULT_WPM, DEFAULT_TONE_HZ)
     private val unit = 2880
@@ -198,5 +203,108 @@ class CoreChecks {
         val last = MorsePcmStream.open(StreamOptions(text, 48000, textStartOffset = text.length + 10))
         check(last.read(options, tail, 0, 1).framesWritten == 1)
         check(last.read(options, tail) == ReadResult(3 * unit - 1, emptyList()))
+    }
+
+    @org.junit.Test
+    fun seekByDurationResolvesWordBoundariesAcrossWpmClampsAndResetsSynthesis() {
+        // Units per word + following gap:
+        // E(1)+7=8, T(3)+7=10 -> 18, AE(9)+7=16 -> 34, don't(DONT: 9+3+11+3+5+3+3=37)+7=44 -> 78, E(1) -> total 79
+        val text = "😀 ! E T AE don’t E!"
+        val e1 = SourceRange(text.indexOf('E'), text.indexOf('E') + 1)
+        val t = SourceRange(text.indexOf('T'), text.indexOf('T') + 1)
+        val ae = SourceRange(text.indexOf("AE"), text.indexOf("AE") + 2)
+        val dont = SourceRange(text.indexOf("don"), text.indexOf("don") + 5)
+        val e2 = SourceRange(text.lastIndexOf('E'), text.lastIndexOf('E') + 1)
+
+        val stream = MorsePcmStream.open(StreamOptions(text, 8000))
+        // At 20 WPM, 1 unit = 60 ms: word starts are 0, 480ms, 1080ms, 2040ms, 4680ms.
+        check(stream.seekByDuration(479.milliseconds, 20) == e1)
+        check(stream.seekByDuration(480.milliseconds, 20) == t)
+        check(stream.seekByDuration(Duration.ZERO, 20) == t)
+        check(stream.seekByDuration(600.milliseconds, 20) == ae) // 8 + 10 = 18 units
+        check(stream.seekByDuration(959.milliseconds, 20) == ae) // Still inside AE's gap
+        check(stream.seekByDuration(960.milliseconds, 20) == dont) // 18 + 16 = 34 units
+        check(stream.seekByDuration((-1).milliseconds, 20) == ae) // Tiny backward crosses into previous word
+        check(stream.seekByDuration((-600).milliseconds, 20) == t)
+        check(stream.seekByDuration((-15).seconds, 20) == e1) // Clamp at start
+        check(stream.seekByDuration(-Duration.INFINITE, 20) == e1)
+        check(stream.seekByDuration(15.seconds, 20) == e2) // Clamp at end
+        check(stream.seekByDuration(Duration.INFINITE, 20) == e2)
+
+        // Same duration spans fewer units at 10 WPM (120 ms/unit) and more at 40 WPM (30 ms/unit).
+        check(stream.seekToWord(0) == e1)
+        check(stream.seekByDuration(1080.milliseconds, 10) == t) // 9 units -> inside T [8, 18)
+        check(stream.seekToWord(0) == e1)
+        check(stream.seekByDuration(1080.milliseconds, 20) == ae) // 18 units -> AE [18, 34)
+        check(stream.seekToWord(0) == e1)
+        check(stream.seekByDuration(1080.milliseconds, 40) == dont) // 36 units -> don't [34, 78)
+
+        // Subsequent read matches a fresh stream opened at the target word (phase/rounding reset).
+        val actual = ShortArray(32000)
+        val expected = ShortArray(32000)
+        val read = stream.read(options, actual)
+        val fresh = MorsePcmStream.open(StreamOptions(text, 8000, dont.start)).read(options, expected)
+        check(read == fresh)
+        check(actual.take(read.framesWritten) == expected.take(read.framesWritten))
+
+        // Invalid WPM and unplayable text.
+        for (bad in listOf(4, 101)) {
+            check(runCatching { stream.seekByDuration(1.seconds, bad) }.exceptionOrNull() is IllegalArgumentException)
+        }
+        val empty = MorsePcmStream.open(StreamOptions("😀?!", 8000))
+        check(empty.seekByDuration(1.seconds, 20) == null)
+        check(runCatching { empty.seekByDuration(1.seconds, 4) }.exceptionOrNull() is IllegalArgumentException)
+    }
+
+    @org.junit.Test
+    fun seekByDurationTracksIntraWordReadProgressWpmChangesAndEof() {
+        // Word starts in units: E(0), TTTT(8), E(36); totalUnits = 37.
+        val text = "E TTTT E"
+        val first = SourceRange(0, 1)
+        val middle = SourceRange(2, 6)
+        val last = SourceRange(7, 8)
+        val stream = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+
+        // Read word 0 at 10 WPM (8 units = 8 * 5760 = 46080 frames), then half of word 1's first dash + more at 20 WPM.
+        val word0Frames = 8 * (DEFAULT_SAMPLE_RATE_HZ * 12 / 100)
+        check(stream.read(SynthesisOptions(10, DEFAULT_TONE_HZ), ShortArray(word0Frames)).framesWritten == word0Frames)
+        // Advance 10 units into TTTT at 20 WPM (now at unit 18, 10 units into TTTT).
+        val tenUnitsAt20 = 10 * unit
+        check(stream.read(options, ShortArray(tenUnitsAt20)).framesWritten == tenUnitsAt20)
+        // Rewind 5 units (300ms at 20 WPM) -> unit 13, still inside TTTT -> restarts TTTT.
+        check(stream.seekByDuration((-300).milliseconds, 20) == middle)
+        // Advance 10 units into TTTT again (to unit 18), then rewind 11 units (660ms at 20 WPM) -> unit 7 -> word 0.
+        check(stream.read(options, ShortArray(tenUnitsAt20)).framesWritten == tenUnitsAt20)
+        check(stream.seekByDuration((-660).milliseconds, 20) == first)
+
+        // Read all the way to EOF (totalUnits = 37).
+        val drain = ShortArray(DEFAULT_SAMPLE_RATE_HZ * 4)
+        while (stream.read(options, drain).framesWritten > 0) {}
+        // At EOF (unit 37), 0s or forward clamps to last word; -60ms (-1 unit) lands at unit 36 (last word);
+        // -61ms lands at unit 35.98 (middle word); -1800ms (-30 units) lands at unit 7 (first word).
+        check(stream.seekByDuration(Duration.ZERO, 20) == last)
+        while (stream.read(options, drain).framesWritten > 0) {}
+        check(stream.seekByDuration(5.seconds, 20) == last)
+        while (stream.read(options, drain).framesWritten > 0) {}
+        check(stream.seekByDuration((-60).milliseconds, 20) == last)
+        while (stream.read(options, drain).framesWritten > 0) {}
+        check(stream.seekByDuration((-61).milliseconds, 20) == middle)
+        while (stream.read(options, drain).framesWritten > 0) {}
+        check(stream.seekByDuration((-1800).milliseconds, 20) == first)
+        val afterEof = stream.read(options, ShortArray(unit))
+        check(afterEof == ReadResult(unit, listOf(WordPosition(0, 1, 0))))
+    }
+
+    @org.junit.Test
+    fun seekByDurationPreservesExactWordBoundariesAfterPartialReads() {
+        // At 8 kHz and 40 WPM, 1 unit = 240 frames = 30 ms; word 2 starts at 8 units = 240 ms.
+        // Reading 1,008 frames advances 126 ms (4.2 units = 1 + 7 * 768 / 1680).
+        val exact = MorsePcmStream.open(StreamOptions("E E", 8000))
+        check(exact.read(SynthesisOptions(40, DEFAULT_TONE_HZ), ShortArray(1008)).framesWritten == 1008)
+        check(exact.seekByDuration(114.milliseconds, 40) == SourceRange(2, 3))
+
+        val justBefore = MorsePcmStream.open(StreamOptions("E E", 8000))
+        check(justBefore.read(SynthesisOptions(40, DEFAULT_TONE_HZ), ShortArray(1008)).framesWritten == 1008)
+        check(justBefore.seekByDuration(113_999_999.nanoseconds, 40) == SourceRange(0, 1))
     }
 }

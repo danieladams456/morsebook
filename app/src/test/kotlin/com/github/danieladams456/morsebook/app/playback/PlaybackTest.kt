@@ -2,6 +2,9 @@ package com.github.danieladams456.morsebook.app.playback
 
 import com.github.danieladams456.morsebook.*
 import kotlin.test.*
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import com.github.danieladams456.morsebook.app.data.Book
 import com.github.danieladams456.morsebook.app.data.Chapter
 
@@ -953,6 +956,243 @@ class PlaybackTest {
         assertTrue(player.state.readChapters.isEmpty())
         assertTrue(track.events.all { it == "head" })
         assertEquals(listOf(other to true, other to false), readEdits)
+    }
+
+    @Test fun playingSeekByRewindsFromAudibleWordFlushesAudioAndResetsCheckpointInterval() {
+        // Each "E " is 8 units = 480 ms at 20 WPM. 100 words span 48 seconds.
+        text = "E ".repeat(100)
+        player.restore(PlaybackState(selected = key, settings = settings))
+        val old = player.play()
+        val interval = 10 * DEFAULT_SAMPLE_RATE_HZ
+        repeat(510) { player.tick(old) }
+        // Advance audible head to 9s (word index 18 at offset 36, while stream has buffered further ahead).
+        track.head = 9 * DEFAULT_SAMPLE_RATE_HZ
+        player.tick(old)
+        assertEquals(36, player.state.audibleWord)
+        assertEquals(listOf(Triple("start", key, 0)), writes)
+
+        // Change WPM to 40 (8 units = 240ms) before seeking back 2.4s (10 words: 18 -> 8, offset 16).
+        val faster = SynthesisOptions(40, 760)
+        player.changeSettings(faster)
+        val sought = player.seekBy((-2400).milliseconds)
+        assertEquals(Phase.Playing, player.state.phase)
+        assertEquals(16, player.state.audibleWord)
+        assertEquals(16, player.state.bookmarks[key])
+        assertEquals(Triple("pause", key, 16), writes.last())
+        assertTrue(track.accepted.isEmpty())
+        assertEquals(1, opens)
+        // Old session ticks are ignored.
+        player.tick(old)
+        assertTrue(track.accepted.isEmpty())
+
+        // Resumed audio matches fresh render at the target word and new settings, with a fresh 10s interval.
+        repeat(510) { player.tick(sought) }
+        val expected = ShortArray(interval)
+        val positions = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ, 16))
+            .read(faster, expected).wordPositions
+        assertEquals(expected.toList(), track.accepted.take(interval))
+        val finalWord = positions.last().sourceStart
+        track.head = interval - 1
+        player.tick(sought)
+        assertEquals(listOf(Triple("start", key, 0), Triple("pause", key, 16)), writes)
+        track.head++
+        player.tick(sought)
+        assertEquals(Triple("pause", key, finalWord), writes.last())
+        assertEquals(finalWord, player.state.audibleWord)
+    }
+
+    @Test fun playingSeekByHandlesForwardSeekClampingRapidRepeatsAndUnsavedProgress() {
+        // Leading emoji + 20 "E " words (offsets 3, 5, ..., 41; each 8 units = 480ms at 20 WPM).
+        text = "😀 " + "E ".repeat(20)
+        player.restore(PlaybackState(selected = key, settings = settings))
+        val session = player.play()
+        repeat(100) { player.tick(session) }
+        track.head = 1
+        player.tick(session)
+        assertEquals(3, player.state.audibleWord)
+
+        // Forward 4.8s at 20 WPM -> +10 words (offset 23).
+        val forward = player.seekBy(4800.milliseconds)
+        assertEquals(23, player.state.audibleWord)
+        assertEquals(23, player.state.bookmarks[key])
+        assertEquals(Phase.Playing, player.state.phase)
+
+        // Two rapid backward seeks before head advances: 23 -> 19 -> 15 (-960ms = -2 words each).
+        player.seekBy((-960).milliseconds)
+        assertEquals(19, player.state.audibleWord)
+        rejectCheckpoint = true
+        val secondBack = player.seekBy((-960).milliseconds)
+        assertEquals(15, player.state.audibleWord)
+        assertEquals(15, player.state.bookmarks[key])
+        assertEquals(setOf(key), player.state.unsavedChapters)
+        assertEquals(Phase.Playing, player.state.phase)
+
+        // Clamping past chapter start -> first playable word (offset 3), still playing despite failed checkpoint.
+        val startClamped = player.seekBy((-15).seconds)
+        assertEquals(3, player.state.audibleWord)
+        assertEquals(3, player.state.bookmarks[key])
+        assertEquals(setOf(key), player.state.unsavedChapters)
+
+        // Clamping past chapter end -> last playable word (offset 41), recovers checkpoint, then finishes cleanly.
+        rejectCheckpoint = false
+        val endClamped = player.seekBy(60.seconds)
+        assertEquals(41, player.state.audibleWord)
+        assertEquals(41, player.state.bookmarks[key])
+        assertTrue(player.state.unsavedChapters.isEmpty())
+        player.tick(forward)
+        player.tick(secondBack)
+        player.tick(startClamped)
+        assertTrue(track.accepted.isEmpty())
+        repeat(25) { player.tick(endClamped) }
+        val lastFrames = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ, 41))
+            .read(settings, ShortArray(24000)).framesWritten
+        track.head = lastFrames
+        player.tick(endClamped)
+        assertEquals(Phase.Paused, player.state.phase)
+        assertTrue(key in player.state.readChapters)
+        assertNull(player.state.bookmarks[key])
+    }
+
+    @Test fun pausedSeekByRespectsWpmClampsPreservesUnreadAndReadStatusAndHandlesFailures() {
+        // Leading emoji + 10 "E " words (offsets 3, 5, ..., 21).
+        text = "😀 " + "E ".repeat(10)
+        val previous = ChapterKey("book", "previous")
+
+        // Unread chapter: backward seek clamping to first word is a no-op (stays unread, no Room write).
+        player.restore(PlaybackState(selected = key, lastPlayed = previous, settings = settings))
+        player.seekBy((-15).seconds)
+        assertEquals(Phase.Paused, player.state.phase)
+        assertNull(player.state.bookmarks[key])
+        assertNull(player.state.passage)
+        assertTrue(writes.isEmpty())
+        assertEquals(0, opens)
+
+        // Read chapter: backward seek clamping to first word also stays read without writing.
+        player.restore(PlaybackState(selected = key, lastPlayed = previous, readChapters = setOf(key), settings = settings))
+        player.seekBy((-15).seconds)
+        assertTrue(key in player.state.readChapters)
+        assertNull(player.state.bookmarks[key])
+        assertTrue(writes.isEmpty())
+
+        // Read chapter: forward seek past first word bookmarks target, clears read status, preserves lastPlayed.
+        // At 10 WPM, 8 units = 960ms -> +1920ms advances 2 words (3 -> 7).
+        player.changeSettings(SynthesisOptions(10, 600))
+        player.seekBy(1920.milliseconds)
+        assertEquals(Phase.Paused, player.state.phase)
+        assertEquals(7, player.state.bookmarks[key])
+        assertEquals(WordRange(7, 8), player.state.passage?.word)
+        assertFalse(key in player.state.readChapters)
+        assertEquals(previous, player.state.lastPlayed)
+        assertEquals(Triple("pause", key, 7), writes.last())
+        assertEquals(0, opens)
+
+        // At 40 WPM, 8 units = 240ms -> +960ms advances 4 words (7 -> 15).
+        player.changeSettings(SynthesisOptions(40, 600))
+        player.seekBy(960.milliseconds)
+        assertEquals(15, player.state.bookmarks[key])
+        assertEquals(WordRange(15, 16), player.state.passage?.word)
+
+        // Failed checkpoint while paused keeps in-memory bookmark and marks unsaved; clamping to start still updates bookmark.
+        rejectCheckpoint = true
+        player.seekBy((-15).seconds)
+        assertEquals(3, player.state.bookmarks[key])
+        assertEquals(WordRange(3, 4), player.state.passage?.word)
+        assertEquals(setOf(key), player.state.unsavedChapters)
+        assertEquals(Phase.Paused, player.state.phase)
+        assertEquals(0, opens)
+
+        // Next play starts at the sought word and clears unsavedChapters once audio starts.
+        rejectCheckpoint = false
+        val resumed = player.play()
+        player.tick(resumed)
+        track.head = 1
+        player.tick(resumed)
+        assertEquals(Phase.Playing, player.state.phase)
+        assertEquals(3, player.state.audibleWord)
+        assertEquals(Triple("start", key, 3), writes.last())
+        assertTrue(player.state.unsavedChapters.isEmpty())
+
+        // Forward past end while paused clamps to last playable word without marking read.
+        player.pause()
+        player.seekBy(60.seconds)
+        assertEquals(Phase.Paused, player.state.phase)
+        assertEquals(21, player.state.bookmarks[key])
+        assertFalse(key in player.state.readChapters)
+    }
+
+    @Test fun seekByOnEmptyChapterNoSelectionAndStartingPhaseResolvesCleanly() {
+        // No selection is a safe no-op.
+        player.seekBy((-15).seconds)
+        assertNull(player.state.selected)
+        assertTrue(writes.isEmpty())
+
+        // Empty/unplayable chapter while paused and starting does not crash or corrupt state.
+        text = "😀?!"
+        player.select(key)
+        player.seekBy((-15).seconds)
+        assertEquals(Phase.Paused, player.state.phase)
+        assertNull(player.state.bookmarks[key])
+        assertNull(player.state.startupError)
+        val emptySession = player.play()
+        player.seekBy((-15).seconds)
+        repeat(3) { player.tick(emptySession) }
+        assertEquals(Phase.Paused, player.state.phase)
+        assertNull(player.state.startupError)
+
+        // Starting phase before first audio frame: seeks cleanly and keeps lastPlayed until audio advances.
+        text = "E ".repeat(20)
+        val previous = ChapterKey("book", "previous")
+        player.restore(PlaybackState(selected = key, lastPlayed = previous, bookmarks = mapOf(key to 10), settings = settings))
+        val starting = player.play()
+        val rewound = player.seekBy((-960).milliseconds) // 2 words back: 10 -> 6
+        assertEquals(Phase.Starting, player.state.phase)
+        assertEquals(6, player.state.bookmarks[key])
+        assertEquals(previous, player.state.lastPlayed)
+        player.tick(starting)
+        assertTrue(track.accepted.isEmpty())
+        player.tick(rewound)
+        track.head = 1
+        player.tick(rewound)
+        assertEquals(Phase.Playing, player.state.phase)
+        assertEquals(6, player.state.audibleWord)
+        assertEquals(key, player.state.lastPlayed)
+        assertEquals(Triple("start", key, 6), writes.last())
+    }
+
+    @Test fun seekByDuringStartingAfterFailedCompletionSaveAnchorsAtBookmark() {
+        // 10 "E " words (offsets 0, 2, ..., 18; each 8 units = 480ms at 20 WPM).
+        text = "E ".repeat(10)
+        player.restore(PlaybackState(selected = key, settings = settings))
+        val session = player.play()
+        repeat(250) { player.tick(session) }
+        val totalFrames = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+            .read(settings, ShortArray(300_000)).framesWritten
+        // Reach final frame with rejected completion save: passage stays at last word (18) while bookmark stays at 0.
+        rejectRead = true
+        track.head = totalFrames
+        player.tick(session)
+        assertEquals(Phase.Paused, player.state.phase)
+        assertEquals(StartupError.CompletionSaveFailed, player.state.startupError)
+        assertEquals(0, player.state.bookmarks[key])
+        assertEquals(18, player.state.audibleWord)
+
+        // Reopen playback (Phase.Starting) and seek forward 960ms (+2 words) before first tick:
+        // must anchor at bookmark 0 (0 -> 4), not stale last word 18.
+        rejectRead = false
+        val restarted = player.play()
+        assertEquals(Phase.Starting, player.state.phase)
+        val sought = player.seekBy(960.milliseconds)
+        assertEquals(Phase.Starting, player.state.phase)
+        assertEquals(4, player.state.bookmarks[key])
+        assertEquals(4, player.state.audibleWord)
+        player.tick(restarted)
+        assertTrue(track.accepted.isEmpty())
+        player.tick(sought)
+        track.head = 1
+        player.tick(sought)
+        assertEquals(Phase.Playing, player.state.phase)
+        assertEquals(4, player.state.audibleWord)
+        assertEquals(Triple("start", key, 4), writes.last())
     }
 
     private class FakeOutput : PcmOutput {

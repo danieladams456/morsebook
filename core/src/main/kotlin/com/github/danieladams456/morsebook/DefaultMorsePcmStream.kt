@@ -1,16 +1,25 @@
 package com.github.danieladams456.morsebook
 
+import java.math.BigInteger
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.time.Duration
 
 @JvmSynthetic
 internal fun createMorsePcmStream(options: StreamOptions): MorsePcmStream = DefaultMorsePcmStream(options)
 
+private val NANOS_PER_SECOND = BigInteger.valueOf(1_000_000_000L)
+private val NANOS_PER_WPM_UNIT = BigInteger.valueOf(1_200_000_000L)
+
 private val codes = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".toList().zip(
     ".- -... -.-. -.. . ..-. --. .... .. .--- -.- .-.. -- -. --- .--. --.- .-. ... - ..- ...- .-- -..- -.-- --.. ----- .---- ..--- ...-- ....- ..... -.... --... ---.. ----.".split(' ')
 ).toMap()
+
+private val charUnits = codes.mapValues { (_, code) ->
+    code.sumOf { if (it == '.') 1 else 3 } + code.length - 1
+}
 
 private fun Char?.isAsciiLetter() = this != null && (this in 'A'..'Z' || this in 'a'..'z')
 
@@ -42,12 +51,28 @@ private class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
             }
         }
     }
+    private val wordStartUnits = LongArray(words.size).also { starts ->
+        var unit = 0L
+        var wordIndex = 0
+        for (i in message.indices) {
+            val c = message[i]
+            if (c == ' ') {
+                unit += 7
+            } else {
+                if (i == 0 || message[i - 1] == ' ') starts[wordIndex++] = unit
+                else unit += 3
+                unit += charUnits.getValue(c)
+            }
+        }
+    }
 
     private var unitSamples = 0.0
     private var rampSamples = 0
     private var phaseStep = 0.0
     private var nextWord = wordIndex(options.textStartOffset)
     private var next = words.getOrNull(nextWord)?.messageOffset ?: 0
+    private var segmentStartUnit = wordStartUnits.getOrElse(nextWord) { 0L }
+    private var segmentUnits = 0
     private var pattern = ""
     private var mark = 0
     private var keyed = false
@@ -62,12 +87,12 @@ private class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
         return if (index >= 0) index else (-index - 2).coerceAtLeast(0)
     }
 
-    @Synchronized
-    override fun seekToWord(sourceOffset: Int): SourceRange? {
-        val index = wordIndex(sourceOffset)
+    private fun seekToIndex(index: Int): SourceRange? {
         val word = words.getOrNull(index) ?: return null
         nextWord = index
         next = word.messageOffset
+        segmentStartUnit = wordStartUnits[index]
+        segmentUnits = 0
         pattern = ""
         mark = 0
         keyed = false
@@ -76,6 +101,43 @@ private class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
         phase = 0.0
         roundingError = 0.0
         return word.range()
+    }
+
+    @Synchronized
+    override fun seekToWord(sourceOffset: Int): SourceRange? = seekToIndex(wordIndex(sourceOffset))
+
+    @Synchronized
+    override fun seekByDuration(offset: Duration, wpm: Int): SourceRange? {
+        require(wpm in WPM_RANGE) { "WPM must be between 5 and 100" }
+        if (words.isEmpty()) return null
+        val targetIndex = when {
+            offset.isInfinite() -> if (offset.isNegative()) 0 else words.lastIndex
+            else -> {
+                val denomFrames = BigInteger.valueOf(if (duration > 0) duration.toLong() else 1L)
+                val posFrames = if (duration > 0) position.toLong() else 0L
+                val currentNum = BigInteger.valueOf(segmentStartUnit).multiply(denomFrames)
+                    .add(BigInteger.valueOf(segmentUnits.toLong() * posFrames))
+                val offsetNanos = offset.toComponents { seconds, nanoseconds ->
+                    BigInteger.valueOf(seconds).multiply(NANOS_PER_SECOND)
+                        .add(BigInteger.valueOf(nanoseconds.toLong()))
+                }
+                val num = currentNum.multiply(NANOS_PER_WPM_UNIT)
+                    .add(offsetNanos.multiply(BigInteger.valueOf(wpm.toLong())).multiply(denomFrames))
+                if (num <= BigInteger.ZERO) {
+                    0
+                } else {
+                    val floorUnits = num.divide(denomFrames.multiply(NANOS_PER_WPM_UNIT))
+                    val lastStart = BigInteger.valueOf(wordStartUnits.last())
+                    if (floorUnits >= lastStart) {
+                        words.lastIndex
+                    } else {
+                        val index = wordStartUnits.binarySearch(floorUnits.longValueExact())
+                        if (index >= 0) index else (-index - 2).coerceAtLeast(0)
+                    }
+                }
+            }
+        }
+        return seekToIndex(targetIndex)
     }
 
     private fun startSegment(options: SynthesisOptions, starts: MutableList<WordPosition>, frameOffset: Int): Boolean {
@@ -106,6 +168,8 @@ private class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
             keyed = true
             units = if (pattern[mark++] == '.') 1 else 3
         }
+        segmentStartUnit += segmentUnits
+        segmentUnits = units
         val exact = units * unitSamples + roundingError
         duration = exact.roundToInt()
         roundingError = exact - duration

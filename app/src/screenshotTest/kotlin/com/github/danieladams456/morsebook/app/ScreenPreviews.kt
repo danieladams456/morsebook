@@ -17,6 +17,7 @@ import morsebook.v1.Chapter
 import morsebook.v1.Book as Metadata
 import com.github.danieladams456.morsebook.app.playback.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlin.time.Duration
 
 @Preview(widthDp = 400, heightDp = 400, locale = "en-US")
 @Preview(widthDp = 400, heightDp = 500, locale = "en-US")
@@ -97,6 +98,7 @@ private fun Screen(playback: PlaybackState) {
             override fun pause() = Unit
             override fun next(source: ChapterKey) = Unit
             override fun seek(chapter: ChapterKey, sourceOffset: Int) = 0L
+            override fun seekBy(offset: Duration) = Unit
             override fun restart() = Unit
             override fun adjustSettings(wpmDelta: Int, toneDelta: Int) = Unit
             override fun setRead(chapter: ChapterKey, read: Boolean) = Unit
