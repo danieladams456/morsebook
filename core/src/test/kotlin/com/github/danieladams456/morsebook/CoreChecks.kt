@@ -15,12 +15,14 @@ class CoreChecks {
         val e = text.indexOf('E')
         val t = text.indexOf('T')
         val dont = text.indexOf("don")
+        val unit8k = 480
+        val expectedCounts = mapOf(e to unit8k, t to 3 * unit8k, dont to 35 * unit8k)
         val stream: MorsePcmStream = MorsePcmStream.open(StreamOptions(text, 8000))
         val expected = ShortArray(32000)
         val actual = ShortArray(expected.size)
         stream.read(options, actual, length = 721)
         check(stream.seekToWord(e + 1) == SourceRange(e, e + 1))
-        check(stream.read(options, actual, length = 721).wordPositions == listOf(WordPosition(e, e + 1, 0)))
+        check(stream.read(options, actual, length = 721).wordPositions == listOf(WordPosition(e, e + 1, 0, unit8k)))
         for ((offset, start, end) in listOf(
             Triple(t + 1, t, t + 1), // Forward onto punctuation.
             Triple(t, t, t + 1), // Rewind within the same word.
@@ -32,7 +34,7 @@ class CoreChecks {
             check(stream.seekToWord(offset) == SourceRange(start, end))
             val read = stream.read(options, actual)
             check(read == fresh.read(options, expected))
-            check(read.wordPositions.first() == WordPosition(start, end, 0))
+            check(read.wordPositions.first() == WordPosition(start, end, 0, expectedCounts.getValue(start)))
             check(read.wordPositions.map { it.sourceStart } == listOf(e, t, dont).filter { it >= start })
             check(actual.take(read.framesWritten) == expected.take(read.framesWritten))
             check(stream.read(options, actual).framesWritten == 0)
@@ -48,11 +50,11 @@ class CoreChecks {
         val first = text.indexOf("Alpha")
         val last = text.indexOf("Beta")
         for ((offset, expected) in listOf(
-            0 to WordPosition(first, first + "Alpha".length, 0),
-            first + 2 to WordPosition(first, first + "Alpha".length, 0),
-            last - 1 to WordPosition(first, first + "Alpha".length, 0),
-            last to WordPosition(last, last + "Beta".length, 0),
-            text.length + 10 to WordPosition(last, last + "Beta".length, 0)
+            0 to WordPosition(first, first + "Alpha".length, 0, 49 * unit),
+            first + 2 to WordPosition(first, first + "Alpha".length, 0, 49 * unit),
+            last - 1 to WordPosition(first, first + "Alpha".length, 0, 49 * unit),
+            last to WordPosition(last, last + "Beta".length, 0, 27 * unit),
+            text.length + 10 to WordPosition(last, last + "Beta".length, 0, 27 * unit)
         )) {
             val source = StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ, offset)
             val preview = MorsePcmStream.open(source).read(options, ShortArray(1))
@@ -72,7 +74,7 @@ class CoreChecks {
         check(positions.first().frameOffset == 0 && positions.last().frameOffset > 0)
 
         val resumed = MorsePcmStream.open(StreamOptions(text, 8000, text.indexOf('w')))
-        check(resumed.read(options, ShortArray(1)) == ReadResult(1, listOf(WordPosition(4, 7, 0))))
+        check(resumed.read(options, ShortArray(1)) == ReadResult(1, listOf(WordPosition(4, 7, 0, 29 * 480))))
     }
 
     @org.junit.Test
@@ -81,7 +83,7 @@ class CoreChecks {
             val word = "don${apostrophe}t"
             val text = "'$word'"
             check(render(text, 4096).contentEquals(render("DONT", 4096)))
-            val expected = WordPosition(1, 1 + word.length, 0)
+            val expected = WordPosition(1, 1 + word.length, 0, 35 * 480)
             val stream = MorsePcmStream.open(StreamOptions(text, 8000))
             check(stream.read(options, ShortArray(32000)).wordPositions == listOf(expected))
             for (offset in 1..text.lastIndex) {
@@ -168,7 +170,7 @@ class CoreChecks {
         val stream = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
         val halfSecond = ShortArray(DEFAULT_SAMPLE_RATE_HZ / 2)
         check(stream.read(options, halfSecond) ==
-            ReadResult(halfSecond.size, listOf(WordPosition(0, 4, 0))))
+            ReadResult(halfSecond.size, listOf(WordPosition(0, 4, 0, 21 * unit))))
 
         repeat(2) {
             halfSecond.fill(0)
@@ -179,7 +181,7 @@ class CoreChecks {
         // Four dashes, three character gaps and the word gap total 28 Morse units.
         val nextWordFrame = 28 * unit - 3 * halfSecond.size
         check(stream.read(options, halfSecond) ==
-            ReadResult(nextWordFrame + unit, listOf(WordPosition(5, text.length, nextWordFrame))))
+            ReadResult(nextWordFrame + unit, listOf(WordPosition(5, text.length, nextWordFrame, unit))))
     }
 
     @org.junit.Test
@@ -191,11 +193,11 @@ class CoreChecks {
         val stream = MorsePcmStream.open(StreamOptions(text, 48000))
         val prefix = ShortArray(18 * unit)
         check(stream.read(options, prefix) == ReadResult(prefix.size, listOf(
-            WordPosition(first, first + 1, 0), WordPosition(first + 2, first + 3, 8 * unit)
+            WordPosition(first, first + 1, 0, unit), WordPosition(first + 2, first + 3, 8 * unit, 3 * unit)
         )))
         val tail = ShortArray(12 * unit + 2)
         check(stream.read(options, tail, 1, 0) == ReadResult(0, emptyList()))
-        val expected = ReadResult(11 * unit, listOf(WordPosition(second, second + 1, 0), WordPosition(third, third + 1, 8 * unit)))
+        val expected = ReadResult(11 * unit, listOf(WordPosition(second, second + 1, 0, unit), WordPosition(third, third + 1, 8 * unit, 3 * unit)))
         check(stream.read(options, tail, 1) == expected)
         check(stream.read(options, tail) == ReadResult(0, emptyList()))
         val resumed = MorsePcmStream.open(StreamOptions(text, 48000, textStartOffset = second + 1))
@@ -292,7 +294,7 @@ class CoreChecks {
         while (stream.read(options, drain).framesWritten > 0) {}
         check(stream.seekByDuration((-1800).milliseconds, 20) == first)
         val afterEof = stream.read(options, ShortArray(unit))
-        check(afterEof == ReadResult(unit, listOf(WordPosition(0, 1, 0))))
+        check(afterEof == ReadResult(unit, listOf(WordPosition(0, 1, 0, unit))))
     }
 
     @org.junit.Test
@@ -306,5 +308,157 @@ class CoreChecks {
         val justBefore = MorsePcmStream.open(StreamOptions("E E", 8000))
         check(justBefore.read(SynthesisOptions(40, DEFAULT_TONE_HZ), ShortArray(1008)).framesWritten == 1008)
         check(justBefore.seekByDuration(113_999_999.nanoseconds, 40) == SourceRange(0, 1))
+    }
+
+    @org.junit.Test
+    fun wordAtResolvesWordsWithoutMutatingStreamState() {
+        val text = "😀 ! E, T-don’t! "
+        val e = SourceRange(text.indexOf('E'), text.indexOf('E') + 1)
+        val t = SourceRange(text.indexOf('T'), text.indexOf('T') + 1)
+        val dont = SourceRange(text.indexOf("don"), text.indexOf("don") + 5)
+
+        val stream = MorsePcmStream.open(StreamOptions(text, 8000))
+        val reference = MorsePcmStream.open(StreamOptions(text, 8000))
+        val firstChunk = ShortArray(721)
+        val refFirst = ShortArray(721)
+        check(stream.read(options, firstChunk) == reference.read(options, refFirst))
+
+        check(stream.wordAt(0) == e)
+        check(stream.wordAt(1) == e)
+        check(stream.wordAt(e.start) == e)
+        check(stream.wordAt(e.endExclusive) == e)
+        check(stream.wordAt(t.start - 1) == e)
+        check(stream.wordAt(t.start) == t)
+        check(stream.wordAt(dont.start - 1) == t)
+        check(stream.wordAt(dont.start) == dont)
+        check(stream.wordAt(dont.start + 3) == dont)
+        check(stream.wordAt(text.length + 10) == dont)
+        check(runCatching { stream.wordAt(-1) }.exceptionOrNull() is IllegalArgumentException)
+
+        // Calling wordAt mid-stream does not disturb synthesis position or PCM output.
+        val rest = ShortArray(32000)
+        val refRest = ShortArray(32000)
+        val actualRead = stream.read(options, rest)
+        val expectedRead = reference.read(options, refRest)
+        check(actualRead == expectedRead)
+        check(rest.take(actualRead.framesWritten) == refRest.take(expectedRead.framesWritten))
+
+        // Works after EOF as well.
+        check(stream.wordAt(t.start) == t)
+
+        // Unplayable text returns null and still validates nonnegative offset.
+        val empty = MorsePcmStream.open(StreamOptions("😀?!", 8000))
+        check(empty.wordAt(0) == null)
+        check(empty.wordAt(5) == null)
+        check(runCatching { empty.wordAt(-1) }.exceptionOrNull() is IllegalArgumentException)
+    }
+
+    @org.junit.Test
+    fun wordPositionFrameCountMatchesMarkEndAcrossMultiWordPartialBuffersSpeedsAndFractionalUnits() {
+        // Exact integer unitSamples (48 kHz, 20 WPM -> 2880 frames/unit):
+        // AE = 9 units, T = 3 units, don't = 35 units, E = 1 unit.
+        val text = "AE T don’t E"
+        val stream = MorsePcmStream.open(StreamOptions(text, 48000))
+        val pcm = mutableListOf<Short>()
+        val absoluteWords = mutableListOf<Pair<Int, WordPosition>>()
+        val buf = ShortArray(3000) // Smaller than a single word so words span multiple reads.
+        while (true) {
+            val base = pcm.size
+            val res = stream.read(options, buf)
+            if (res.framesWritten == 0) break
+            for (wp in res.wordPositions) absoluteWords += base + wp.frameOffset to wp
+            pcm.addAll(buf.take(res.framesWritten))
+        }
+        check(absoluteWords.size == 4)
+        check(absoluteWords.map { it.second.frameCount } == listOf(9 * unit, 3 * unit, 35 * unit, 1 * unit))
+        for ((i, entry) in absoluteWords.withIndex()) {
+            val (start, wp) = entry
+            val end = start + wp.frameCount
+            // Final mark has non-zero energy inside the last unit before end.
+            check(pcm.subList(end - unit, end).any { it != 0.toShort() })
+            if (i + 1 < absoluteWords.size) {
+                val nextStart = absoluteWords[i + 1].first
+                check(nextStart - end == 7 * unit)
+                check(pcm.subList(end, nextStart).all { it == 0.toShort() })
+            } else {
+                check(end == pcm.size)
+            }
+        }
+
+        // Speed changes between words: each word's frameCount uses its own synthesis WPM.
+        val speedText = "AE T E"
+        val speedStream = MorsePcmStream.open(StreamOptions(speedText, 48000))
+        // Read word 0 (AE = 9 units + 7-unit gap = 16 units at 20 WPM = 46080 frames).
+        val w0 = speedStream.read(SynthesisOptions(20, 500), ShortArray(16 * unit))
+        check(w0.wordPositions == listOf(WordPosition(0, 2, 0, 9 * unit)))
+        // Read word 1 (T = 3 units + 7-unit gap = 10 units at 40 WPM -> 1440 frames/unit).
+        val unit40 = 1440
+        val w1 = speedStream.read(SynthesisOptions(40, 500), ShortArray(10 * unit40))
+        check(w1.wordPositions == listOf(WordPosition(3, 4, 0, 3 * unit40)))
+        // Read final word (E = 1 unit at 10 WPM -> 5760 frames/unit).
+        val unit10 = 5760
+        val w2 = speedStream.read(SynthesisOptions(10, 500), ShortArray(10000))
+        check(w2 == ReadResult(unit10, listOf(WordPosition(5, 6, 0, unit10))))
+
+        // Fractional unitSamples: floor guarantees frameCount <= actual synthesized frames and at most 1 frame early.
+        for ((sampleRate, wpm) in listOf(48000 to 23, 8000 to 17, 44100 to 23, 44100 to 37)) {
+            val fracOpts = SynthesisOptions(wpm, 600)
+            val fracText = "CQ DE K1ABC TEST E"
+            val fracStream = MorsePcmStream.open(StreamOptions(fracText, sampleRate))
+            val rendered = mutableListOf<Short>()
+            val words = mutableListOf<Pair<Int, WordPosition>>()
+            val chunk = ShortArray(1024)
+            while (true) {
+                val base = rendered.size
+                val r = fracStream.read(fracOpts, chunk)
+                if (r.framesWritten == 0) break
+                for (wp in r.wordPositions) words += base + wp.frameOffset to wp
+                rendered.addAll(chunk.take(r.framesWritten))
+            }
+            check(words.size == 5)
+            // Verify each word's frameCount against exact segment-by-segment synthesized frame sums
+            // as well as silence in the trailing gap and the EOF bound.
+            val codes = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".toList().zip(
+                ".- -... -.-. -.. . ..-. --. .... .. .--- -.- .-.. -- -. --- .--. --.- .-. ... - ..- ...- .-- -..- -.-- --.. ----- .---- ..--- ...-- ....- ..... -.... --... ---.. ----.".split(' ')
+            ).toMap()
+            val unitSamples = sampleRate * 1.2 / wpm
+            var err = 0.0
+            fun step(units: Int): Int {
+                val exact = units * unitSamples + err
+                val d = Math.round(exact).toInt()
+                err = exact - d
+                return d
+            }
+            val expectedActualEnds = mutableListOf<Int>()
+            var cursor = 0
+            val tokens = fracText.split(' ')
+            for ((ti, token) in tokens.withIndex()) {
+                for ((ci, ch) in token.withIndex()) {
+                    if (ci > 0) cursor += step(3)
+                    val pat = codes.getValue(ch)
+                    for ((mi, sym) in pat.withIndex()) {
+                        if (mi > 0) cursor += step(1)
+                        cursor += step(if (sym == '.') 1 else 3)
+                    }
+                }
+                expectedActualEnds += cursor
+                if (ti + 1 < tokens.size) cursor += step(7)
+            }
+            check(cursor == rendered.size)
+            for ((i, entry) in words.withIndex()) {
+                val (start, wp) = entry
+                val end = start + wp.frameCount
+                val actualEnd = expectedActualEnds[i]
+                check(wp.frameCount > 0)
+                check(end in (actualEnd - 1)..actualEnd)
+                if (i + 1 < words.size) {
+                    val nextStart = words[i + 1].first
+                    // Final mark sample at actualEnd - 1 is 0 (cosine ramp edge = 0), so [end, nextStart) is silent.
+                    check(rendered.subList(end, nextStart).all { it == 0.toShort() })
+                } else {
+                    check(end in (rendered.size - 1)..rendered.size)
+                }
+            }
+        }
     }
 }

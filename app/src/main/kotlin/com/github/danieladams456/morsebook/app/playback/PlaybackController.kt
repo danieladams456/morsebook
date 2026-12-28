@@ -8,8 +8,17 @@ data class ChapterKey(val book: String, val chapter: String)
 data class WordRange(val start: Int, val endExclusive: Int)
 private fun WordPosition.range() = WordRange(sourceStart, sourceEndExclusive)
 private fun SourceRange.wordRange() = WordRange(start, endExclusive)
+private fun MorsePcmStream.completedBefore(word: WordRange?): WordRange? {
+    if (word == null || word.start <= 0) return null
+    return wordAt(word.start - 1)?.wordRange()?.takeIf { it.start < word.start }
+}
 
-data class ChapterPassage(val chapter: ChapterKey, val text: String, val word: WordRange?)
+data class ChapterPassage(
+    val chapter: ChapterKey,
+    val text: String,
+    val word: WordRange?,
+    val completedWord: WordRange? = null
+)
 
 enum class StartupError { FocusDenied, PlaybackFailed, CompletionSaveFailed }
 enum class HistoryStatus { Loading, Loaded, Unavailable }
@@ -157,13 +166,13 @@ class PlaybackController(
         updateRead(chapter, read)
     }
 
-    private fun updateRead(chapter: ChapterKey, read: Boolean) {
+    private fun updateRead(chapter: ChapterKey, read: Boolean, clearPassage: Boolean = true) {
         reading?.setRead(chapter, read)
         state = state.copy(
             bookmarks = state.bookmarks - chapter,
             unsavedChapters = state.unsavedChapters - chapter,
             readChapters = if (read) state.readChapters + chapter else state.readChapters - chapter,
-            passage = if (state.selected == chapter) null else state.passage
+            passage = if (clearPassage && state.selected == chapter) null else state.passage
         )
     }
 
@@ -176,8 +185,7 @@ class PlaybackController(
     }
 
     private class ChapterStream(val chapter: ChapterKey, val source: String) {
-        fun openStream() = MorsePcmStream.open(StreamOptions(source, DEFAULT_SAMPLE_RATE_HZ))
-        val pcm = openStream()
+        val pcm = MorsePcmStream.open(StreamOptions(source, DEFAULT_SAMPLE_RATE_HZ))
     }
 
     private fun streamFor(chapter: ChapterKey): ChapterStream {
@@ -189,8 +197,8 @@ class PlaybackController(
 
     fun preview(chapter: ChapterKey, offset: Int): ChapterPassage {
         val stream = streamFor(chapter)
-        val preview = if (stream === activeStream && output != null) stream.openStream() else stream.pcm
-        return ChapterPassage(chapter, stream.source, preview.seekToWord(offset)?.wordRange())
+        val word = stream.pcm.wordAt(offset)?.wordRange()
+        return ChapterPassage(chapter, stream.source, word, stream.pcm.completedBefore(word))
     }
 
     private fun open(chapter: ChapterKey) {
@@ -201,10 +209,10 @@ class PlaybackController(
                 return
             }
             val stream = streamFor(chapter)
-            stream.pcm.seekToWord(state.bookmarks[chapter] ?: 0)
+            val startWord = stream.pcm.seekToWord(state.bookmarks[chapter] ?: 0)?.wordRange()
             val track = device.open()
             output = track
-            queue = RenderQueue(stream.source, stream.pcm, track.bufferSizeFrames)
+            queue = RenderQueue(stream.source, stream.pcm, track.bufferSizeFrames, stream.pcm.completedBefore(startWord))
             lastSaveHead = 0
             track.start()
             state = state.copy(phase = Phase.Starting)
@@ -218,10 +226,13 @@ class PlaybackController(
     fun restart(): Long {
         val chapter = state.selected ?: return generation
         val resume = state.phase != Phase.Paused
-        if (!resume && chapter !in state.bookmarks) return generation
+        if (!resume && chapter !in state.bookmarks) {
+            if (state.passage != null) state = state.copy(passage = null, startupError = null)
+            return generation
+        }
         try {
             stopOutput(saveAudibleWord = false)
-            val first = streamFor(chapter).pcm.seekToWord(0)?.start
+            val first = streamFor(chapter).pcm.wordAt(0)?.start
             if (first != null && chapter in state.bookmarks) {
                 savePosition(chapter, first, passage = null)
             } else {
@@ -249,10 +260,11 @@ class PlaybackController(
                     return generation
                 }
             }
-            savePosition(chapter, word.start, ChapterPassage(chapter, stream.source, word))
+            val completed = stream.pcm.completedBefore(word)
+            savePosition(chapter, word.start, ChapterPassage(chapter, stream.source, word, completed))
             if (track != null) {
                 track.flush()
-                queue = RenderQueue(stream.source, stream.pcm, track.bufferSizeFrames)
+                queue = RenderQueue(stream.source, stream.pcm, track.bufferSizeFrames, completed)
                 lastSaveHead = 0
                 generation++
                 track.start()
@@ -285,7 +297,7 @@ class PlaybackController(
                 }
             }
             val stream = streamFor(chapter)
-            val first = stream.pcm.seekToWord(0)?.start
+            val first = stream.pcm.wordAt(0)?.start
             if (first == null) {
                 track?.start()
                 return generation
@@ -297,12 +309,14 @@ class PlaybackController(
             stream.pcm.seekToWord(anchor)
             val word = checkNotNull(stream.pcm.seekByDuration(offset, state.settings.wpm)).wordRange()
             if (track == null && chapter !in state.bookmarks && word.start == first) {
+                if (state.passage != null) state = state.copy(passage = null, startupError = null)
                 return generation
             }
-            savePosition(chapter, word.start, ChapterPassage(chapter, stream.source, word))
+            val completed = stream.pcm.completedBefore(word)
+            savePosition(chapter, word.start, ChapterPassage(chapter, stream.source, word, completed))
             if (track != null) {
                 track.flush()
-                queue = RenderQueue(stream.source, stream.pcm, track.bufferSizeFrames)
+                queue = RenderQueue(stream.source, stream.pcm, track.bufferSizeFrames, completed)
                 lastSaveHead = 0
                 generation++
                 track.start()
@@ -342,8 +356,11 @@ class PlaybackController(
             }
             rendered.feed(track, state.settings)
             val first = rendered.firstWord
-            if (state.phase == Phase.Starting && first != null && first != state.passage?.word) {
-                state = state.copy(passage = ChapterPassage(checkNotNull(state.selected), rendered.text, first))
+            if (state.phase == Phase.Starting && first != null) {
+                val starting = ChapterPassage(checkNotNull(state.selected), rendered.text, first, rendered.completedWord)
+                if (starting != state.passage) {
+                    state = state.copy(passage = starting)
+                }
             }
         } catch (e: RuntimeException) {
             if (state.phase == Phase.Starting) release(StartupError.PlaybackFailed) else pause()
@@ -365,7 +382,7 @@ class PlaybackController(
 
     private fun saveCompletion(chapter: ChapterKey): Boolean {
         try {
-            updateRead(chapter, true)
+            updateRead(chapter, read = true, clearPassage = false)
         } catch (_: RuntimeException) {
             state = state.copy(startupError = StartupError.CompletionSaveFailed)
             return false
@@ -377,7 +394,8 @@ class PlaybackController(
     private fun observe(head: Long): Boolean {
         val chapter = state.selected ?: return true
         val rendered = queue ?: return true
-        val word = rendered.wordAt(head) ?: return true
+        val word = rendered.advance(head) ?: return true
+        val passage = ChapterPassage(chapter, rendered.text, word, rendered.completedWord)
         if (state.phase == Phase.Starting) {
             val first = checkNotNull(rendered.firstWord).start
             try {
@@ -391,11 +409,11 @@ class PlaybackController(
                 lastPlayed = chapter,
                 unsavedChapters = state.unsavedChapters - chapter,
                 readChapters = state.readChapters - chapter,
-                passage = ChapterPassage(chapter, rendered.text, word),
+                passage = passage,
                 bookmarks = state.bookmarks + (chapter to first)
             )
-        } else if (word != state.passage?.word) {
-            state = state.copy(passage = ChapterPassage(chapter, rendered.text, word))
+        } else if (passage != state.passage) {
+            state = state.copy(passage = passage)
         }
         return true
     }
@@ -461,9 +479,14 @@ class PlaybackController(
     }
 }
 
-private class RenderQueue(val text: String, private val stream: MorsePcmStream, bufferSizeFrames: Int) {
-    private data class Start(val frame: Long, val word: WordRange)
-    private val starts = ArrayDeque<Start>()
+private class RenderQueue(
+    val text: String,
+    private val stream: MorsePcmStream,
+    bufferSizeFrames: Int,
+    initialCompleted: WordRange? = null
+) {
+    private data class QueuedWord(val startFrame: Long, val endFrame: Long, val word: WordRange)
+    private val words = ArrayDeque<QueuedWord>()
     private val samples = ShortArray(bufferSizeFrames)
     private var writeOffset = samples.size
     private var submitted = 0L
@@ -471,6 +494,8 @@ private class RenderQueue(val text: String, private val stream: MorsePcmStream, 
     private var renderSettings: SynthesisOptions? = null
     private var eof = false
     private var audible: WordRange? = null
+    var completedWord: WordRange? = initialCompleted
+        private set
     var firstWord: WordRange? = null
         private set
 
@@ -480,14 +505,14 @@ private class RenderQueue(val text: String, private val stream: MorsePcmStream, 
             if (!render(settings, 0, submitted)) return
             writeOffset = 0
         } else if (settings != renderSettings) {
-            val boundary = starts.firstOrNull { it.frame >= submitted }
+            val boundary = words.firstOrNull { it.startFrame >= submitted }
             if (boundary != null) {
                 // Keep every frame before the boundary, including the preceding word's remaining gap.
                 val bufferStart = submitted - writeOffset
-                val offset = (boundary.frame - bufferStart).toInt()
+                val offset = (boundary.startFrame - bufferStart).toInt()
                 stream.seekToWord(boundary.word.start)
-                while (starts.last().frame > boundary.frame) starts.removeLast()
-                starts.removeLast()
+                while (words.last().startFrame > boundary.startFrame) words.removeLast()
+                words.removeLast()
                 render(settings, offset, bufferStart)
             }
         }
@@ -508,14 +533,20 @@ private class RenderQueue(val text: String, private val stream: MorsePcmStream, 
         for (word in read.wordPositions) {
             val range = word.range()
             if (firstWord == null) firstWord = range
-            starts += Start(bufferStart + offset + word.frameOffset, range)
+            val startFrame = bufferStart + offset + word.frameOffset
+            words += QueuedWord(startFrame, startFrame + word.frameCount, range)
         }
         if (eof) samples.fill(0, fromIndex = end)
         return true
     }
 
-    fun wordAt(head: Long): WordRange? {
-        while (starts.isNotEmpty() && starts.first().frame < head) audible = starts.removeFirst().word
+    fun advance(head: Long): WordRange? {
+        while (words.isNotEmpty() && words.first().endFrame <= head) {
+            val finished = words.removeFirst().word
+            audible = finished
+            completedWord = finished
+        }
+        words.firstOrNull()?.takeIf { it.startFrame < head }?.let { audible = it.word }
         return audible
     }
 

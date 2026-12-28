@@ -3,6 +3,7 @@ package com.github.danieladams456.morsebook
 import java.math.BigInteger
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.time.Duration
@@ -51,7 +52,10 @@ private class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
             }
         }
     }
-    private val wordStartUnits = LongArray(words.size).also { starts ->
+    private val wordStartUnits = LongArray(words.size)
+    private val totalUnits: Long
+
+    init {
         var unit = 0L
         var wordIndex = 0
         for (i in message.indices) {
@@ -59,11 +63,12 @@ private class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
             if (c == ' ') {
                 unit += 7
             } else {
-                if (i == 0 || message[i - 1] == ' ') starts[wordIndex++] = unit
+                if (i == 0 || message[i - 1] == ' ') wordStartUnits[wordIndex++] = unit
                 else unit += 3
                 unit += charUnits.getValue(c)
             }
         }
+        totalUnits = unit
     }
 
     private var unitSamples = 0.0
@@ -102,6 +107,8 @@ private class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
         roundingError = 0.0
         return word.range()
     }
+
+    override fun wordAt(sourceOffset: Int): SourceRange? = words.getOrNull(wordIndex(sourceOffset))?.range()
 
     @Synchronized
     override fun seekToWord(sourceOffset: Int): SourceRange? = seekToIndex(wordIndex(sourceOffset))
@@ -156,11 +163,18 @@ private class DefaultMorsePcmStream(options: StreamOptions) : MorsePcmStream {
                 if (next == message.length) return false
                 val word = words.getOrNull(nextWord)
                 if (word != null && word.messageOffset == next) {
-                    starts.add(WordPosition(word.sourceOffset, word.sourceEndExclusive, frameOffset))
+                    val index = nextWord
                     nextWord++
                     unitSamples = sampleRateHz * 1.2 / options.wpm
                     rampSamples = minOf(sampleRateHz * 0.005, unitSamples / 2).roundToInt()
                     phaseStep = 2 * PI * options.toneHz / sampleRateHz
+                    val wordUnits = if (index + 1 < words.size) {
+                        wordStartUnits[index + 1] - wordStartUnits[index] - 7
+                    } else {
+                        totalUnits - wordStartUnits[index]
+                    }
+                    val frameCount = floor(wordUnits * unitSamples + roundingError).toInt()
+                    starts.add(WordPosition(word.sourceOffset, word.sourceEndExclusive, frameOffset, frameCount))
                 }
                 pattern = codes.getValue(message[next++])
                 mark = 0
