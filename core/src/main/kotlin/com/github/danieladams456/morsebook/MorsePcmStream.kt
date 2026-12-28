@@ -1,5 +1,7 @@
 package com.github.danieladams456.morsebook
 
+import kotlin.time.Duration
+
 const val DEFAULT_SAMPLE_RATE_HZ = 48_000
 val WPM_RANGE = 5..100
 val TONE_HZ_RANGE = 300..1200
@@ -44,6 +46,13 @@ interface MorsePcmStream {
      * Works during playback and after EOF. Returns null if the text has no playable words.
      */
     fun seekToWord(sourceOffset: Int): SourceRange?
+
+    /** Seek by [offset] relative to the stream's current Morse-unit position at [wpm],
+     * resolving to the covering playable word (clamped to the first and last playable words)
+     * and beginning the next read at that word's first mark. Works during playback and after EOF.
+     * Returns null if the text has no playable words.
+     */
+    fun seekByDuration(offset: Duration, wpm: Int): SourceRange?
 
     /** Fills the buffer slice and reports each word in the read containing its first frame.
      * Each new word uses this read's options for the whole word and its following gap.

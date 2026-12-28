@@ -2,6 +2,7 @@ package com.github.danieladams456.morsebook.app.playback
 
 import com.github.danieladams456.morsebook.*
 import com.github.danieladams456.morsebook.app.data.Book
+import kotlin.time.Duration
 
 data class ChapterKey(val book: String, val chapter: String)
 data class WordRange(val start: Int, val endExclusive: Int)
@@ -270,6 +271,48 @@ class PlaybackController(
     // A rejected seek also settles the passage UI's wait for this request.
     internal fun completeSeek(requestId: Long) {
         state = state.copy(completedSeekId = requestId)
+    }
+
+    fun seekBy(offset: Duration): Long {
+        val chapter = state.selected ?: return generation
+        val track = output
+        try {
+            if (track != null) {
+                track.pause()
+                if (!observe(track.playedFrames())) {
+                    release(StartupError.PlaybackFailed)
+                    return generation
+                }
+            }
+            val stream = streamFor(chapter)
+            val first = stream.pcm.seekToWord(0)?.start
+            if (first == null) {
+                track?.start()
+                return generation
+            }
+            val anchor = if (track != null) state.audibleWord ?: state.bookmarks[chapter] ?: 0
+                else state.bookmarks[chapter] ?: 0
+            stream.pcm.seekToWord(anchor)
+            val word = checkNotNull(stream.pcm.seekByDuration(offset, state.settings.wpm)).wordRange()
+            if (track == null && chapter !in state.bookmarks && word.start == first) {
+                return generation
+            }
+            savePosition(chapter, word.start, ChapterPassage(chapter, stream.source, word))
+            if (track != null) {
+                track.flush()
+                queue = RenderQueue(stream.source, stream.pcm, track.bufferSizeFrames)
+                lastSaveHead = 0
+                generation++
+                track.start()
+            }
+        } catch (_: java.io.IOException) {
+            if (track == null) state = state.copy(startupError = StartupError.PlaybackFailed)
+            else release(StartupError.PlaybackFailed)
+        } catch (_: RuntimeException) {
+            if (track == null) state = state.copy(startupError = StartupError.PlaybackFailed)
+            else release(StartupError.PlaybackFailed)
+        }
+        return generation
     }
 
     fun changeSettings(settings: SynthesisOptions): Long {

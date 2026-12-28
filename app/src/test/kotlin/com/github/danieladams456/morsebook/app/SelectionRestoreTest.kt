@@ -23,6 +23,7 @@ import com.github.danieladams456.morsebook.app.playback.*
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Rule
 import org.junit.Test
@@ -57,6 +58,7 @@ class SelectionRestoreTest {
             onSeek(chapter, sourceOffset)
             return ++seekId
         }
+        override fun seekBy(offset: Duration) = error("unexpected seekBy")
         override fun requestPlay(chapter: ChapterKey) = error("unexpected play")
         override fun setRead(chapter: ChapterKey, read: Boolean) {
             state.value = edit(state.value, chapter, read)
@@ -578,6 +580,7 @@ class SelectionRestoreTest {
             override fun pause() { commands += "pause" }
             override fun next(source: ChapterKey) { commands += "next" }
             override fun seek(chapter: ChapterKey, sourceOffset: Int) = error("unexpected seek")
+            override fun seekBy(offset: Duration) { commands += "seekBy $offset" }
             override fun restart() { commands += "restart" }
             override fun setRead(chapter: ChapterKey, read: Boolean) { commands += "set read ${chapter.chapter} $read" }
         }

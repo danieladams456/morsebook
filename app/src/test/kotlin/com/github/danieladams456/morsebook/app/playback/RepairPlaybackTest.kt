@@ -12,6 +12,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.*
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.*
 import org.junit.After
 import org.junit.runner.RunWith
@@ -240,9 +242,67 @@ class RepairPlaybackTest {
 
     @Test fun reservedSeekCompletesWithoutChangingTheBookmark() = duringFailedDeletion { runtime ->
         val seek = runtime.seek(key, 0)
+        runtime.seekBy((-15).seconds)
         drain()
         assertEquals(seek, runtime.state.value.completedSeekId)
         assertEquals(6, runtime.state.value.bookmarks[key])
+    }
+
+    @Test fun runtimeSeekByUpdatesBookmarkWhilePausedAndPlaying() = runBlocking {
+        // "E " * 20: each word + gap = 8 units = 480ms at 20 WPM.
+        val chapterText = "E ".repeat(20)
+        LocalLibrary(books).addGutenberg(entry) { chapterText }
+        worker.submit { app.reading.started(key, 20) }.get(10, TimeUnit.SECONDS)
+        val writes = java.util.concurrent.atomic.AtomicInteger()
+        var flushes = 0
+        val audio = object : AudioDevice {
+            override fun acquireFocus() = true
+            override fun abandonFocus() = Unit
+            override fun open() = object : PcmOutput {
+                override val bufferSizeFrames = 4096
+                override fun start() = Unit
+                override fun write(samples: ShortArray, offset: Int, length: Int): Int {
+                    writes.incrementAndGet()
+                    return length
+                }
+                override fun playedFrames() = 1L
+                override fun pause() = Unit
+                override fun flush() { flushes++ }
+                override fun close() = Unit
+            }
+        }
+        val runtime = PlaybackRuntime(app, worker, PlaybackSettings(app.store), audio)
+        runtime.ready.await()
+        drain()
+        assertEquals(20, runtime.state.value.bookmarks[key])
+
+        // Paused backward seek by 960ms (-2 words: 20 -> 16).
+        runtime.seekBy((-960).milliseconds)
+        drain()
+        assertEquals(Phase.Paused, runtime.state.value.phase)
+        assertEquals(16, runtime.state.value.bookmarks[key])
+        assertEquals(16, worker.submit<Int?> { app.reading.chapters().single().offset }.get(10, TimeUnit.SECONDS))
+
+        // Start playback and verify playing seekBy flushes and resumes from the new target word.
+        val owner = PlaybackService()
+        runtime.start(runtime.nextRequest(), key, owner) {}
+        drain()
+        withTimeout(5000) {
+            while (runtime.state.value.phase != Phase.Playing) delay(5)
+        }
+        val flushesBefore = flushes
+        val writesBefore = writes.get()
+        runtime.seekBy((-960).milliseconds) // 16 -> 12
+        drain()
+        withTimeout(5000) {
+            while (writes.get() == writesBefore) delay(5)
+        }
+        assertEquals(Phase.Playing, runtime.state.value.phase)
+        assertEquals(12, runtime.state.value.bookmarks[key])
+        assertTrue(flushes > flushesBefore)
+        assertEquals(12, worker.submit<Int?> { app.reading.chapters().single().offset }.get(10, TimeUnit.SECONDS))
+        runtime.destroyed(owner)
+        drain()
     }
 
     @Test fun reservedReadEditShowsToastAndPreservesProgressAfterRollback() = duringFailedDeletion { runtime ->
