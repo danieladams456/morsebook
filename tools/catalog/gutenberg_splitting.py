@@ -318,7 +318,7 @@ _SEMI_CUE_SPLIT_RE = re.compile(r"\s*;\s+(?=(?:or\b|being\b|a\s+|an\s+|with\s+))
 
 _VOL_MARKER_RE = re.compile(
     r"\b(?:vol(?:ume)?s?\.?|part|book|no\.?|number|series|tome|issue|section|fasc\.?)"
-    r"\s*(?:[0-9]+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"(?:\s+|(?<=\.))(?:[0-9]+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten|"
     r"first|second|third|fourth|fifth)\b"
     r"|\b(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)"
     r"\s+(?:series|volume|part|book|edition)\b"
@@ -328,9 +328,9 @@ _VOL_MARKER_RE = re.compile(
 
 _PURE_VOL_RE = re.compile(
     r"^(?:(?:vol(?:ume)?s?\.?|part|book|no\.?|number|series|tome|issue|complete)"
-    r"\s*(?:[0-9]+|[ivxlcdm]+|one|two|three|four|five|first|second|third|fourth|fifth).*"
-    r"|(?:first|second|third|fourth|fifth|sixth)\s+(?:series|volume|part|book)"
-    r"|section\s+[A-Z0-9](?:\s*(?:,|and|&|-)\s*[A-Z0-9])*"
+    r"(?:\s+|(?<=\.))(?:[0-9]+|[ivxlcdm]+|one|two|three|four|five|first|second|third|fourth|fifth)\b.*"
+    r"|(?:first|second|third|fourth|fifth|sixth)\s+(?:series|volume|part|book)\b.*"
+    r"|section\s+[A-Z0-9](?:\s*(?:,|and|&|-)\s*[A-Z0-9])*\b"
     r"|\d{4}\s*-\s*\d{4}|\d{4})$",
     re.I,
 )
@@ -338,7 +338,7 @@ _PURE_VOL_RE = re.compile(
 _TRAILING_VOL_RE = re.compile(
     r"^(.*?)(?:\s*(?:—|--|-|\.|,)\s*)"
     r"((?:vol(?:ume)?s?\.?|part|book|no\.?|series|tome)"
-    r"\s*(?:[0-9]+|[ivxlcdm]+)(?:\s*(?:of\s+\d+|\(of\s+\d+\)|,\s*part\s+\w+))?)$",
+    r"(?:\s+|(?<=\.))(?:[0-9]+|[ivxlcdm]+)\b(?:\s*(?:of\s+\d+|\(of\s+\d+\)|,\s*part\s+\w+))?)$",
     re.I,
 )
 
@@ -393,15 +393,19 @@ def split_title(raw_title):
     if _PURE_VOL_RE.fullmatch(subtitle):
         return flat, ""
 
-    # Preserve distinguishing volume/part markers on the main title.
-    if not _VOL_MARKER_RE.search(title):
-        trailing = _TRAILING_VOL_RE.fullmatch(subtitle)
-        if trailing and trailing.group(1).strip():
+    # Preserve distinguishing volume/part markers on the main title, even when
+    # the title already carries a coarser marker (e.g. "Volume I" + "Part 1").
+    title_markers = {fold(m.group(0)) for m in _VOL_MARKER_RE.finditer(title)}
+    trailing = _TRAILING_VOL_RE.fullmatch(subtitle)
+    if trailing and trailing.group(1).strip():
+        volume = trailing.group(2).strip()
+        if fold(volume) not in title_markers:
             body = trailing.group(1).strip().rstrip(".,;:-— ")
-            volume = trailing.group(2).strip()
             if body:
-                return f"{title}, {volume}", _capitalize_leading(body)
-        if _VOL_MARKER_RE.search(subtitle):
-            return flat, ""
+                if all(fold(m.group(0)) in title_markers for m in _VOL_MARKER_RE.finditer(body)):
+                    return f"{title}, {volume}", _capitalize_leading(body)
+                return flat, ""
+    if any(fold(m.group(0)) not in title_markers for m in _VOL_MARKER_RE.finditer(subtitle)):
+        return flat, ""
 
     return title, _capitalize_leading(subtitle)

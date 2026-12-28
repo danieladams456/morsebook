@@ -159,6 +159,35 @@ class GutenbergTitleSplittingTest(unittest.TestCase):
             split_title("Mark Twain: A Biography. Volume I, Part 1: 1835-1866"),
             ("Mark Twain: A Biography. Volume I, Part 1: 1835-1866", ""),
         )
+        # Additional part/volume markers in the subtitle are checked even when title has one.
+        self.assertEqual(
+            split_title("The Works, Volume I: A Biography, Part 1"),
+            ("The Works, Volume I, Part 1", "A Biography"),
+        )
+        self.assertEqual(
+            split_title("The Works, Volume I: A Biography, Part 2"),
+            ("The Works, Volume I, Part 2", "A Biography"),
+        )
+        self.assertEqual(
+            split_title("Slave Narratives, Part 1: A Folk History, Volume II, Arkansas Narratives"),
+            ("Slave Narratives, Part 1: A Folk History, Volume II, Arkansas Narratives", ""),
+        )
+        # Duplicate marker already on title does not prevent clean splitting.
+        self.assertEqual(
+            split_title("A Sportsman's Sketches, Volume 2\r\nWorks of Ivan Turgenev, Volume 2"),
+            ("A Sportsman's Sketches, Volume 2", "Works of Ivan Turgenev, Volume 2"),
+        )
+        # Ordinary words starting with marker prefixes must not block subtitle splitting.
+        self.assertEqual(split_title("Memoirs: Parting Words"), ("Memoirs", "Parting Words"))
+        self.assertEqual(split_title("Memoirs: Book Club Memories"), ("Memoirs", "Book Club Memories"))
+        self.assertEqual(
+            split_title("The Social Cancer: A Complete English Version of Noli Me Tangere"),
+            ("The Social Cancer", "A Complete English Version of Noli Me Tangere"),
+        )
+        self.assertEqual(
+            split_title("My diary in Serbia: April 1, 1915-Nov. 1, 1915"),
+            ("My diary in Serbia", "April 1, 1915-Nov. 1, 1915"),
+        )
         self.assertEqual(split_title("   "), ("", ""))
 
 

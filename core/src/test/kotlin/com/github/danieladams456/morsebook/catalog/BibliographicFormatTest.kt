@@ -35,9 +35,17 @@ class BibliographicFormatTest {
             .addAuthors("Herman Melville")
             .setSource(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG).setExternalId("15"))
             .build()
+        val ivanhoe = Book.newBuilder()
+            .setId("pg-82")
+            .setTitle("Ivanhoe")
+            .setSubtitle("A Romance")
+            .addAuthors("Walter Scott")
+            .setSource(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG).setExternalId("82"))
+            .build()
         val bytes = ByteArrayOutputStream().also { out ->
             GZIPOutputStream(out).use { gz ->
                 CatalogEntry.newBuilder().addEditions(moby).build().writeDelimitedTo(gz)
+                CatalogEntry.newBuilder().addEditions(ivanhoe).build().writeDelimitedTo(gz)
             }
         }.toByteArray()
 
@@ -47,5 +55,9 @@ class BibliographicFormatTest {
         assertEquals("Or, The Whale", hit.subtitle)
         assertEquals("Herman Melville", hit.authors)
         assertEquals("Herman Melville", hit.compactAuthors)
+        // Full-title queries containing the original ':' or ';' delimiters still match.
+        assertEquals(listOf("pg-15"), search.search("Moby-Dick; or, The Whale").map { it.id })
+        assertEquals(listOf("pg-82"), search.search("Ivanhoe: A Romance").map { it.id })
+        assertEquals(emptyList(), search.search(" : ; "))
     }
 }

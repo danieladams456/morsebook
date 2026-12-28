@@ -62,7 +62,8 @@ private val marks = Regex("\\p{M}+")
 private fun fold(text: String): String {
     val plain = if (text.all { it.code < 128 }) text
         else Normalizer.normalize(text, Normalizer.Form.NFD).replace(marks, "")
-    return plain.lowercase(Locale.ROOT)
+    val lower = plain.lowercase(Locale.ROOT)
+    return if (':' in lower || ';' in lower) lower.replace(':', ' ').replace(';', ' ') else lower
 }
 
 private class CatalogSearch(input: InputStream, inspect: (List<Book>) -> Unit) : ContentSearch {
@@ -103,8 +104,9 @@ private class CatalogSearch(input: InputStream, inspect: (List<Book>) -> Unit) :
         ?.let { CatalogEdition(it) }
 
     override fun search(query: String, limit: Int): List<CatalogBook> {
-        if (query.isBlank()) return emptyList()
-        val terms = fold(query.trim()).split(Regex("\\s+"))
+        val folded = fold(query).trim()
+        if (folded.isEmpty()) return emptyList()
+        val terms = folded.split(Regex("\\s+"))
         return entries.asSequence().filter { entry -> terms.all { it in entry.terms } }
             .take(limit).map { it.book }.toList()
     }

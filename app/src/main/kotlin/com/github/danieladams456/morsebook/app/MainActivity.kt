@@ -157,14 +157,6 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
                     }
                 }
             }
-            if (book != null && chapter == null) {
-                if (book.subtitle.isNotBlank()) {
-                    Text(book.subtitle, style = MaterialTheme.typography.titleSmall)
-                }
-                if (book.authors.isNotBlank()) {
-                    Text(book.authors, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 8.dp))
-                }
-            }
             if (playbackState.historyStatus == HistoryStatus.Unavailable) {
                 Text("Reading history unavailable", style = MaterialTheme.typography.bodySmall)
             }
@@ -219,6 +211,12 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
                     }
                 }
                 book != null -> Column(Modifier.verticalScroll(bookScroll)) {
+                    if (book.subtitle.isNotBlank()) {
+                        Text(book.subtitle, style = MaterialTheme.typography.titleSmall)
+                    }
+                    if (book.authors.isNotBlank()) {
+                        Text(book.authors, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 8.dp))
+                    }
                     book.chapters.forEach { item ->
                         val id = ChapterKey(book.id, item.id)
                         val read = id in playbackState.readChapters
