@@ -130,7 +130,12 @@ class PlaybackController(
     }
 
     fun select(chapter: ChapterKey) {
-        if (chapter == state.selected) return
+        if (chapter == state.selected) {
+            if (state.phase == Phase.Paused && chapter in state.readChapters && chapter !in state.bookmarks && state.passage != null) {
+                state = state.copy(passage = null, startupError = null)
+            }
+            return
+        }
         pause()
         activeStream = null
         state = state.copy(selected = chapter, passage = null, startupError = null)

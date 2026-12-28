@@ -1524,6 +1524,19 @@ class PlaybackTest {
         assertNull(player.state.passage)
         assertNull(player.state.bookmarks[key])
         assertTrue(key in player.state.readChapters)
+
+        // Finish again and verify re-selecting the read chapter clears the retained completed passage
+        // so reopening it from the Book screen starts at the top (preview at offset 0).
+        val fourth = player.play()
+        repeat(100) { player.tick(fourth) }
+        track.head = totalFrames
+        player.tick(fourth)
+        assertEquals(ChapterPassage(key, text, t, t), player.state.passage)
+        player.select(key)
+        assertNull(player.state.passage)
+        assertNull(player.state.bookmarks[key])
+        assertTrue(key in player.state.readChapters)
+        assertEquals(ChapterPassage(key, text, e, null), player.preview(key, 0))
     }
 
     @Test fun chapterCompletionWithSuccessorAdvancesToSuccessorAndResetsCompletedWord() {
