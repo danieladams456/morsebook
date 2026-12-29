@@ -1,10 +1,10 @@
 {
-  "version": "2026.12.29.1",
+  "version": "2026.12.29.2",
   "schemaVersion": 1,
-  "url": "https://github.com/danieladams456/morsebook/releases/download/catalog-2026.12.29.1/catalog.pb.gz",
-  "sha256": "7b40df1bff02a119c8cfe2944f1224b55a79ee79f7b32c8c901a91bdc5cc914c",
-  "compressedBytes": 4374916,
-  "entries": 62417,
+  "url": "https://github.com/danieladams456/morsebook/releases/download/catalog-2026.12.29.2/catalog.pb.gz",
+  "sha256": "11d4f8fcdb64bf36d3168d9ddb98b151905047592171f6148e359bf62394640a",
+  "compressedBytes": 4381305,
+  "entries": 62378,
   "editions": 63757,
   "providers": {
     "gutenberg": 62197,
