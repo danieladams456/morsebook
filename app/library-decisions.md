@@ -106,6 +106,25 @@ Before moving files, the coordinator reserves the edition on the playback worker
 
 Deletion completes when the library entry and reading history are gone. If files remain, the app retries cleanup at startup and when adding that edition again. Cleanup of an old copy cannot clear a new copy’s reading history. If history removal fails, the app restores the book when possible. Otherwise it keeps the book unavailable until startup recovery completes.
 
+## Cover art
+
+Full-resolution covers are downloaded on demand and stored outside `book.pb` so the v1 protobuf schema stays untouched and installed manifests remain immutable after publication. List screens (**Library** and **Find Books**) rely solely on catalog thumbnails and never initiate cover network requests.
+
+### Sources and normalization
+
+Cover URLs are derived deterministically from `Book.source`:
+
+- **Standard Ebooks**: strip `https://standardebooks.org/ebooks/` from the canonical URL, replace `/` with `_`, take the first 100 characters (matching `tools/catalog/github.py`), and fetch `https://raw.githubusercontent.com/standardebooks/<repo>/master/images/cover.jpg`. Titled EPUB covers are never extracted.
+- **Project Gutenberg**: fetch `https://www.gutenberg.org/cache/epub/<number>/images/cover.jpg`.
+
+`NetworkCoverFetcher` enforces a 4 MiB wire cap, 15 s connect and 30 s read timeouts, a 60 s total deadline timer (matching `HttpTransport.kt`), status-code and `Content-Type` inspection before reading the body (non-image 200 responses such as HTML error pages fail transiently; unsupported `image/*` types classify as unavailable), and at most 5 HTTPS-only redirects (rejecting HTTP downgrades and malformed redirects). Downloaded bytes are checked with `inJustDecodeBounds` before decoding: only JPEG, PNG and WebP portraits with `width >= 240`, aspect ratio `height / width` in `1.15..1.9`, and bounded source dimensions/pixels are accepted. Valid images are decoded with power-of-two `inSampleSize`, scaled preserving aspect ratio to fit within `600 × 900` px without upscaling, and encoded as lossy WebP (quality 82) before touching disk.
+
+### Two-layer cache and install ordering
+
+- **Layer 1 (`CoverLoader` over `CoverCache` in `cacheDir/covers/` and `CoverFetcher`)**: `CoverCache` is a pure disk store storing transcoded covers under lowercase hex `SHA-256(url)` using temp-file + atomic rename; each hit checks expiry and updates `lastModified`, and each write removes stray `.tmp` files and entries older than 14 days, then evicts oldest-`lastModified` entries until total size is at most 20 MiB. `CoverLoader` orchestrates URL fetches over `CoverCache` and `CoverFetcher`: distinct-URL fetches/transcodes are capped at 3 concurrent permits to bound peak memory and sockets, while concurrent callers for the same URL share one fetch via ref-counted cancellation—leaving **Book Details** cancels a sole preview waiter, while adding the book hands off a second waiter before the catalog browser closes so the in-flight fetch finishes once and promotes into the book directory. Definitive misses are cached in memory (capped at 500 URLs) for the session; transient failures enter a 15-second cooldown.
+- **Layer 2 (`books/<id>/` via `CoverRepository` + `LibraryCoordinator`)**: **Add to Library** and **Repair book** download and publish chapter text and `book.pb` only—cover failures or latency never block or fail installation. Post-install promotion and **Book** / **Now Playing** navigation persist the cover atomically to format-neutral `books/<id>/cover.img` (or 0-byte `books/<id>/.cover-unavailable` on HTTP 404/410, oversize > 4 MiB, or invalid/non-portrait images) through `LibraryCoordinator`'s mutation lock without pausing playback. Transient errors (offline, DNS, timeout, HTTP 429/5xx, bad redirects) persist nothing and retry once on a subsequent navigation after the cooldown. Missing, empty or corrupt cover files never fail `LocalLibrary` validation or mark a book **Unable to load**. Deleting a book removes its cover state with its directory; repairing replaces the directory atomically and re-promotes or re-fetches post-repair.
+- **Offline test hook**: `MorseApplication.createCoverFetcher()` returns `null` in `FixtureApplication` (device/Maestro journeys) and unit-test applications, and `FixtureRunner` disables the fetcher via `MorseApplication.disableCoverFetcher()` before app creation during instrumentation tests. When disabled, `CoverLoader.peek()` and `CoverLoader.load()` still serve/promote any existing local cache hit with zero network calls, returning `Disabled` on a cache miss, and `CoverRepository` never writes `.cover-unavailable`.
+
 ## Turning text into chapters
 
 The sample set covered Alice’s Adventures in Wonderland (11), Frankenstein (84), A Tale of Two Cities (98), Pride and Prejudice (1342), The Adventures of Sherlock Holmes (1661), Moby-Dick (2701), Dracula (345), Tom Sawyer (74), Huckleberry Finn (76), and Treasure Island (120).

@@ -85,11 +85,17 @@ class MainActivity : ComponentActivity() {
                     return@MorsebookTheme
                 }
                 val installed = app.coordinator
+                val covers = app.covers
                 val books by installed.books.collectAsState()
                 val pending by installed.pendingDeletionTitles.collectAsState()
                 val unavailable by installed.unavailableTitles.collectAsState()
                 LibraryBrowser(books, app.playback, passageViewport, catalogFactory = {
-                    CatalogBrowserModel(installed, { openCatalog(app) }, ProviderImporter())
+                    CatalogBrowserModel(
+                        installed,
+                        { openCatalog(app) },
+                        ProviderImporter(),
+                        onBookInstalled = { id -> covers.promoteInstalledCover(id) },
+                    )
                 }, deleteBook = { id ->
                     try {
                         installed.deleteBook(id)
@@ -97,7 +103,9 @@ class MainActivity : ComponentActivity() {
                         android.util.Log.w("Library", "Book deletion pending recovery", failure)
                         Toast.makeText(app, "Deletion incomplete. Will retry at startup.", Toast.LENGTH_LONG).show()
                     }
-                }, unavailable = unavailable, pending = pending)
+                }, unavailable = unavailable, pending = pending,
+                    fetchCoverPreview = { book -> covers.fetchPreview(book) },
+                    ensureInstalledCover = { book -> covers.ensureInstalledCover(book) })
             }
         }
     }
@@ -106,7 +114,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewport: ChapterViewport? = null,
                             catalogFactory: (() -> CatalogBrowserModel)? = null, deleteBook: (suspend (String) -> Unit)? = null,
-                            unavailable: Map<String, String> = emptyMap(), pending: Map<String, String> = emptyMap()) {
+                            unavailable: Map<String, String> = emptyMap(), pending: Map<String, String> = emptyMap(),
+                            fetchCoverPreview: (suspend (morsebook.v1.Book) -> Unit)? = null,
+                            ensureInstalledCover: (suspend (Book) -> Unit)? = null) {
     val playbackState by playback.state.collectAsState()
     if (playbackState.historyStatus == HistoryStatus.Loading) {
         Surface(Modifier.fillMaxSize()) {
@@ -123,15 +133,20 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
     if ((findingBooks || repairId != null) && catalogFactory != null) {
         val model = viewModel<CatalogBrowserModel>(rememberViewModelStoreOwner()) { catalogFactory() }
         LaunchedEffect(model) { repairId?.let(model::repair) }
-        CatalogBrowser(model, close = { findingBooks = false; repairId = null }) { id ->
+        CatalogBrowser(model, close = { findingBooks = false; repairId = null }, open = { id ->
             repairId = null
             bookId = id
             chapterId = null
             findingBooks = false
-        }
+        }, fetchCoverPreview = fetchCoverPreview)
         return
     }
     val book = books.find { it.id == bookId }
+    val activeBookId = book?.id
+    LaunchedEffect(activeBookId) {
+        val target = book ?: return@LaunchedEffect
+        ensureInstalledCover?.invoke(target)
+    }
     val displayedId = if (chapterId != null) {
         playbackState.selected?.takeIf { it.book == bookId }?.chapter ?: chapterId
     } else null

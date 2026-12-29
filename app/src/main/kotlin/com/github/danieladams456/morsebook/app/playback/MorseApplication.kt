@@ -2,11 +2,16 @@ package com.github.danieladams456.morsebook.app.playback
 
 import android.app.Application
 import androidx.room.Room
-import com.github.danieladams456.morsebook.app.data.ReadingDatabase
-import com.github.danieladams456.morsebook.app.data.loadReading
-import com.github.danieladams456.morsebook.app.catalog.LocalLibrary
+import com.github.danieladams456.morsebook.app.catalog.CoverCache
+import com.github.danieladams456.morsebook.app.catalog.CoverFetcher
+import com.github.danieladams456.morsebook.app.catalog.CoverLoader
+import com.github.danieladams456.morsebook.app.catalog.CoverRepository
 import com.github.danieladams456.morsebook.app.catalog.LibraryCoordinator
 import com.github.danieladams456.morsebook.app.catalog.LibraryPlayback
+import com.github.danieladams456.morsebook.app.catalog.LocalLibrary
+import com.github.danieladams456.morsebook.app.catalog.NetworkCoverFetcher
+import com.github.danieladams456.morsebook.app.data.ReadingDatabase
+import com.github.danieladams456.morsebook.app.data.loadReading
 
 open class MorseApplication : Application() {
     internal val reading by lazy { Room.databaseBuilder(this, ReadingDatabase::class.java, "reading.db").build().reading() }
@@ -15,6 +20,18 @@ open class MorseApplication : Application() {
     }) }
     internal val coordinator get() = playback.coordinator
     val playback by lazy { PlaybackRuntime(this) }
+    @Volatile private var coverFetcherDisabled = false
+    internal val coverCache by lazy { CoverCache(cacheDir.resolve("covers")) }
+    internal val coverLoader by lazy {
+        CoverLoader(coverCache, if (coverFetcherDisabled) null else createCoverFetcher())
+    }
+    internal val covers by lazy { CoverRepository(coverLoader, { coordinator }) }
+
+    internal fun disableCoverFetcher() {
+        coverFetcherDisabled = true
+    }
+
+    open fun createCoverFetcher(): CoverFetcher? = NetworkCoverFetcher()
 
     internal fun createCoordinator(
         commands: LibraryPlayback,

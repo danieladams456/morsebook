@@ -118,17 +118,17 @@ class LocalLibraryTest {
         val metadata = entry.metadata.toBuilder().setId("edition-42")
             .addAuthors("Another author").addSubjects("Children's books")
             .build()
-        val bytes = byteArrayOf(1, 2, 3)
-        LocalLibrary(directory).addGutenberg(CatalogBook(metadata), Cover(CoverFormat.PNG, bytes)) {
+        LocalLibrary(directory).addGutenberg(CatalogBook(metadata)) {
             assertEquals(11, it)
             "Chapter I\n\nHello 😀 World."
         }
         val folder = directory.resolve(metadata.id)
-        assertEquals(setOf("book.pb", "1.txt", "cover.png"), folder.list()!!.toSet())
-        assertContentEquals(bytes, folder.resolve("cover.png").readBytes())
+        assertEquals(setOf("book.pb", "1.txt"), folder.list()!!.toSet())
         val reopened = LocalLibrary(directory)
         val book = reopened.books.value.single()
         assertEquals(metadata, book.metadata.toBuilder().clearChapters().build())
+        assertNull(book.coverFile)
+        assertFalse(book.coverUnavailable)
         assertEquals("Hello 😀 World.", reopened.loadChapterText(book.id, "1"))
         assertEquals(15, book.chapters.single().textLengthUtf16)
     }
@@ -241,7 +241,9 @@ class LocalLibraryTest {
         val directory = temp.newFolder()
         val library = LocalLibrary(directory)
         assertFailsWith<IllegalArgumentException> {
-            library.addGutenberg(entry, Cover(CoverFormat.JPEG, byteArrayOf())) { "Hello." }
+            library.add(entry, importer = BookImporter {
+                ImportedBook(listOf(com.github.danieladams456.morsebook.catalog.NormalizedChapter("", "Hello.")))
+            })
         }
         assertTrue(library.books.value.isEmpty())
         assertFalse(directory.resolve("pending").exists())
@@ -417,15 +419,14 @@ class LocalLibraryTest {
     }
 }
 
-internal fun LocalLibrary.addGutenberg(entry: CatalogBook, cover: Cover? = null, download: (Int) -> String) =
-    add(entry, cover, ProviderImporter(GutenbergImporter(download)))
+internal fun LocalLibrary.addGutenberg(entry: CatalogBook, download: (Int) -> String) =
+    add(entry, ProviderImporter(GutenbergImporter(download)))
 
 internal fun LocalLibrary.add(
     entry: CatalogBook,
-    cover: Cover? = null,
     importer: BookImporter,
     resetApproved: Boolean = false
 ): com.github.danieladams456.morsebook.app.data.Book {
     val repairing = prepare(entry.preferred) ?: return books.value.single { it.id == entry.id }
-    return commit(entry.preferred, importer.importBook(entry.metadata), repairing, resetApproved, cover)
+    return commit(entry.preferred, importer.importBook(entry.metadata), repairing, resetApproved)
 }

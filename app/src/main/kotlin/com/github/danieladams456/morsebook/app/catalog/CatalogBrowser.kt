@@ -34,8 +34,14 @@ import kotlinx.coroutines.withContext
 internal class CatalogBrowserModel(
     private val library: LibraryCoordinator,
     private val loadIndex: () -> ContentSearch,
-    private val importer: BookImporter
+    private val importer: BookImporter,
+    private val onBookInstalled: (String) -> Unit,
 ) : ViewModel() {
+    constructor(
+        library: LibraryCoordinator,
+        loadIndex: () -> ContentSearch,
+        importer: BookImporter,
+    ) : this(library, loadIndex, importer, {})
     val books = library.books
     val unavailableTitles = library.unavailableTitles
     val pendingDeletionTitles = library.pendingDeletionTitles
@@ -137,6 +143,7 @@ internal class CatalogBrowserModel(
         viewModelScope.launch {
             try {
                 val installed = operation()
+                onBookInstalled(installed.id)
                 if (installed.id == selected?.id) openedBook = installed.id else fallback = installed
             } catch (e: ResetRequired) {
                 reset = e
@@ -163,9 +170,19 @@ private val CatalogSelection.providerName: String
     }
 
 @Composable
-internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open: (String) -> Unit) {
+internal fun CatalogBrowser(
+    model: CatalogBrowserModel,
+    close: () -> Unit,
+    open: (String) -> Unit,
+    fetchCoverPreview: (suspend (morsebook.v1.Book) -> Unit)? = null,
+) {
     val books by model.books.collectAsState()
     val entry = model.selected
+    val previewId = entry?.id
+    LaunchedEffect(previewId) {
+        val target = entry ?: return@LaunchedEffect
+        fetchCoverPreview?.invoke(target.metadata)
+    }
     val scroll = key(model.query) { rememberLazyListState() }
     val back = {
         if (!model.adding) {

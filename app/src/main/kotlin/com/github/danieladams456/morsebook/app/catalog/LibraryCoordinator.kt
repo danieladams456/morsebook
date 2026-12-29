@@ -5,6 +5,7 @@ import com.github.danieladams456.morsebook.catalog.CatalogBook
 import com.github.danieladams456.morsebook.catalog.CatalogEdition
 import com.github.danieladams456.morsebook.catalog.CatalogSelection
 import com.github.danieladams456.morsebook.catalog.isSupportedEdition
+import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -64,6 +65,23 @@ internal class LibraryCoordinator(
                 }
             }
         }
+    }
+
+    private suspend fun <T> mutateCover(operation: () -> T): T {
+        ready.await()
+        return mutations.withLock {
+            withContext(Dispatchers.IO + NonCancellable) {
+                operation()
+            }
+        }
+    }
+
+    suspend fun saveCover(bookId: String, source: File): Boolean = mutateCover {
+        library.saveCover(bookId, source)
+    }
+
+    suspend fun markCoverUnavailable(bookId: String): Boolean = mutateCover {
+        library.markCoverUnavailable(bookId)
     }
 
     suspend fun deleteBook(id: String) = mutate(id, deleting = true) {
