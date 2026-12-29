@@ -40,7 +40,7 @@ internal object MorsebookPalette {
 
     val OnSurface = Color(0xFFECEFF5)
     val OnSurfaceVariant = Color(0xFF9EACC0)
-    val MutedText = Color(0xFF6E7C92)
+    val MutedText = Color(0xFF76859C)
 
     val Error = Color(0xFFCC8282)
     val OnError = Color(0xFF261111)

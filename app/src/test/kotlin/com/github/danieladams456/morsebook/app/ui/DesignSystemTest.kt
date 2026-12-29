@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -52,7 +53,29 @@ class DesignSystemTest {
         assertEquals(Color(0xFF9EACC0), scheme.onSurfaceVariant)
         assertEquals(Color(0xFFCC8282), scheme.error)
         assertEquals(Color.Transparent, scheme.surfaceTint)
-        assertEquals(Color(0xFF6E7C92), MorsebookExtendedColors().mutedText)
+        assertEquals(Color(0xFF76859C), MorsebookExtendedColors().mutedText)
+    }
+
+    @Test fun textTokensMeetMinimumContrastOnCanvasAndQuietCards() {
+        fun contrastRatio(foreground: Color, background: Color): Double {
+            val l1 = maxOf(foreground.luminance().toDouble(), background.luminance().toDouble())
+            val l2 = minOf(foreground.luminance().toDouble(), background.luminance().toDouble())
+            return (l1 + 0.05) / (l2 + 0.05)
+        }
+
+        val surfaces = listOf(MorsebookPalette.Canvas, MorsebookPalette.SurfaceContainerLow)
+        val textColors = listOf(
+            "onSurface" to MorsebookPalette.OnSurface,
+            "onSurfaceVariant" to MorsebookPalette.OnSurfaceVariant,
+            "mutedText" to MorsebookPalette.MutedText,
+            "error" to MorsebookPalette.Error,
+        )
+        for (surface in surfaces) {
+            for ((name, fg) in textColors) {
+                val ratio = contrastRatio(fg, surface)
+                assertTrue(ratio >= 4.5, "Expected $name contrast >= 4.5:1 on $surface, got $ratio")
+            }
+        }
     }
 
     @Test fun typographySplitsBookContentSerifAndAppChromeSansWithTabularNumerals() {

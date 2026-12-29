@@ -121,25 +121,19 @@ internal object MorsebookIcons {
 
     val PlaybackSettings: ImageVector by lazy {
         vector("PlaybackSettings") {
-            strokePath(strokeWidth = 1.8f) {
-                // Top track + knob
-                moveTo(4f, 6f)
-                lineTo(7f, 6f)
-                moveTo(11f, 6f)
-                lineTo(20f, 6f)
-                circle(9f, 6f, 2f)
-                // Middle track + knob
-                moveTo(4f, 12f)
-                lineTo(13f, 12f)
-                moveTo(17f, 12f)
-                lineTo(20f, 12f)
-                circle(15f, 12f, 2f)
-                // Bottom track + knob
-                moveTo(4f, 18f)
-                lineTo(8f, 18f)
-                moveTo(12f, 18f)
-                lineTo(20f, 18f)
-                circle(10f, 18f, 2f)
+            strokePath(strokeWidth = 1.9f) {
+                // Top track + hollow knob
+                moveTo(4f, 8.5f)
+                lineTo(7f, 8.5f)
+                moveTo(11.5f, 8.5f)
+                lineTo(20f, 8.5f)
+                circle(9.25f, 8.5f, 2.25f)
+                // Bottom track + hollow knob
+                moveTo(4f, 15.5f)
+                lineTo(12.5f, 15.5f)
+                moveTo(17f, 15.5f)
+                lineTo(20f, 15.5f)
+                circle(14.75f, 15.5f, 2.25f)
             }
         }
     }
