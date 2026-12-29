@@ -26,9 +26,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
-import morsebook.v1.Book
-import morsebook.v1.Source
-import morsebook.v1.SourceType
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -36,55 +33,7 @@ import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
-class CoverArtTest {
-    private fun seBook(externalId: String) = Book.newBuilder()
-        .setId("se-test")
-        .setTitle("Title")
-        .setSource(Source.newBuilder().setType(SourceType.STANDARD_EBOOKS).setExternalId(externalId))
-        .build()
-
-    private fun pgBook(externalId: String) = Book.newBuilder()
-        .setId("pg-test")
-        .setTitle("Title")
-        .setSource(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG).setExternalId(externalId))
-        .build()
-
-    @Test fun coverUrlForStandardEbooksMatchesGithubRepositorySlug() {
-        assertEquals(
-            "https://raw.githubusercontent.com/standardebooks/jane-austen_pride-and-prejudice/master/images/cover.jpg",
-            coverUrlFor(seBook("https://standardebooks.org/ebooks/jane-austen/pride-and-prejudice")),
-        )
-        assertEquals(
-            "https://raw.githubusercontent.com/standardebooks/fyodor-dostoevsky_the-brothers-karamazov_constance-garnett/master/images/cover.jpg",
-            coverUrlFor(seBook("https://standardebooks.org/ebooks/fyodor-dostoevsky/the-brothers-karamazov/constance-garnett")),
-        )
-        val longAuthor = "a".repeat(60)
-        val longTitle = "b".repeat(60)
-        val expectedRepo = ("${longAuthor}_${longTitle}").take(100)
-        assertEquals(100, expectedRepo.length)
-        assertEquals(
-            "https://raw.githubusercontent.com/standardebooks/$expectedRepo/master/images/cover.jpg",
-            coverUrlFor(seBook("https://standardebooks.org/ebooks/$longAuthor/$longTitle")),
-        )
-    }
-
-    @Test fun coverUrlForProjectGutenbergUsesCacheImagePath() {
-        assertEquals(
-            "https://www.gutenberg.org/cache/epub/1342/images/cover.jpg",
-            coverUrlFor(pgBook("1342")),
-        )
-    }
-
-    @Test fun coverUrlForRejectsInvalidOrUnsupportedSources() {
-        assertNull(coverUrlFor(Book.newBuilder().setId("x").setTitle("No source").build()))
-        assertNull(coverUrlFor(pgBook("0")))
-        assertNull(coverUrlFor(pgBook("-5")))
-        assertNull(coverUrlFor(pgBook("abc")))
-        assertNull(coverUrlFor(seBook("http://standardebooks.org/ebooks/a/b")))
-        assertNull(coverUrlFor(seBook("https://standardebooks.org/ebooks/onlyone")))
-        assertNull(coverUrlFor(seBook("https://example.com/ebooks/a/b")))
-    }
-
+class CoverFetcherTest {
     private fun encodeBitmap(width: Int, height: Int, format: Bitmap.CompressFormat): ByteArray {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(Color.rgb(64, 96, 128))

@@ -83,8 +83,8 @@ class CoverJourneyTest {
         val fetches = AtomicInteger()
         val fetchStarted = CompletableDeferred<Unit>()
         val releaseCover = CompletableDeferred<CoverFetchResult>()
-        val cache = CoverCache(
-            directory = temp.newFolder("covers"),
+        val loader = CoverLoader(
+            cache = CoverCache(temp.newFolder("covers")),
             fetcher = { url ->
                 assertEquals(coverUrlFor(entry.metadata), url)
                 fetches.incrementAndGet()
@@ -92,7 +92,7 @@ class CoverJourneyTest {
                 releaseCover.await()
             },
         )
-        val covers = CoverManager(cache, { app.coordinator })
+        val covers = CoverRepository(loader, { app.coordinator })
 
         ui.setContent {
             MorsebookTheme {
@@ -155,8 +155,8 @@ class CoverJourneyTest {
         val index = writeIndex(entry)
         val started = CompletableDeferred<Unit>()
         val cancelled = CompletableDeferred<Unit>()
-        val cache = CoverCache(
-            directory = temp.newFolder("covers"),
+        val loader = CoverLoader(
+            cache = CoverCache(temp.newFolder("covers")),
             fetcher = {
                 started.complete(Unit)
                 try {
@@ -167,7 +167,7 @@ class CoverJourneyTest {
                 }
             },
         )
-        val covers = CoverManager(cache, { app.coordinator })
+        val covers = CoverRepository(loader, { app.coordinator })
 
         ui.setContent {
             MorsebookTheme {
@@ -209,15 +209,15 @@ class CoverJourneyTest {
         val now = AtomicLong(1_000_000L)
         val fetches = AtomicInteger()
         val attemptsCompleted = AtomicInteger()
-        val cache = CoverCache(
-            directory = temp.newFolder("covers"),
+        val loader = CoverLoader(
+            cache = CoverCache(temp.newFolder("covers"), clock = now::get),
             fetcher = {
                 if (fetches.incrementAndGet() == 1) CoverFetchResult.Failed
                 else CoverFetchResult.Bytes(portraitJpeg(400, 600))
             },
             clock = now::get,
         )
-        val covers = CoverManager(cache, { app.coordinator })
+        val covers = CoverRepository(loader, { app.coordinator })
 
         ui.setContent {
             MorsebookTheme {
@@ -262,10 +262,10 @@ class CoverJourneyTest {
         assertEquals(2, fetches.get())
     }
 
-    @Test fun disableCoverFetcherHookDisablesApplicationCoverCacheBeforeInit() = runBlocking {
+    @Test fun disableCoverFetcherHookDisablesApplicationCoverLoaderBeforeInit() = runBlocking {
         val app = RuntimeEnvironment.getApplication() as MorseApplication
         app.disableCoverFetcher()
-        assertFalse(app.coverCache.isFetchingEnabled)
+        assertFalse(app.coverLoader.isFetchingEnabled)
         val pg = catalogBook(11, "Alice in Wonderland", "Lewis Carroll", "")
         app.library.addGutenberg(pg) { "Chapter I\n\nOffline." }
         assertNull(app.covers.ensureInstalledCover(app.library.books.value.single()))

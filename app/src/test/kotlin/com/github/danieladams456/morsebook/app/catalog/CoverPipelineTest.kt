@@ -15,6 +15,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import morsebook.v1.Book
+import morsebook.v1.Source
+import morsebook.v1.SourceType
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
 
@@ -24,16 +27,64 @@ class CoverPipelineTest {
     private val pgEntry = catalogBook(1342, "Pride and Prejudice", "Jane Austen", "")
     private val seEntry = standardEntry()
 
-    private fun newCache(
+    private fun seBook(externalId: String) = Book.newBuilder()
+        .setId("se-test")
+        .setTitle("Title")
+        .setSource(Source.newBuilder().setType(SourceType.STANDARD_EBOOKS).setExternalId(externalId))
+        .build()
+
+    private fun pgBook(externalId: String) = Book.newBuilder()
+        .setId("pg-test")
+        .setTitle("Title")
+        .setSource(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG).setExternalId(externalId))
+        .build()
+
+    private fun newLoader(
         dir: File = temp.newFolder(),
         fetcher: CoverFetcher?,
         clock: () -> Long = System::currentTimeMillis,
-    ) = CoverCache(
-        directory = dir,
+    ) = CoverLoader(
+        cache = CoverCache(directory = dir, clock = clock),
         fetcher = fetcher,
         clock = clock,
         transcode = { it },
     )
+
+    @Test fun coverUrlForStandardEbooksMatchesGithubRepositorySlug() {
+        assertEquals(
+            "https://raw.githubusercontent.com/standardebooks/jane-austen_pride-and-prejudice/master/images/cover.jpg",
+            coverUrlFor(seBook("https://standardebooks.org/ebooks/jane-austen/pride-and-prejudice")),
+        )
+        assertEquals(
+            "https://raw.githubusercontent.com/standardebooks/fyodor-dostoevsky_the-brothers-karamazov_constance-garnett/master/images/cover.jpg",
+            coverUrlFor(seBook("https://standardebooks.org/ebooks/fyodor-dostoevsky/the-brothers-karamazov/constance-garnett")),
+        )
+        val longAuthor = "a".repeat(60)
+        val longTitle = "b".repeat(60)
+        val expectedRepo = ("${longAuthor}_${longTitle}").take(100)
+        assertEquals(100, expectedRepo.length)
+        assertEquals(
+            "https://raw.githubusercontent.com/standardebooks/$expectedRepo/master/images/cover.jpg",
+            coverUrlFor(seBook("https://standardebooks.org/ebooks/$longAuthor/$longTitle")),
+        )
+    }
+
+    @Test fun coverUrlForProjectGutenbergUsesCacheImagePath() {
+        assertEquals(
+            "https://www.gutenberg.org/cache/epub/1342/images/cover.jpg",
+            coverUrlFor(pgBook("1342")),
+        )
+    }
+
+    @Test fun coverUrlForRejectsInvalidOrUnsupportedSources() {
+        assertNull(coverUrlFor(Book.newBuilder().setId("x").setTitle("No source").build()))
+        assertNull(coverUrlFor(pgBook("0")))
+        assertNull(coverUrlFor(pgBook("-5")))
+        assertNull(coverUrlFor(pgBook("abc")))
+        assertNull(coverUrlFor(seBook("http://standardebooks.org/ebooks/a/b")))
+        assertNull(coverUrlFor(seBook("https://standardebooks.org/ebooks/onlyone")))
+        assertNull(coverUrlFor(seBook("https://example.com/ebooks/a/b")))
+    }
 
     @Test fun promotesCachedCoverIntoBookDirectoryWithoutModifyingBookPb() = runBlocking {
         val booksDir = temp.newFolder("books")
@@ -42,13 +93,13 @@ class CoverPipelineTest {
         val coverBytes = "valid-webp-bytes".toByteArray()
         val library = LocalLibrary(booksDir)
         val coordinator = LibraryCoordinator(library)
-        val cache = newCache(cacheDir, fetcher = { fetches.incrementAndGet(); CoverFetchResult.Bytes(coverBytes) })
-        val manager = CoverManager(cache, coordinator)
+        val loader = newLoader(cacheDir, fetcher = { fetches.incrementAndGet(); CoverFetchResult.Bytes(coverBytes) })
+        val repository = CoverRepository(loader, coordinator)
 
         // Preview populates Layer 1 LRU cache
-        val preview = assertNotNull(manager.fetchPreview(seEntry.metadata))
+        val preview = assertNotNull(repository.fetchPreview(seEntry.metadata))
         assertEquals(1, fetches.get())
-        assertEquals(preview, manager.resolveCoverFile(seEntry.metadata))
+        assertEquals(preview, repository.resolveCoverFile(seEntry.metadata))
 
         // Install book (text + book.pb only)
         coordinator.addFirstAvailable(seEntry, fixtureImporter())
@@ -58,10 +109,10 @@ class CoverPipelineTest {
         assertNull(installed.coverFile)
         assertFalse(installed.coverUnavailable)
         // resolveCoverFile falls back to LRU cache immediately to avoid transition flash
-        assertEquals(preview, manager.resolveCoverFile(installed.metadata, installed))
+        assertEquals(preview, repository.resolveCoverFile(installed.metadata, installed))
 
         // Promote from cache -> zero additional network fetches
-        val durable = assertNotNull(manager.ensureInstalledCover(installed))
+        val durable = assertNotNull(repository.ensureInstalledCover(installed))
         assertEquals(1, fetches.get())
         assertEquals(booksDir.resolve("${installed.id}/$COVER_IMAGE_FILENAME"), durable)
         assertContentEquals(coverBytes, durable.readBytes())
@@ -71,7 +122,7 @@ class CoverPipelineTest {
         val live = library.books.value.single()
         assertEquals(durable, live.coverFile)
         assertFalse(live.coverUnavailable)
-        assertEquals(durable, manager.resolveCoverFile(live.metadata, live))
+        assertEquals(durable, repository.resolveCoverFile(live.metadata, live))
 
         val reopened = LocalLibrary(booksDir).books.value.single()
         assertEquals(durable, reopened.coverFile)
@@ -96,11 +147,11 @@ class CoverPipelineTest {
         coordinator.addFirstAvailable(pgEntry, GutenbergImporter { "Chapter I\n\nHello." })
         val manifestBefore = booksDir.resolve("${pgEntry.id}/book.pb").readBytes()
 
-        val manager1 = CoverManager(
-            newCache(fetcher = { fetches.incrementAndGet(); CoverFetchResult.Unavailable }),
+        val repository1 = CoverRepository(
+            newLoader(fetcher = { fetches.incrementAndGet(); CoverFetchResult.Unavailable }),
             coordinator,
         )
-        assertNull(manager1.ensureInstalledCover(library.books.value.single()))
+        assertNull(repository1.ensureInstalledCover(library.books.value.single()))
         assertEquals(1, fetches.get())
 
         val sentinel = booksDir.resolve("${pgEntry.id}/$COVER_UNAVAILABLE_FILENAME")
@@ -110,16 +161,16 @@ class CoverPipelineTest {
         assertTrue(library.books.value.single().coverUnavailable)
         assertNull(library.books.value.single().coverFile)
 
-        // Fresh LocalLibrary + fresh CoverCache session still honors .cover-unavailable and skips fetch
+        // Fresh LocalLibrary + fresh CoverLoader session still honors .cover-unavailable and skips fetch
         val reopenedLibrary = LocalLibrary(booksDir)
         val reopenedBook = reopenedLibrary.books.value.single()
         assertTrue(reopenedBook.coverUnavailable)
-        val manager2 = CoverManager(
-            newCache(fetcher = { fetches.incrementAndGet(); error("Must not retry unavailable cover") }),
+        val repository2 = CoverRepository(
+            newLoader(fetcher = { fetches.incrementAndGet(); error("Must not retry unavailable cover") }),
             LibraryCoordinator(reopenedLibrary),
         )
-        assertNull(manager2.ensureInstalledCover(reopenedBook))
-        assertNull(manager2.fetchPreview(reopenedBook.metadata))
+        assertNull(repository2.ensureInstalledCover(reopenedBook))
+        assertNull(repository2.fetchPreview(reopenedBook.metadata))
         assertEquals(1, fetches.get())
     }
 
@@ -131,16 +182,16 @@ class CoverPipelineTest {
         val coordinator = LibraryCoordinator(library)
         coordinator.addFirstAvailable(pgEntry, GutenbergImporter { "Chapter I\n\nHello." })
 
-        val cache = newCache(
+        val loader = newLoader(
             fetcher = {
                 if (fetches.incrementAndGet() == 1) CoverFetchResult.Failed
                 else CoverFetchResult.Bytes("retry-cover".toByteArray())
             },
             clock = now::get,
         )
-        val manager = CoverManager(cache, coordinator)
+        val repository = CoverRepository(loader, coordinator)
 
-        assertNull(manager.ensureInstalledCover(library.books.value.single()))
+        assertNull(repository.ensureInstalledCover(library.books.value.single()))
         assertEquals(1, fetches.get())
         assertFalse(booksDir.resolve("${pgEntry.id}/$COVER_UNAVAILABLE_FILENAME").exists())
         assertFalse(booksDir.resolve("${pgEntry.id}/$COVER_IMAGE_FILENAME").exists())
@@ -148,7 +199,7 @@ class CoverPipelineTest {
 
         // Advance past cooldown and retry
         now.addAndGet(DEFAULT_COVER_FAILURE_COOLDOWN_MILLIS)
-        val durable = assertNotNull(manager.ensureInstalledCover(library.books.value.single()))
+        val durable = assertNotNull(repository.ensureInstalledCover(library.books.value.single()))
         assertEquals(2, fetches.get())
         assertEquals("retry-cover", durable.readText())
         assertEquals(durable, library.books.value.single().coverFile)
@@ -193,12 +244,12 @@ class CoverPipelineTest {
 
         val fetchStarted = CompletableDeferred<Unit>()
         val releaseFetch = CompletableDeferred<CoverFetchResult>()
-        val manager = CoverManager(
-            newCache(fetcher = { fetchStarted.complete(Unit); releaseFetch.await() }),
+        val repository = CoverRepository(
+            newLoader(fetcher = { fetchStarted.complete(Unit); releaseFetch.await() }),
             coordinator,
         )
 
-        val coverJob = async(Dispatchers.IO) { manager.ensureInstalledCover(book) }
+        val coverJob = async(Dispatchers.IO) { repository.ensureInstalledCover(book) }
         fetchStarted.await()
 
         coordinator.deleteBook(book.id)
@@ -243,11 +294,11 @@ class CoverPipelineTest {
 
         val reopened = LocalLibrary(booksDir, repairHistory = { _, _, _ -> })
         val coordinator = LibraryCoordinator(reopened)
-        val cache = newCache(cacheDir, fetcher = {
+        val loader = newLoader(cacheDir, fetcher = {
             fetches.incrementAndGet()
             CoverFetchResult.Bytes("fresh-cover".toByteArray())
         })
-        val manager = CoverManager(cache, coordinator)
+        val repository = CoverRepository(loader, coordinator)
 
         coordinator.repair(pgEntry.preferred, GutenbergImporter { "Chapter I\n\nRepaired text." })
         val repaired = reopened.books.value.single()
@@ -255,7 +306,7 @@ class CoverPipelineTest {
         assertFalse(repaired.coverUnavailable)
         assertFalse(booksDir.resolve("${pgEntry.id}/$COVER_UNAVAILABLE_FILENAME").exists())
 
-        val durable = assertNotNull(manager.ensureInstalledCover(repaired))
+        val durable = assertNotNull(repository.ensureInstalledCover(repaired))
         assertEquals(1, fetches.get())
         assertEquals("fresh-cover", durable.readText())
 
@@ -263,9 +314,9 @@ class CoverPipelineTest {
         assertTrue(booksDir.resolve("${pgEntry.id}/1.txt").delete())
         val reopenedAgain = LocalLibrary(booksDir, repairHistory = { _, _, _ -> })
         val coordinatorAgain = LibraryCoordinator(reopenedAgain)
-        val managerAgain = CoverManager(cache, coordinatorAgain)
+        val repositoryAgain = CoverRepository(loader, coordinatorAgain)
         coordinatorAgain.repair(pgEntry.preferred, GutenbergImporter { "Chapter I\n\nRepaired twice." })
-        val durableAgain = assertNotNull(managerAgain.ensureInstalledCover(reopenedAgain.books.value.single()))
+        val durableAgain = assertNotNull(repositoryAgain.ensureInstalledCover(reopenedAgain.books.value.single()))
         assertEquals(1, fetches.get())
         assertEquals("fresh-cover", durableAgain.readText())
     }
@@ -278,11 +329,11 @@ class CoverPipelineTest {
         val library = LocalLibrary(booksDir)
         library.addGutenberg(pgEntry) { "Chapter I\n\nOffline." }
         val coordinator = LibraryCoordinator(library)
-        val cache = CoverCache(temp.newFolder("covers"), fixtureApp.createCoverFetcher())
-        val manager = CoverManager(cache, coordinator)
+        val loader = CoverLoader(CoverCache(temp.newFolder("covers")), fixtureApp.createCoverFetcher())
+        val repository = CoverRepository(loader, coordinator)
 
-        assertNull(manager.ensureInstalledCover(library.books.value.single()))
-        assertNull(manager.fetchPreview(pgEntry.metadata))
+        assertNull(repository.ensureInstalledCover(library.books.value.single()))
+        assertNull(repository.fetchPreview(pgEntry.metadata))
         assertFalse(booksDir.resolve("${pgEntry.id}/$COVER_UNAVAILABLE_FILENAME").exists())
         assertFalse(library.books.value.single().coverUnavailable)
     }
@@ -303,11 +354,11 @@ class CoverPipelineTest {
         val cachedFile = cacheDir.resolve(coverCacheKey(cachedUrl)).apply { writeBytes(cachedBytes) }
         java.nio.file.Files.setLastModifiedTime(cachedFile.toPath(), java.nio.file.attribute.FileTime.fromMillis(now.get()))
 
-        val disabledCache = CoverCache(cacheDir, fetcher = null, clock = now::get)
-        val manager = CoverManager(disabledCache, coordinator)
+        val disabledLoader = CoverLoader(CoverCache(cacheDir, clock = now::get), fetcher = null, clock = now::get)
+        val repository = CoverRepository(disabledLoader, coordinator)
 
         // Existing cache entry promotes cleanly via promoteInstalledCover even when fetching is disabled
-        val promoteJob = assertNotNull(manager.promoteInstalledCover(pgEntry.id))
+        val promoteJob = assertNotNull(repository.promoteInstalledCover(pgEntry.id))
         promoteJob.join()
         val promoted = library.books.value.single { it.id == pgEntry.id }
         val durable = assertNotNull(promoted.coverFile)
@@ -316,7 +367,7 @@ class CoverPipelineTest {
 
         // Uncached entry makes zero network calls and never writes .cover-unavailable
         val uncached = library.books.value.single { it.id == otherEntry.id }
-        assertNull(manager.ensureInstalledCover(uncached))
+        assertNull(repository.ensureInstalledCover(uncached))
         assertFalse(booksDir.resolve("${otherEntry.id}/$COVER_UNAVAILABLE_FILENAME").exists())
         assertFalse(library.books.value.single { it.id == otherEntry.id }.coverUnavailable)
     }

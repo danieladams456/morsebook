@@ -3,8 +3,6 @@ package com.github.danieladams456.morsebook.app.catalog
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
-import com.github.danieladams456.morsebook.catalog.gutenbergNumber
-import com.github.danieladams456.morsebook.catalog.standardEbooksUrl
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -23,10 +21,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import morsebook.v1.Book as Metadata
-
-private const val STANDARD_EBOOKS_PREFIX = "https://standardebooks.org/ebooks/"
-private const val STANDARD_EBOOKS_REPO_MAX_LENGTH = 100
 
 internal const val MAX_COVER_WIRE_BYTES = 4 * 1024 * 1024
 internal const val COVER_CONNECT_TIMEOUT_MILLIS = 15_000
@@ -46,19 +40,6 @@ internal const val COVER_WEBP_QUALITY = 82
 private val ALLOWED_COVER_MIMES = setOf("image/jpeg", "image/png", "image/webp")
 private val ALLOWED_RESPONSE_CONTENT_TYPES = ALLOWED_COVER_MIMES + setOf("image/jpg", "application/octet-stream")
 private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
-
-internal fun coverUrlFor(book: Metadata): String? {
-    book.standardEbooksUrl()?.let { canonical ->
-        val repo = canonical.removePrefix(STANDARD_EBOOKS_PREFIX)
-            .replace('/', '_')
-            .take(STANDARD_EBOOKS_REPO_MAX_LENGTH)
-        return "https://raw.githubusercontent.com/standardebooks/$repo/master/images/cover.jpg"
-    }
-    book.gutenbergNumber()?.let { number ->
-        return "https://www.gutenberg.org/cache/epub/$number/images/cover.jpg"
-    }
-    return null
-}
 
 sealed interface CoverFetchResult {
     class Bytes(val data: ByteArray) : CoverFetchResult

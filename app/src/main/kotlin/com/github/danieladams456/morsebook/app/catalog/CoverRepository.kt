@@ -1,6 +1,8 @@
 package com.github.danieladams456.morsebook.app.catalog
 
 import com.github.danieladams456.morsebook.app.data.Book
+import com.github.danieladams456.morsebook.catalog.gutenbergNumber
+import com.github.danieladams456.morsebook.catalog.standardEbooksUrl
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -11,20 +13,36 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import morsebook.v1.Book as Metadata
 
-internal class CoverManager(
-    private val cache: CoverCache,
+private const val STANDARD_EBOOKS_PREFIX = "https://standardebooks.org/ebooks/"
+private const val STANDARD_EBOOKS_REPO_MAX_LENGTH = 100
+
+internal fun coverUrlFor(book: Metadata): String? {
+    book.standardEbooksUrl()?.let { canonical ->
+        val repo = canonical.removePrefix(STANDARD_EBOOKS_PREFIX)
+            .replace('/', '_')
+            .take(STANDARD_EBOOKS_REPO_MAX_LENGTH)
+        return "https://raw.githubusercontent.com/standardebooks/$repo/master/images/cover.jpg"
+    }
+    book.gutenbergNumber()?.let { number ->
+        return "https://www.gutenberg.org/cache/epub/$number/images/cover.jpg"
+    }
+    return null
+}
+
+internal class CoverRepository(
+    private val loader: CoverLoader,
     private val coordinator: () -> LibraryCoordinator,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
     constructor(
-        cache: CoverCache,
+        loader: CoverLoader,
         coordinator: LibraryCoordinator,
         scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-    ) : this(cache, { coordinator }, scope)
+    ) : this(loader, { coordinator }, scope)
 
     fun resolveCoverFile(book: Metadata, installed: Book? = null): File? {
         installed?.coverFile?.takeIf { it.isFile && it.length() > 0L }?.let { return it }
-        return coverUrlFor(book)?.let(cache::peek)
+        return coverUrlFor(book)?.let(loader::peek)
     }
 
     suspend fun fetchPreview(book: Metadata): File? {
@@ -35,9 +53,9 @@ internal class CoverManager(
         }
         if (installed?.coverUnavailable == true) return null
         val url = coverUrlFor(book) ?: return null
-        return when (val result = cache.get(url)) {
-            is CoverCacheResult.Ready -> result.file
-            CoverCacheResult.Unavailable, CoverCacheResult.Failed, CoverCacheResult.Disabled -> null
+        return when (val result = loader.load(url)) {
+            is CoverLoadResult.Ready -> result.file
+            CoverLoadResult.Unavailable, CoverLoadResult.Failed, CoverLoadResult.Disabled -> null
         }
     }
 
@@ -50,8 +68,8 @@ internal class CoverManager(
         }
         if (current.coverUnavailable) return null
         val url = coverUrlFor(current.metadata) ?: return null
-        return when (val result = cache.get(url)) {
-            is CoverCacheResult.Ready -> {
+        return when (val result = loader.load(url)) {
+            is CoverLoadResult.Ready -> {
                 val latest = library.books.value.firstOrNull { it.id == current.id }
                 val latestCover = latest?.coverFile
                 if (latestCover != null && withContext(Dispatchers.IO) { latestCover.isFile && latestCover.length() > 0L }) {
@@ -63,11 +81,11 @@ internal class CoverManager(
                     null
                 }
             }
-            CoverCacheResult.Unavailable -> {
+            CoverLoadResult.Unavailable -> {
                 library.markCoverUnavailable(current.id)
                 null
             }
-            CoverCacheResult.Failed, CoverCacheResult.Disabled -> null
+            CoverLoadResult.Failed, CoverLoadResult.Disabled -> null
         }
     }
 
