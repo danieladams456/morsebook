@@ -25,7 +25,7 @@ Android backup rules exclude the Room database and DataStore files from cloud ba
 
 ### Catalog and installed books
 
-The [v1 schema](../core/src/main/proto/morsebook/v1/book.proto) defines a CatalogEntry with an ordered list of Book editions. The offline search asset is a gzip stream of length-delimited CatalogEntry messages. Python groups and orders the editions. Each Book carries a stable edition ID, title, a single source, individual authors and subjects. Only the source identifies a download target. Find Books reads it on demand. New libraries are empty.
+The [v1 schema](../core/src/main/proto/morsebook/v1/book.proto) defines a CatalogEntry with an ordered list of Book editions. The offline search asset is a gzip stream of length-delimited CatalogEntry messages. Python groups and orders the editions. Each Book carries a stable edition ID, title, optional subtitle, a single source, individual display-ready authors and subjects. Only the source identifies a download target. Find Books reads it on demand. New libraries are empty.
 
 For Gutenberg #1342 the catalog assigns `pg-1342` as the book ID and stores `1342` as the source’s external ID. Installation copies the full message, fills in ordered chapters and writes one undelimited `books/pg-1342/book.pb`. The directory name must equal the book ID. Each chapter has a separate UTF-8 `<chapter-id>.txt` file. Its length counts UTF-16 code units in the saved text, matching Kotlin `String.length` and Room offsets. An optional supplied cover lives alongside these files as `cover.jpg` or `cover.png`. The installer publishes the entire staged directory atomically.
 
@@ -36,7 +36,7 @@ The Library reopens these files independently of search. Room keys remain the bo
 LibraryBrowser collects playback state and uses saveable IDs and flags for navigation. ChapterViewport is activity-scoped. Find Books and Book Details share a CatalogBrowserModel scoped to the open browser. Closing the browser clears that scope.
 
 - **Library** lists installed books and marks the book last played. Opening a book changes only the route. Its plus button opens **Find Books**.
-- **Find Books** searches the title and authors of the first supported edition in each entry and displays that edition. Selecting a result opens Book Details.
+- **Find Books** searches the title, subtitle and authors of the first supported edition in each entry and displays that edition. Selecting a result opens Book Details.
 - **Book Details** shows the edition and provider. Adding or repairing an edition publishes its chapters to the local library and opens Book.
 - **Book** takes a book ID and joins the ordered chapters with reading progress. Unread rows have no progress indicator, partially read rows show the audible or saved word’s position within the chapter text, and read rows show a checkmark. The last-played icon is independent of status. Tapping a chapter selects it and opens Now Playing. Long-press actions send explicit mark-read or mark-unread commands.
 - **Now Playing** follows the controller's selected chapter, including automatic transitions. It renders Play/Pause, Restart, Next and the two app-wide settings. For example, playing chapter 2 and then opening chapter 5 shows chapter 5 paused. Chapter 2 keeps its icon until another chapter actually plays.

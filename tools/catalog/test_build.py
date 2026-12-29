@@ -229,12 +229,33 @@ Waves","Marín, Alex; Doe, Jane",
                          [["pg-5"], ["pg-6"], ["pg-10", "pg-2"]])
         pg = entries[-1].editions[0]
         self.assertEqual(pg.source.external_id, "10")
-        self.assertEqual(list(pg.authors), ["Marín, Alex", "Doe, Jane"])
+        self.assertEqual(list(pg.authors), ["Alex Marín", "Jane Doe"])
         self.assertEqual(list(pg.subjects), ["Sea", "Adventure"])
         self.assertFalse(pg.HasField("revision"))
+        self.assertFalse(pg.HasField("subtitle"))
         catalog.write_records(self.snapshot, [unique, *reversed(books)])
         build.publish(self.snapshot, gutenberg(self.csv), self.output)
         self.assertEqual(self.output.read_bytes(), first)
+
+    def test_subtitles_propagate_and_are_verified_against_snapshot(self):
+        se = catalog.parse_book(A, opf(A))
+        se.subtitle = "A Canonical Subtitle"
+        catalog.write_records(self.snapshot, [se])
+        with gzip.open(self.csv, "wt", encoding="utf-8-sig", newline="") as stream:
+            stream.write('Text#,Type,Language,Title,Authors,Subjects\n'
+                         '84,Text,en,"Frankenstein; or, The modern Prometheus","Shelley, Mary, 1797-1851",Horror\n')
+        build.publish(self.snapshot, gutenberg(self.csv), self.output)
+        build.verify_snapshot(self.snapshot, self.output)
+        by_id = {b.id: b for e in catalog.read_records(self.output, build.CatalogEntry, compressed=True)
+                 for b in e.editions}
+        self.assertEqual(by_id[se.id].subtitle, "A Canonical Subtitle")
+        self.assertEqual(by_id["pg-84"].title, "Frankenstein")
+        self.assertEqual(by_id["pg-84"].subtitle, "Or, The modern Prometheus")
+        self.assertEqual(list(by_id["pg-84"].authors), ["Mary Shelley"])
+        se.subtitle = "Changed Subtitle"
+        catalog.write_records(self.snapshot, [se])
+        with self.assertRaisesRegex(ValueError, "snapshot mismatch"):
+            build.verify_snapshot(self.snapshot, self.output)
 
     def test_editions_are_non_increasing_by_score_before_tie_breaks(self):
         books = [catalog.parse_book(slug, opf(slug, "<dc:creator>Writer</dc:creator>")) for slug in (A, B)]

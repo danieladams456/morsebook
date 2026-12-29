@@ -87,7 +87,7 @@ class AnalysisTest(unittest.TestCase):
         self.assertEqual(report["summary"]["flagged_reduction"], 1)
         self.assertEqual(report["summary"]["after"], 10)
 
-    def test_verified_expansions_preserve_original_credits(self):
+    def test_verified_expansions_normalize_gutenberg_credits(self):
         credit = "Fitzgerald, F. Scott (Francis Scott), 1896-1940"
         report = self.report([("f/book", [1])], [
             (1, "The Book", credit),
@@ -100,7 +100,7 @@ class AnalysisTest(unittest.TestCase):
         group, = report["groups"]
         self.assertEqual(report["summary"]["matched"], 1)
         self.assertEqual([e["id"] for e in group["editions"]], [catalog.BASE + "f/book", "pg-1"])
-        self.assertEqual(group["editions"][1]["authors"], [credit])
+        self.assertEqual(group["editions"][1]["authors"], ["F. Scott Fitzgerald"])
 
     def test_multiple_initials_and_distinct_middle_names(self):
         report = self.report([("w/book", [])], [

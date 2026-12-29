@@ -64,7 +64,7 @@ def verify_generated(asset, scores):
 
 
 def provider_facts(book):
-    return (book.source.type, book.source.external_id, book.title,
+    return (book.source.type, book.source.external_id, book.title, book.subtitle,
             tuple(book.authors), tuple(book.subjects), book.cover_art.thumbnail_webp)
 
 

@@ -3,13 +3,15 @@
 import argparse
 from collections import Counter, defaultdict
 import json
+import csv
+import gzip
 from pathlib import Path
 import re
 import sys
 import xml.etree.ElementTree as ET
 
 import catalog
-from grouping import fold, generate_groups, key
+from grouping import fold, full_title, generate_groups, key
 from gutenberg import gutenberg
 
 GUTENBERG = catalog.DATA.parent / "build/gutenberg/pg_catalog.csv.gz"
@@ -22,7 +24,7 @@ RISKS = {
 
 def edition(book, translated=False):
     identifier = book.id if book.id.startswith("pg-") else book.source.external_id
-    title = book.title
+    title = full_title(book)
     subjects = " ".join(book.subjects)
     title_key = fold(title)
     flags = [flag for flag, pattern in RISKS.items() if re.search(pattern, title_key)]
@@ -31,6 +33,15 @@ def edition(book, translated=False):
     if translated:
         flags.append("translation")
     return dict(id=identifier, title=title, authors=list(book.authors), flags=flags)
+
+
+def pg_translations(csv_path):
+    translated = set()
+    with gzip.open(csv_path, "rt", encoding="utf-8-sig", newline="") as stream:
+        for row in csv.DictReader(stream):
+            if "[Translator]" in row["Authors"]:
+                translated.add(f"pg-{int(row['Text#'])}")
+    return translated
 
 
 def standard_ebooks(data):
@@ -52,10 +63,10 @@ def analyze(data, csv_path):
     se = list(standard_ebooks(data))
     ordered = generate_groups([*pg.values(), *(book for book, _, _ in se)])
     buckets = {}
-    translations = {book.id for book, _, translated in se if translated}
+    translations = {book.id for book, _, translated in se if translated} | pg_translations(csv_path)
 
     def describe(book):
-        return edition(book, book.id in translations or any("[Translator]" in a for a in book.authors))
+        return edition(book, book.id in translations)
 
     groups = []
     savings = Counter()
