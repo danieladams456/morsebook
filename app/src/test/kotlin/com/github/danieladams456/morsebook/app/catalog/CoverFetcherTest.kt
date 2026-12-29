@@ -127,6 +127,18 @@ class CoverFetcherTest {
         }
     }
 
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun transcodeThrowsIoExceptionOnLocalEncodingFailure() {
+        val valid = encodeBitmap(300, 450, Bitmap.CompressFormat.PNG)
+        assertFailsWith<IOException> {
+            transcodeCoverImage(valid) { _, _, _, _ -> false }
+        }
+        assertFailsWith<IOException> {
+            transcodeCoverImage(valid) { _, _, _, _ -> true }
+        }
+    }
+
     @Test fun sampleSizeUsesLargestSafePowerOfTwo() {
         assertEquals(1, computeCoverSampleSize(300, 450, 300, 450))
         assertEquals(1, computeCoverSampleSize(900, 1350, 600, 900))

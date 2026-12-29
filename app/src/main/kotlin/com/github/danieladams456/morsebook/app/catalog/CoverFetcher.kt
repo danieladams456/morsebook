@@ -223,7 +223,13 @@ internal fun targetCoverDimensions(srcWidth: Int, srcHeight: Int): Pair<Int, Int
     return width to height
 }
 
-internal fun transcodeCoverImage(rawBytes: ByteArray): ByteArray? {
+internal fun transcodeCoverImage(rawBytes: ByteArray): ByteArray? =
+    transcodeCoverImage(rawBytes) { bitmap, format, quality, out -> bitmap.compress(format, quality, out) }
+
+internal fun transcodeCoverImage(
+    rawBytes: ByteArray,
+    compress: (Bitmap, Bitmap.CompressFormat, Int, ByteArrayOutputStream) -> Boolean,
+): ByteArray? {
     if (rawBytes.isEmpty()) return null
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
@@ -257,8 +263,11 @@ internal fun transcodeCoverImage(rawBytes: ByteArray): ByteArray? {
             Bitmap.CompressFormat.WEBP
         }
         val encoded = ByteArrayOutputStream()
-        if (!output.compress(format, COVER_WEBP_QUALITY, encoded)) return null
+        if (!compress(output, format, COVER_WEBP_QUALITY, encoded)) {
+            throw IOException("Failed to encode cover image")
+        }
         return encoded.toByteArray().takeIf { it.isNotEmpty() }
+            ?: throw IOException("Encoded cover image is empty")
     } finally {
         val intermediate = scaled
         if (intermediate != null && intermediate !== decoded) intermediate.recycle()

@@ -1,5 +1,6 @@
 package com.github.danieladams456.morsebook.app.catalog
 
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.attribute.FileTime
 import java.util.concurrent.atomic.AtomicInteger
@@ -247,6 +248,29 @@ class CoverLoaderTest {
         assertEquals(CoverLoadResult.Unavailable, loader.load(url))
         assertEquals(CoverLoadResult.Unavailable, loader.load(url))
         assertEquals(1, fetches.get())
+    }
+
+    @Test fun transcodeEncodingFailureClassifiesAsRetryableFailed() = runBlocking {
+        val now = AtomicLong(1_000_000L)
+        val attempts = AtomicInteger()
+        val loader = testLoader(
+            fetcher = { CoverFetchResult.Bytes("raw-cover".toByteArray()) },
+            transcode = { bytes ->
+                if (attempts.incrementAndGet() == 1) throw IOException("Failed to encode cover image")
+                bytes
+            },
+            failureCooldownMillis = 15_000L,
+            clock = now::get,
+        )
+        val url = "https://example.com/encode-fail.jpg"
+
+        assertEquals(CoverLoadResult.Failed, loader.load(url))
+        assertEquals(1, attempts.get())
+
+        now.addAndGet(15_000L)
+        val ready = assertIs<CoverLoadResult.Ready>(loader.load(url))
+        assertEquals("raw-cover", ready.file.readText())
+        assertEquals(2, attempts.get())
     }
 
     @Test fun transientFailureRespectsCooldownThenRetriesCleanly() = runBlocking {
