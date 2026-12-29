@@ -49,7 +49,10 @@ def tap_element(element):
 
 
 def tap(label):
-    matches = wait_for(lambda: [n for n in tree().iter("node") if n.get("text") == label], label)
+    matches = wait_for(
+        lambda: [n for n in tree().iter("node") if n.get("text") == label or n.get("content-desc") == label],
+        label,
+    )
     tap_element(matches[0])
 
 

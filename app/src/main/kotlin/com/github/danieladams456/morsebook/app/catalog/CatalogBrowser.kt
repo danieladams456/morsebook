@@ -11,8 +11,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.github.danieladams456.morsebook.app.coverThumbnail
+import com.github.danieladams456.morsebook.app.ui.MorsebookIcons
+import com.github.danieladams456.morsebook.app.ui.MorsebookProgressIndicator
+import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.github.danieladams456.morsebook.catalog.ContentSearch
@@ -195,48 +199,132 @@ internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open:
         )
     }
     Scaffold { padding ->
-        Column(Modifier.padding(padding).fillMaxSize().padding(horizontal = 20.dp)) {
-            TextButton(onClick = back, enabled = !model.adding) { Text("Back") }
+        Column(Modifier.padding(padding).imePadding().fillMaxSize().padding(horizontal = 20.dp)) {
+            IconButton(onClick = back, enabled = !model.adding) {
+                Icon(
+                    MorsebookIcons.Back,
+                    contentDescription = "Back",
+                    tint = if (!model.adding) MaterialTheme.colorScheme.onSurface else MorsebookTheme.colors.mutedText,
+                )
+            }
             Text(if (entry == null) "Find Books" else "Book Details",
                 style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(vertical = 12.dp))
             if (entry == null && model.repairId != null) {
-                Text(model.error ?: "Finding edition…")
+                Text(
+                    model.error ?: "Finding edition…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (model.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             } else if (entry == null) {
-                OutlinedTextField(model.query, model::search, Modifier.fillMaxWidth(), singleLine = true,
-                    label = { Text("Search by title or author") })
+                OutlinedTextField(
+                    value = model.query,
+                    onValueChange = model::search,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                    label = { Text("Search by title or author", fontFamily = FontFamily.SansSerif) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                        focusedLabelColor = MaterialTheme.colorScheme.primary,
+                        unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        cursorColor = MaterialTheme.colorScheme.primary,
+                    ),
+                )
                 when {
-                    model.query.isBlank() -> Text("Search Standard Ebooks and Project Gutenberg.")
-                    model.searching -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                    model.query.isBlank() -> Text(
+                        "Search Standard Ebooks and Project Gutenberg.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                    model.searching -> MorsebookProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
                     model.error != null -> {
-                        Text(model.error.orEmpty())
+                        Text(
+                            model.error.orEmpty(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(top = 12.dp),
+                        )
                         TextButton(onClick = { model.search(model.query) }) { Text("Retry") }
                     }
-                    model.results.isEmpty() -> Text("No books found.")
+                    model.results.isEmpty() -> Text(
+                        "No books found.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
                     else -> LazyColumn(state = scroll) {
                         items(model.results.take(100), key = { it.id }) { book ->
-                            ListItem(headlineContent = { Text(book.title) },
+                            ListItem(
+                                headlineContent = { Text(book.title, style = MaterialTheme.typography.titleMedium) },
                                 leadingContent = coverThumbnail(book.metadata.coverArt),
-                                supportingContent = { Text(book.compactAuthors.ifBlank { "Unknown author" }) },
-                                modifier = Modifier.clickable { model.select(book) })
-                            HorizontalDivider()
+                                supportingContent = {
+                                    Text(
+                                        book.compactAuthors.ifBlank { "Unknown author" },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
+                                modifier = Modifier.clickable { model.select(book) },
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         }
-                        if (model.results.size > 100) item { Text("Refine your search to see more books.") }
+                        if (model.results.size > 100) item {
+                            Text(
+                                "Refine your search to see more books.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MorsebookTheme.colors.mutedText,
+                                modifier = Modifier.padding(vertical = 12.dp),
+                            )
+                        }
                     }
                 }
             } else Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(entry.title, style = MaterialTheme.typography.titleLarge)
+                Text(entry.title, style = MaterialTheme.typography.headlineLarge)
                 if (entry.subtitle.isNotBlank()) {
-                    Text(entry.subtitle, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        entry.subtitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-                Text(entry.authors.ifBlank { "Unknown author" })
-                Text(entry.providerName + entry.number?.let { " · eBook #$it" }.orEmpty())
-                if (entry.subjects.isNotBlank()) Text(entry.subjects)
+                Text(
+                    entry.authors.ifBlank { "Unknown author" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    entry.providerName + entry.number?.let { " · eBook #$it" }.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MorsebookTheme.colors.mutedText,
+                )
+                if (entry.subjects.isNotBlank()) {
+                    Text(
+                        entry.subjects,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 val installed = books.any { it.id == entry.id }
-                if (installed) Text("This edition is in your Library.")
+                if (installed) {
+                    Text(
+                        "This edition is in your Library.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 val unavailable by model.unavailableTitles.collectAsState()
                 val pending by model.pendingDeletionTitles.collectAsState()
                 if (entry.id in pending) {
-                    Text("Deletion pending. Will retry at startup.")
+                    Text(
+                        "Deletion pending. Will retry at startup.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 } else Button(enabled = !model.adding, onClick = { model.openOrAdd(entry) }) {
                     Text(when {
                         model.adding && entry.id in unavailable -> "Repairing…"
@@ -246,8 +334,10 @@ internal fun CatalogBrowser(model: CatalogBrowserModel, close: () -> Unit, open:
                         else -> "Add to Library"
                     })
                 }
-                if (model.adding) LinearProgressIndicator(Modifier.fillMaxWidth())
-                model.error?.let { Text(it) }
+                if (model.adding) MorsebookProgressIndicator(Modifier.fillMaxWidth())
+                model.error?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
             }
         }
     }

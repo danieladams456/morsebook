@@ -7,7 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toPixelMap
-import androidx.compose.material3.MaterialTheme
+import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -126,10 +126,10 @@ class SelectionRestoreTest {
         ui.setContent { LibraryBrowser(listOf(book), controls) }
         ui.onNodeWithText("Two").assertIsDisplayed()
         ui.onNodeWithText("Play").assertIsDisplayed()
-        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithContentDescription("Back").performClick()
         ui.onNode(hasText("One") and hasContentDescription("Read")).assertExists()
         ui.onNode(hasText("Two") and hasContentDescription("Last played")).assertExists()
-        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithContentDescription("Back").performClick()
         ui.onNode(hasText("Book") and hasContentDescription("Last played")).assertExists()
     }
 
@@ -319,7 +319,7 @@ class SelectionRestoreTest {
                 return 1
             }
         }
-        ui.setContent { MaterialTheme { LibraryBrowser(listOf(book), controls) } }
+        ui.setContent { MorsebookTheme { LibraryBrowser(listOf(book), controls) } }
         val pane = ui.onNodeWithText(source)
         fun linePixels(line: Int) = pane.captureToImage().toPixelMap().let { image ->
             val y = image.height * (line * 2 + 1) / 4

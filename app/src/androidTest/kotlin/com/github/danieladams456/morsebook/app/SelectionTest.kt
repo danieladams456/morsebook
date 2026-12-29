@@ -24,6 +24,7 @@ class SelectionTest {
         val five = "Chapter V. The Toil of Trace and Trail"
         val second = ChapterKey("pg-215", "02")
         fun tap(title: String) = ui.onNodeWithText(title).performClick()
+        fun tapBack() = ui.onNodeWithContentDescription("Back").performClick()
         fun marked(title: String) = ui.onNode(hasText(title) and hasContentDescription("Last played"))
         // Playback runs on its own worker. Don't pump Compose layout frames while waiting for it.
         fun awaitPlayback(predicate: (PlaybackState) -> Boolean) = runBlocking {
@@ -34,11 +35,11 @@ class SelectionTest {
         }
         awaitPlayback { it.historyStatus == HistoryStatus.Loaded }
         ui.waitUntil(10_000) {
-            ui.onAllNodesWithText("Back").fetchSemanticsNodes().isNotEmpty() ||
+            ui.onAllNodesWithContentDescription("Back").fetchSemanticsNodes().isNotEmpty() ||
                 ui.onAllNodesWithText(book).fetchSemanticsNodes().isNotEmpty()
         }
-        while (ui.onAllNodesWithText("Back").fetchSemanticsNodes().isNotEmpty()) {
-            tap("Back")
+        while (ui.onAllNodesWithContentDescription("Back").fetchSemanticsNodes().isNotEmpty()) {
+            tapBack()
         }
         val fifth = ChapterKey(second.book, "05")
         val initialFifthBookmark = runtime.state.value.bookmarks[fifth]
@@ -46,15 +47,15 @@ class SelectionTest {
         tap(two)
         tap("Play")
         awaitPlayback { it.phase == Phase.Playing }
-        tap("Back")
+        tapBack()
         marked(two).assertExists()
-        tap("Back")
+        tapBack()
         marked(book).assertExists()
         tap(book)
         tap(two)
         ui.onNodeWithText("Pause").assertIsDisplayed()
         assertEquals(Phase.Playing, runtime.state.value.phase)
-        tap("Back")
+        tapBack()
         tap(five)
         val paused = awaitPlayback { it.phase == Phase.Paused && it.selected == fifth }
         assertEquals(second, paused.lastPlayed)
@@ -81,10 +82,10 @@ class SelectionTest {
         assertTrue("Expected '$phrase' after recreation. Before: $scrolled\nAfter: $restored", phrase in restored)
         ui.onNodeWithText("sync to audio").assertExists()
         assertSame(paused, runtime.state.value)
-        tap("Back")
+        tapBack()
         marked(two).assertExists()
         ui.onNode(hasText(five) and hasContentDescription("Last played")).assertDoesNotExist()
-        tap("Back")
+        tapBack()
         marked(book).assertExists()
     }
 
