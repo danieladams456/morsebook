@@ -91,7 +91,11 @@ internal fun ChapterTextPane(
     if (passage != null) {
         key(chapter) { PassageWindow(passage, state.completedSeekId, manualAnchor) { playback.seek(chapter, it) } }
     } else if (failed) {
-        Text("Couldn’t load chapter text.")
+        Text(
+            "Couldn’t load chapter text.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error,
+        )
     }
 }
 
@@ -110,7 +114,7 @@ internal fun PassageWindow(
     val measurer = rememberTextMeasurer(cacheSize = 0)
     val typography = MaterialTheme.typography.bodyLarge
     val foreground = MaterialTheme.colorScheme.onSurface
-    val highlight = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+    val highlight = MaterialTheme.colorScheme.primaryContainer
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val width = constraints.maxWidth
         val layout = remember(measurer, passage.text, width, typography) {

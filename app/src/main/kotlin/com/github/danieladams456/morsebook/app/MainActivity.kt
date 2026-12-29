@@ -1,13 +1,16 @@
 package com.github.danieladams456.morsebook.app
 
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import android.widget.Toast
 import com.github.danieladams456.morsebook.TONE_HZ_RANGE
 import com.github.danieladams456.morsebook.WPM_RANGE
 import com.github.danieladams456.morsebook.app.catalog.PendingCleanup
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -33,6 +36,9 @@ import com.github.danieladams456.morsebook.app.catalog.CatalogBrowserModel
 import com.github.danieladams456.morsebook.app.catalog.ProviderImporter
 import com.github.danieladams456.morsebook.app.catalog.openCatalog
 import com.github.danieladams456.morsebook.app.playback.*
+import com.github.danieladams456.morsebook.app.ui.MorsebookIcons
+import com.github.danieladams456.morsebook.app.ui.MorsebookProgressIndicator
+import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -54,25 +60,34 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+        )
         super.onCreate(savedInstanceState?.takeIf { it.getString(PROCESS_KEY) == processId })
         val app = application as MorseApplication
         setContent {
-            val recovery by app.playback.recovery.collectAsState()
-            if (recovery != Recovery.Ready) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    if (recovery == Recovery.Loading) CircularProgressIndicator()
-                    else Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Couldn’t open your library.")
-                        Button(onClick = app.playback::retryRecovery) { Text("Retry") }
+            MorsebookTheme {
+                val recovery by app.playback.recovery.collectAsState()
+                if (recovery != Recovery.Ready) {
+                    Surface(Modifier.fillMaxSize()) {
+                        Box(Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = Alignment.Center) {
+                            if (recovery == Recovery.Loading) CircularProgressIndicator()
+                            else Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Text("Couldn’t open your library.", color = MaterialTheme.colorScheme.error)
+                                Button(onClick = app.playback::retryRecovery) { Text("Retry") }
+                            }
+                        }
                     }
+                    return@MorsebookTheme
                 }
-                return@setContent
-            }
-            val installed = app.coordinator
-            val books by installed.books.collectAsState()
-            val pending by installed.pendingDeletionTitles.collectAsState()
-            val unavailable by installed.unavailableTitles.collectAsState()
-            MaterialTheme {
+                val installed = app.coordinator
+                val books by installed.books.collectAsState()
+                val pending by installed.pendingDeletionTitles.collectAsState()
+                val unavailable by installed.unavailableTitles.collectAsState()
                 LibraryBrowser(books, app.playback, passageViewport, catalogFactory = {
                     CatalogBrowserModel(installed, { openCatalog(app) }, ProviderImporter())
                 }, deleteBook = { id ->
@@ -94,8 +109,10 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
                             unavailable: Map<String, String> = emptyMap(), pending: Map<String, String> = emptyMap()) {
     val playbackState by playback.state.collectAsState()
     if (playbackState.historyStatus == HistoryStatus.Loading) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(Modifier.semantics { contentDescription = "Loading reading history" })
+        Surface(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().systemBarsPadding(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(Modifier.semantics { contentDescription = "Loading reading history" })
+            }
         }
         return
     }
@@ -139,8 +156,18 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
 
     Scaffold { insets ->
         Column(Modifier.padding(insets).fillMaxSize().padding(horizontal = 20.dp)) {
-            if (book != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = back) { Text("Back") }
+            if (book != null) Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = back) {
+                    Icon(
+                        MorsebookIcons.Back,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
                 if (chapter == null && deleteBook != null) key(book.id) {
                     DeleteBookAction(book.id, book.title, deleteBook)
                 }
@@ -149,16 +176,28 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
                 Text(
                     if (chapter != null) "Now Playing" else book?.title ?: "Library",
                     modifier = Modifier.weight(1f).padding(vertical = 16.dp),
-                    style = MaterialTheme.typography.headlineMedium
+                    style = if (chapter == null && book != null) {
+                        MaterialTheme.typography.headlineLarge
+                    } else {
+                        MaterialTheme.typography.headlineMedium
+                    }
                 )
                 if (book == null && catalogFactory != null) {
-                    IconButton(onClick = { findingBooks = true }, modifier = Modifier.semantics { contentDescription = "Find Books" }) {
-                        Text("+", style = MaterialTheme.typography.headlineMedium)
+                    IconButton(onClick = { findingBooks = true }) {
+                        Icon(
+                            MorsebookIcons.Add,
+                            contentDescription = "Find Books",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
                     }
                 }
             }
             if (playbackState.historyStatus == HistoryStatus.Unavailable) {
-                Text("Reading history unavailable", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    "Reading history unavailable",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
             when {
                 chapter != null -> Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -169,10 +208,9 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
                         chapter.textLengthUtf16 > 0 -> playbackState.progress(key, chapter.textLengthUtf16) ?: 0f
                         else -> 0f
                     }
-                    LinearProgressIndicator(
+                    MorsebookProgressIndicator(
                         progress = { progress },
                         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                        drawStopIndicator = {}
                     )
                     val selected = playbackState.selected == key
                     val active = selected && playbackState.phase != Phase.Paused
@@ -190,13 +228,29 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
                             onClick = { playback.next(key) }) { Text("Next") }
                     }
                     if (selected) when (playbackState.startupError) {
-                        StartupError.FocusDenied -> Text("Audio focus unavailable. Please try again.")
-                        StartupError.PlaybackFailed -> Text("Couldn’t start playback. Please try again.")
-                        StartupError.CompletionSaveFailed -> Text("Couldn’t save chapter completion.")
+                        StartupError.FocusDenied -> Text(
+                            "Audio focus unavailable. Please try again.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        StartupError.PlaybackFailed -> Text(
+                            "Couldn’t start playback. Please try again.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        StartupError.CompletionSaveFailed -> Text(
+                            "Couldn’t save chapter completion.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
                         null -> Unit
                     }
                     if (playbackState.unsavedChapters.isNotEmpty()) {
-                        Text("Some reading progress couldn’t be saved.")
+                        Text(
+                            "Some reading progress couldn’t be saved.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
                     }
                     val settings = playbackState.settings
                     SettingControl("CW speed", "${settings.wpm} WPM", settings.wpm > WPM_RANGE.first, settings.wpm < WPM_RANGE.last,
@@ -212,10 +266,19 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
                 }
                 book != null -> Column(Modifier.verticalScroll(bookScroll)) {
                     if (book.subtitle.isNotBlank()) {
-                        Text(book.subtitle, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            book.subtitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                     if (book.authors.isNotBlank()) {
-                        Text(book.authors, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 8.dp))
+                        Text(
+                            book.authors,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 8.dp),
+                        )
                     }
                     book.chapters.forEach { item ->
                         val id = ChapterKey(book.id, item.id)
@@ -240,28 +303,45 @@ internal fun LibraryBrowser(books: List<Book>, playback: PlaybackControls, viewp
                                 )
                             }
                         }
-                        HorizontalDivider()
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
                 }
                 else -> LazyColumn(state = libraryScroll) {
                     if (books.isEmpty() && unavailable.isEmpty() && pending.isEmpty()) {
-                        item { Text("Your library is empty. Use Find Books to add a book.") }
+                        item {
+                            Text(
+                                "Your library is empty. Use Find Books to add a book.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                     items(pending.entries.toList(), key = { "pending:${it.key}" }) { (_, title) ->
-                        ListItem(headlineContent = { Text(title) },
-                            supportingContent = { Text("Deletion pending. Will retry at startup.") })
-                        HorizontalDivider()
+                        ListItem(
+                            headlineContent = {
+                                Text(title, style = MaterialTheme.typography.titleMedium, color = MorsebookTheme.colors.mutedText)
+                            },
+                            supportingContent = {
+                                Text(
+                                    "Deletion pending. Will retry at startup.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            },
+                            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
                     items(unavailable.entries.toList(), key = { "unavailable:${it.key}" }) { (id, title) ->
                         if (deleteBook != null) DeleteBookAction(id, title, deleteBook, unavailable = true,
                             repair = if (catalogFactory != null) ({ repairId = id }) else null)
-                        HorizontalDivider()
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
                     items(books, key = { it.id }) { item ->
                         BrowseRow(item.title, playbackState.lastPlayed?.book == item.id,
                             supportingText = item.compactAuthors.takeIf { it.isNotBlank() },
                             leadingContent = coverThumbnail(item.metadata.coverArt)) { bookId = item.id }
-                        HorizontalDivider()
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
                 }
             }
@@ -278,8 +358,13 @@ private fun DeleteBookAction(id: String, title: String, deleteBook: suspend (Str
     var failed by remember { mutableStateOf(false) }
     if (unavailable) {
         ListItem(
-            headlineContent = { Text(title) },
-            supportingContent = { Text("Unable to load", color = MaterialTheme.colorScheme.error) },
+            headlineContent = {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = MorsebookTheme.colors.mutedText)
+            },
+            supportingContent = {
+                Text("Unable to load", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            },
+            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
             modifier = Modifier.clickable { confirm = true }
         )
     } else {
@@ -322,23 +407,47 @@ private fun BrowseRow(title: String, lastPlayed: Boolean, progress: Float? = nul
                       leadingContent: (@Composable () -> Unit)? = null,
                       onLongClick: (() -> Unit)? = null, open: () -> Unit) {
     ListItem(
-        headlineContent = { Text(title) },
+        headlineContent = {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                color = if (read) MorsebookTheme.colors.mutedText else MaterialTheme.colorScheme.onSurface,
+            )
+        },
         leadingContent = leadingContent,
         supportingContent = when {
-            read -> ({ Text("✓", Modifier.semantics { contentDescription = "Read" }) })
-            progress != null -> ({
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier.semantics { contentDescription = "Partially read" },
-                    drawStopIndicator = {}
+            read -> ({
+                Icon(
+                    MorsebookIcons.Check,
+                    contentDescription = "Read",
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(18.dp),
                 )
             })
-            !supportingText.isNullOrBlank() -> ({ Text(supportingText) })
+            progress != null -> ({
+                MorsebookProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.padding(top = 6.dp).semantics { contentDescription = "Partially read" },
+                )
+            })
+            !supportingText.isNullOrBlank() -> ({
+                Text(
+                    supportingText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            })
             else -> null
         },
         trailingContent = if (lastPlayed) ({
-            Text("▶", modifier = Modifier.semantics { contentDescription = "Last played" })
+            Icon(
+                MorsebookIcons.ActivePlayback,
+                contentDescription = "Last played",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
         }) else null,
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
         modifier = Modifier.fillMaxWidth().combinedClickable(
             onClick = open, onLongClick = onLongClick, onLongClickLabel = "Change reading status"
         )
@@ -348,13 +457,21 @@ private fun BrowseRow(title: String, lastPlayed: Boolean, progress: Float? = nul
 @Composable
 private fun SettingControl(label: String, value: String, canDecrease: Boolean, canIncrease: Boolean,
                            decrease: () -> Unit, increase: () -> Unit) {
-    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-        Text("$label $value", Modifier.weight(1f))
-        TextButton(decrease, Modifier.semantics { contentDescription = "Decrease $label" }, enabled = canDecrease) {
-            Text("−")
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("$label $value", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        IconButton(onClick = decrease, enabled = canDecrease) {
+            Icon(
+                MorsebookIcons.Minus,
+                contentDescription = "Decrease $label",
+                tint = if (canDecrease) MaterialTheme.colorScheme.onSurface else MorsebookTheme.colors.mutedText,
+            )
         }
-        TextButton(increase, Modifier.semantics { contentDescription = "Increase $label" }, enabled = canIncrease) {
-            Text("+")
+        IconButton(onClick = increase, enabled = canIncrease) {
+            Icon(
+                MorsebookIcons.Add,
+                contentDescription = "Increase $label",
+                tint = if (canIncrease) MaterialTheme.colorScheme.onSurface else MorsebookTheme.colors.mutedText,
+            )
         }
     }
 }

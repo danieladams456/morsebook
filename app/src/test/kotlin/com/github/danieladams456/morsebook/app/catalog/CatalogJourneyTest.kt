@@ -4,7 +4,7 @@ import android.graphics.Bitmap
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.material3.MaterialTheme
+import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -80,7 +80,7 @@ class CatalogJourneyTest {
                 .writeEntryTo(output)
         }
         ui.setContent {
-            MaterialTheme {
+            MorsebookTheme {
                 LibraryBrowser(app.library.books.collectAsState().value, app.playback, catalogFactory = {
                     CatalogBrowserModel(app.coordinator, { ContentSearch.open(index.inputStream()) }, fixtureImporter())
                 })
@@ -104,7 +104,7 @@ class CatalogJourneyTest {
         ui.onNodeWithText("Add to Library").performClick()
         waitFor("Two")
         cover.assertDoesNotExist()
-        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithContentDescription("Back").performClick()
         waitFor("Library")
         cover.assertIsDisplayed()
         assertEquals(bytes, app.library.books.value.single().metadata.coverArt.thumbnailWebp)
@@ -115,7 +115,7 @@ class CatalogJourneyTest {
         val index = temp.newFile()
         GZIPOutputStream(index.outputStream()).use { standardEntry().writeEntryTo(it) }
         ui.setContent {
-            MaterialTheme {
+            MorsebookTheme {
                 LibraryBrowser(app.library.books.collectAsState().value, app.playback, catalogFactory = {
                     CatalogBrowserModel(app.coordinator, { ContentSearch.open(index.inputStream()) }, fixtureImporter())
                 })
@@ -238,7 +238,7 @@ class CatalogJourneyTest {
         val index = temp.newFile()
         GZIPOutputStream(index.outputStream()).use { entry.writeEntryTo(it) }
         ui.setContent {
-            MaterialTheme {
+            MorsebookTheme {
                 LibraryBrowser(app.library.books.collectAsState().value, app.playback,
                     catalogFactory = {
                         CatalogBrowserModel(app.coordinator, { ContentSearch.open(index.inputStream()) },
@@ -271,7 +271,7 @@ class CatalogJourneyTest {
             ProviderImporter(GutenbergImporter { attempts.incrementAndGet(); "Chapter I\n\nNew." },
                 StandardEbooksImporter { throw IOException("Offline") }))
         model.select(entry)
-        ui.setContent { MaterialTheme { CatalogBrowser(model, {}, {}) } }
+        ui.setContent { MorsebookTheme { CatalogBrowser(model, {}, {}) } }
         ui.onNodeWithText("Add to Library").performClick()
         waitFor("Reset and repair")
         ui.onNodeWithText("Cancel").performClick()
@@ -295,7 +295,7 @@ class CatalogJourneyTest {
         val model = CatalogBrowserModel(LibraryCoordinator(library), { ContentSearch.open(index.inputStream()) },
             ProviderImporter(GutenbergImporter { throw IOException("Offline") }, fixtureImporter()))
         model.select(entry)
-        ui.setContent { MaterialTheme { CatalogBrowser(model, {}, {}) } }
+        ui.setContent { MorsebookTheme { CatalogBrowser(model, {}, {}) } }
         ui.onNodeWithText("Add to Library").performClick()
         waitFor("Using Standard Ebooks")
         ui.onNodeWithText("Continue").performClick()
@@ -313,7 +313,7 @@ class CatalogJourneyTest {
             ProviderImporter(GutenbergImporter { error("Already installed") },
                 StandardEbooksImporter { throw IOException("Offline") }))
         model.select(entry)
-        ui.setContent { MaterialTheme { CatalogBrowser(model, {}, {}) } }
+        ui.setContent { MorsebookTheme { CatalogBrowser(model, {}, {}) } }
         ui.onNodeWithText("Standard Ebooks").assertExists()
         ui.onNodeWithText("This edition is in your Library.").assertDoesNotExist()
         ui.onNodeWithText("Add to Library").performClick()
@@ -399,7 +399,7 @@ class CatalogJourneyTest {
         GZIPOutputStream(index.outputStream()).use { book.writeEntryTo(it) }
         val model = CatalogBrowserModel(LibraryCoordinator(library), { ContentSearch.open(index.inputStream()) }) { error("Unexpected download") }
         model.select(book)
-        ui.setContent { MaterialTheme { CatalogBrowser(model, {}, {}) } }
+        ui.setContent { MorsebookTheme { CatalogBrowser(model, {}, {}) } }
         ui.onNodeWithText("Deletion pending. Will retry at startup.").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Add to Library").assertDoesNotExist()
     }
@@ -427,7 +427,7 @@ class CatalogJourneyTest {
         fun render() {
             scenario.onActivity { activity ->
                 activity.setContent {
-                    MaterialTheme { LibraryBrowser(app.library.books.collectAsState().value, app.playback, catalogFactory = factory) }
+                    MorsebookTheme { LibraryBrowser(app.library.books.collectAsState().value, app.playback, catalogFactory = factory) }
                 }
             }
             ui.waitForIdle()
@@ -448,15 +448,15 @@ class CatalogJourneyTest {
         scenario.recreate()
         render()
         ui.onNodeWithText("Title 214").assertExists()
-        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithContentDescription("Back").performClick()
         ui.onNode(hasSetTextAction()).assert(hasText("Writer"))
         ui.onNodeWithText("Title 214").assertIsDisplayed()
         ui.onNodeWithText("Title 215").performScrollTo().performClick()
         ui.onNodeWithText("Open in Library").assertExists()
-        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithContentDescription("Back").performClick()
         assertEquals(1, loads.get())
         assertEquals(0, cleared.get())
-        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithContentDescription("Back").performClick()
         waitFor("Library")
         waitFor { cleared.get() == 1 }
 
@@ -497,7 +497,7 @@ class CatalogJourneyTest {
         val previous = browser
         val scope = previous.viewModelScope.coroutineContext.job
         try {
-            ui.onNodeWithText("Back").performClick()
+            ui.onNodeWithContentDescription("Back").performClick()
             waitFor("Library")
             waitFor { scope.isCancelled }
             ui.onNodeWithContentDescription("Find Books").performClick()
@@ -526,7 +526,7 @@ class CatalogJourneyTest {
             })).apply { addCloseable { cleared.incrementAndGet() } }
         }
         ui.setContent {
-            MaterialTheme {
+            MorsebookTheme {
                 LibraryBrowser(app.library.books.collectAsState().value, app.playback,
                     catalogFactory = factory, deleteBook = app.coordinator::deleteBook)
             }
@@ -546,7 +546,7 @@ class CatalogJourneyTest {
         ui.onNodeWithText("Chapter I").performClick()
         waitFor("Down the rabbit hole.")
         ui.onNodeWithText("Play").assertExists()
-        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithContentDescription("Back").performClick()
         ui.onNodeWithText("Delete book").performClick()
         ui.onNodeWithText("Cancel").performClick()
         ui.onNodeWithText("Chapter I").assertExists()

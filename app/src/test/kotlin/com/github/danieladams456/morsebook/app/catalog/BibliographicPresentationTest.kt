@@ -2,7 +2,7 @@ package com.github.danieladams456.morsebook.app.catalog
 
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.material3.MaterialTheme
+import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -50,7 +50,7 @@ class BibliographicPresentationTest {
             CatalogEntry.newBuilder().addEditions(federalist).build().writeDelimitedTo(output)
         }
         ui.setContent {
-            MaterialTheme {
+            MorsebookTheme {
                 LibraryBrowser(app.library.books.collectAsState().value, app.playback, catalogFactory = {
                     CatalogBrowserModel(app.coordinator, { ContentSearch.open(index.inputStream()) },
                         GutenbergImporter { "Chapter I\n\nPublius speaks." })
@@ -72,7 +72,7 @@ class BibliographicPresentationTest {
         // Book screen header shows subtitle and full authors.
         ui.onNodeWithText("A Collection of Essays").assertIsDisplayed()
         ui.onNodeWithText("Alexander Hamilton, John Jay & James Madison").assertIsDisplayed()
-        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithContentDescription("Back").performClick()
         ui.waitUntil(10000) { ui.onAllNodesWithText("Library").fetchSemanticsNodes().isNotEmpty() }
         // Library row shows condensed authors.
         ui.onNodeWithText("Alexander Hamilton, John Jay & 1 other").assertIsDisplayed()

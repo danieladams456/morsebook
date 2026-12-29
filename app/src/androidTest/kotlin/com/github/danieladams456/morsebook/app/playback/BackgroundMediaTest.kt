@@ -60,8 +60,8 @@ class BackgroundMediaTest {
         val notices = app.getSystemService(NotificationManager::class.java)
         try {
             ui.waitUntil(10000) { playback.state.value.historyStatus == HistoryStatus.Loaded }
-            while (ui.onAllNodesWithText("Back").fetchSemanticsNodes().isNotEmpty()) {
-                ui.onNodeWithText("Back").performClick()
+            while (ui.onAllNodesWithContentDescription("Back").fetchSemanticsNodes().isNotEmpty()) {
+                ui.onNodeWithContentDescription("Back").performClick()
             }
             ui.onNodeWithText("The Call of the Wild").performClick()
             ui.onNodeWithText(title).performClick()
