@@ -507,7 +507,7 @@ Waves","Marín, Alex; Doe, Jane",
             before = (diagnostic / catalog.SNAPSHOT).read_bytes()
             self.snapshot.write_bytes(before)
             changed = opf(A, "<dc:creator>New</dc:creator>")
-            with (patch("sys.argv", ["build.py", "--force", "--gutenberg", str(self.csv),
+            with (patch("sys.argv", ["build.py", "--force-se-refresh", "--gutenberg", str(self.csv),
                                      "--output", str(self.output)]),
                   patch("catalog.urlopen", return_value=io.BytesIO(sitemap(A, B))),
                   patch("github.fetch", return_value=[(A, changed), (B, opf(B))]),
