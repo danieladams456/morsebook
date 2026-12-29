@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Soft grounding shadow beneath the binding (kept inside the 66dp safe circle) -->
+    <path
+        android:fillColor="#FF06080D"
+        android:fillAlpha="0.52"
+        android:pathData="M26.5,43.0 L26.5,69.8 C26.5,71.9 28.2,73.3 30.3,73.0 C38.6,71.6 45.9,72.1 50.6,74.4 C51.6,75.5 52.7,76.1 54.0,76.1 C55.3,76.1 56.4,75.5 57.4,74.4 C62.1,72.1 69.4,71.6 77.7,73.0 C79.8,73.3 81.5,71.9 81.5,69.8 L81.5,43.0 Z" />
+
+    <!-- Burnished Darker Antique Gilt hardcover cradle -->
+    <path android:pathData="M28.5,38.4 C26.9,38.9 26.0,40.2 26.0,41.9 L26.0,68.4 C26.0,70.4 27.6,71.8 29.7,71.5 C38.2,70.1 45.8,70.6 50.6,72.9 C51.6,74.0 52.7,74.6 54.0,74.6 C55.3,74.6 56.4,74.0 57.4,72.9 C62.2,70.6 69.8,70.1 78.3,71.5 C80.4,71.8 82.0,70.4 82.0,68.4 L82.0,41.9 C82.0,40.2 81.1,38.9 79.5,38.4 L79.5,67.2 C79.5,68.7 78.5,69.6 77.0,69.4 C68.8,68.0 59.5,68.7 54.0,71.9 C48.5,68.7 39.2,68.0 31.0,69.4 C29.5,69.6 28.5,68.7 28.5,67.2 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="26"
+                android:startY="38"
+                android:endX="82"
+                android:endY="75">
+                <item android:offset="0.0" android:color="#FFEBC075" />
+                <item android:offset="0.48" android:color="#FFDDA85B" />
+                <item android:offset="1.0" android:color="#FFA6742A" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Layered page-block bottom edge -->
+    <path android:pathData="M28.5,65.6 C28.5,66.8 29.4,67.6 30.6,67.4 C38.8,65.9 48.2,66.6 54.0,70.0 C59.8,66.6 69.2,65.9 77.4,67.4 C78.6,67.6 79.5,66.8 79.5,65.6 L79.5,67.6 C79.5,68.9 78.5,69.7 77.2,69.5 C69.0,68.0 59.6,68.8 54.0,72.1 C48.4,68.8 39.0,68.0 30.8,69.5 C29.5,69.7 28.5,68.9 28.5,67.6 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="54"
+                android:startY="66"
+                android:endX="54"
+                android:endY="72">
+                <item android:offset="0.0" android:color="#FFCCC2B0" />
+                <item android:offset="1.0" android:color="#FFAFA38E" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Left warm vellum page -->
+    <path android:pathData="M54.0,38.0 C49.0,33.6 39.2,32.7 30.8,34.8 C29.3,35.2 28.5,36.3 28.5,37.8 L28.5,65.6 C28.5,66.8 29.4,67.6 30.6,67.4 C38.8,65.9 48.2,66.6 54.0,70.0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="28.5"
+                android:startY="52"
+                android:endX="54"
+                android:endY="52">
+                <item android:offset="0.0" android:color="#FFEFE9DE" />
+                <item android:offset="0.72" android:color="#FFF5F0E7" />
+                <item android:offset="1.0" android:color="#FFDAD2C2" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Right warm vellum page -->
+    <path android:pathData="M54.0,38.0 C59.0,33.6 68.8,32.7 77.2,34.8 C78.7,35.2 79.5,36.3 79.5,37.8 L79.5,65.6 C79.5,66.8 78.6,67.6 77.4,67.4 C69.2,65.9 59.8,66.6 54.0,70.0 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="54"
+                android:startY="52"
+                android:endX="79.5"
+                android:endY="52">
+                <item android:offset="0.0" android:color="#FFDFD7C8" />
+                <item android:offset="0.28" android:color="#FFFAF6EE" />
+                <item android:offset="1.0" android:color="#FFECE5D7" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Center spine valley -->
+    <path
+        android:fillColor="#FFB9AE9A"
+        android:fillAlpha="0.72"
+        android:pathData="M53.5,37.8 L54.5,37.8 L54.6,69.8 L54.0,70.2 L53.4,69.8 Z" />
+
+    <!-- Left page Morse: KD4AN (K −·−, D −··, 4 ····−, A ·−, N −·) -->
+    <path
+        android:fillColor="#FF151B25"
+        android:pathData="M34.70,40.07L37.60,40.07A1.03,1.03 0 0,1 37.60,42.13L34.70,42.13A1.03,1.03 0 0,1 34.70,40.07Z M39.97,41.10a1.03,1.03 0 1,0 2.06,0a1.03,1.03 0 1,0 -2.06,0Z M44.40,40.07L47.30,40.07A1.03,1.03 0 0,1 47.30,42.13L44.40,42.13A1.03,1.03 0 0,1 44.40,40.07Z M36.15,45.22L39.05,45.22A1.03,1.03 0 0,1 39.05,47.28L36.15,47.28A1.03,1.03 0 0,1 36.15,45.22Z M41.42,46.25a1.03,1.03 0 1,0 2.06,0a1.03,1.03 0 1,0 -2.06,0Z M44.82,46.25a1.03,1.03 0 1,0 2.06,0a1.03,1.03 0 1,0 -2.06,0Z M31.72,51.40a1.03,1.03 0 1,0 2.06,0a1.03,1.03 0 1,0 -2.06,0Z M35.12,51.40a1.03,1.03 0 1,0 2.06,0a1.03,1.03 0 1,0 -2.06,0Z M38.52,51.40a1.03,1.03 0 1,0 2.06,0a1.03,1.03 0 1,0 -2.06,0Z M41.92,51.40a1.03,1.03 0 1,0 2.06,0a1.03,1.03 0 1,0 -2.06,0Z M46.35,50.37L49.25,50.37A1.03,1.03 0 0,1 49.25,52.43L46.35,52.43A1.03,1.03 0 0,1 46.35,50.37Z M36.82,56.55a1.03,1.03 0 1,0 2.06,0a1.03,1.03 0 1,0 -2.06,0Z M41.25,55.52L44.15,55.52A1.03,1.03 0 0,1 44.15,57.58L41.25,57.58A1.03,1.03 0 0,1 41.25,55.52Z M37.85,60.67L40.75,60.67A1.03,1.03 0 0,1 40.75,62.73L37.85,62.73A1.03,1.03 0 0,1 37.85,60.67Z M43.12,61.70a1.03,1.03 0 1,0 2.06,0a1.03,1.03 0 1,0 -2.06,0Z" />
+
+    <!-- Right page Morse: CWOPS (C −·−·, W ·−−, O −−−, P ·−−·, S ···) -->
+    <path
+        android:fillColor="#FF151B25"
+        android:pathData="M59.00,40.07L61.90,40.07A1.03,1.03 0 0,1 61.90,42.13L59.00,42.13A1.03,1.03 0 0,1 59.00,40.07Z M64.27,41.10a1.03,1.03 0 1,0 2.06,0a1.03,1.03 0 1,0 -2.06,0Z M68.70,40.07L71.60,40.07A1.03,1.03 0 0,1 71.60,42.13L68.70,42.13A1.03,1.03 0 0,1 68.70,40.07Z M73.97,41.10a1.03,1.03 0 1,0 2.06,0a1.03,1.03 0 1,0 -2.06,0Z M59.67,46.25a1.03,1.03 0 1,0 2.06,0a1.03,1.03 0 1,0 -2.06,0Z M64.10,45.22L67.00,45.22A1.03,1.03 0 0,1 67.00,47.28L64.10,47.28A1.03,1.03 0 0,1 64.10,45.22Z M70.40,45.22L73.30,45.22A1.03,1.03 0 0,1 73.30,47.28L70.40,47.28A1.03,1.03 0 0,1 70.40,45.22Z M59.25,50.37L62.15,50.37A1.03,1.03 0 0,1 62.15,52.43L59.25,52.43A1.03,1.03 0 0,1 59.25,50.37Z M65.55,50.37L68.45,50.37A1.03,1.03 0 0,1 68.45,52.43L65.55,52.43A1.03,1.03 0 0,1 65.55,50.37Z M71.85,50.37L74.75,50.37A1.03,1.03 0 0,1 74.75,52.43L71.85,52.43A1.03,1.03 0 0,1 71.85,50.37Z M57.97,56.55a1.03,1.03 0 1,0 2.06,0a1.03,1.03 0 1,0 -2.06,0Z M62.40,55.52L65.30,55.52A1.03,1.03 0 0,1 65.30,57.58L62.40,57.58A1.03,1.03 0 0,1 62.40,55.52Z M68.70,55.52L71.60,55.52A1.03,1.03 0 0,1 71.60,57.58L68.70,57.58A1.03,1.03 0 0,1 68.70,55.52Z M73.97,56.55a1.03,1.03 0 1,0 2.06,0a1.03,1.03 0 1,0 -2.06,0Z M62.57,61.70a1.03,1.03 0 1,0 2.06,0a1.03,1.03 0 1,0 -2.06,0Z M65.97,61.70a1.03,1.03 0 1,0 2.06,0a1.03,1.03 0 1,0 -2.06,0Z M69.37,61.70a1.03,1.03 0 1,0 2.06,0a1.03,1.03 0 1,0 -2.06,0Z" />
+</vector>

@@ -1,6 +1,12 @@
 package com.github.danieladams456.morsebook.app.ui
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color as AndroidColor
+import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.VectorDrawable
 import android.util.TypedValue
 import androidx.activity.compose.setContent
 import androidx.compose.material3.LocalTextStyle
@@ -20,6 +26,8 @@ import androidx.core.view.WindowCompat
 import com.github.danieladams456.morsebook.app.MainActivity
 import com.github.danieladams456.morsebook.app.R
 import com.github.danieladams456.morsebook.app.TestApplication
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -29,6 +37,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = TestApplication::class)
@@ -213,5 +222,71 @@ class DesignSystemTest {
         assertEquals(FontFamily.Serif, resolvedProseFamily)
         assertEquals(FontFamily.SansSerif, resolvedDefaultStyleFamily)
         assertEquals("tnum", resolvedDefaultStyleFeatures)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun launcherIconUsesVectorAdaptiveLayersWithin66DpSafeCircle() {
+        val app = RuntimeEnvironment.getApplication()
+        val drawable = app.getDrawable(R.mipmap.ic_launcher)
+        assertTrue(drawable is AdaptiveIconDrawable, "Expected AdaptiveIconDrawable, got $drawable")
+
+        val background = drawable.background
+        val foreground = drawable.foreground
+        val monochrome = drawable.monochrome
+        assertTrue(background is VectorDrawable, "Expected VectorDrawable background, got $background")
+        assertTrue(foreground is VectorDrawable, "Expected VectorDrawable foreground, got $foreground")
+        assertTrue(monochrome is VectorDrawable, "Expected VectorDrawable monochrome, got $monochrome")
+
+        val expectedPx = (108f * app.resources.displayMetrics.density).roundToInt()
+        listOf(background, foreground, monochrome).forEach { layer ->
+            assertEquals(expectedPx, layer.intrinsicWidth)
+            assertEquals(expectedPx, layer.intrinsicHeight)
+        }
+
+        fun render(layer: Drawable): Bitmap = Bitmap.createBitmap(108, 108, Bitmap.Config.ARGB_8888).also { bitmap ->
+            layer.setBounds(0, 0, 108, 108)
+            layer.draw(Canvas(bitmap))
+        }
+
+        val bgBitmap = render(background)
+        val fgBitmap = render(foreground)
+        val monoBitmap = render(monochrome)
+        val fullBitmap = render(drawable)
+
+        assertEquals(108, bgBitmap.width)
+        assertEquals(108, bgBitmap.height)
+        assertEquals(255, AndroidColor.alpha(fullBitmap.getPixel(54, 54)))
+        assertEquals(255, AndroidColor.alpha(bgBitmap.getPixel(0, 0)))
+        assertEquals(255, AndroidColor.alpha(bgBitmap.getPixel(54, 45)))
+        assertTrue(
+            AndroidColor.blue(bgBitmap.getPixel(54, 45)) > AndroidColor.blue(bgBitmap.getPixel(0, 0)),
+            "Expected radial background highlight near center",
+        )
+
+        for (y in 0 until 108) {
+            for (x in 0 until 108) {
+                if (hypot(x + 0.5 - 54.0, y + 0.5 - 54.0) > 33.0) {
+                    assertEquals(0, AndroidColor.alpha(fgBitmap.getPixel(x, y)), "Foreground exceeded 66dp safe circle at ($x, $y)")
+                    assertEquals(0, AndroidColor.alpha(monoBitmap.getPixel(x, y)), "Monochrome exceeded 66dp safe circle at ($x, $y)")
+                }
+            }
+        }
+
+        // Foreground renders opaque warm vellum pages, dark navy Morse ink, and burnished antique gilt cover.
+        val vellumPixel = fgBitmap.getPixel(33, 45)
+        val morseLeftPixel = fgBitmap.getPixel(36, 41)
+        val morseRightPixel = fgBitmap.getPixel(67, 51)
+        val giltCoverPixel = fgBitmap.getPixel(54, 73)
+        assertEquals(255, AndroidColor.alpha(vellumPixel))
+        assertTrue(AndroidColor.red(vellumPixel) > 220 && AndroidColor.green(vellumPixel) > 210)
+        assertTrue(AndroidColor.red(morseLeftPixel) < 40 && AndroidColor.blue(morseLeftPixel) < 55)
+        assertTrue(AndroidColor.red(morseRightPixel) < 40 && AndroidColor.blue(morseRightPixel) < 55)
+        assertTrue(AndroidColor.red(giltCoverPixel) > AndroidColor.blue(giltCoverPixel) + 80)
+
+        // Monochrome punches out Morse elements cleanly via evenOdd fill.
+        assertEquals(255, AndroidColor.alpha(monoBitmap.getPixel(31, 45)))
+        assertEquals(0, AndroidColor.alpha(monoBitmap.getPixel(35, 41)))
+        assertEquals(0, AndroidColor.alpha(monoBitmap.getPixel(68, 51)))
     }
 }
