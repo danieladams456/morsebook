@@ -18,12 +18,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 internal const val DEFAULT_COVER_CACHE_MAX_BYTES = 20L * 1024 * 1024
 internal const val DEFAULT_COVER_CACHE_TTL_MILLIS = 14L * 24 * 60 * 60 * 1000
 internal const val DEFAULT_COVER_FAILURE_COOLDOWN_MILLIS = 15_000L
 internal const val DEFAULT_MAX_UNAVAILABLE_CACHE_ENTRIES = 500
+internal const val DEFAULT_MAX_CONCURRENT_COVER_FETCHES = 3
 
 private const val HEX_DIGITS = "0123456789abcdef"
 
@@ -65,11 +68,18 @@ internal class CoverCache(
     private val ttlMillis: Long = DEFAULT_COVER_CACHE_TTL_MILLIS,
     private val failureCooldownMillis: Long = DEFAULT_COVER_FAILURE_COOLDOWN_MILLIS,
     private val maxUnavailableEntries: Int = DEFAULT_MAX_UNAVAILABLE_CACHE_ENTRIES,
+    private val maxConcurrentFetches: Int = DEFAULT_MAX_CONCURRENT_COVER_FETCHES,
     private val clock: () -> Long = System::currentTimeMillis,
     private val transcode: (ByteArray) -> ByteArray? = ::transcodeCoverImage,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
+    init {
+        require(maxConcurrentFetches > 0) { "maxConcurrentFetches must be positive" }
+    }
+
     val isFetchingEnabled: Boolean get() = fetcher != null
+
+    private val fetchPermits = Semaphore(maxConcurrentFetches)
 
     private class InFlight(
         val job: Job,
@@ -223,13 +233,16 @@ internal class CoverCache(
 
     private suspend fun fetchAndStore(url: String, activeFetcher: CoverFetcher): CoverCacheResult {
         withContext(Dispatchers.IO) { peek(url) }?.let { return CoverCacheResult.Ready(it) }
-        return when (val fetched = activeFetcher.fetch(url)) {
-            CoverFetchResult.Unavailable -> CoverCacheResult.Unavailable
-            CoverFetchResult.Failed -> CoverCacheResult.Failed
-            is CoverFetchResult.Bytes -> withContext(Dispatchers.IO) {
-                val encoded = transcode(fetched.data) ?: return@withContext CoverCacheResult.Unavailable
-                val file = writeAndPrune(url, encoded) ?: return@withContext CoverCacheResult.Failed
-                CoverCacheResult.Ready(file)
+        return fetchPermits.withPermit {
+            withContext(Dispatchers.IO) { peek(url) }?.let { return@withPermit CoverCacheResult.Ready(it) }
+            when (val fetched = activeFetcher.fetch(url)) {
+                CoverFetchResult.Unavailable -> CoverCacheResult.Unavailable
+                CoverFetchResult.Failed -> CoverCacheResult.Failed
+                is CoverFetchResult.Bytes -> withContext(Dispatchers.IO) {
+                    val encoded = transcode(fetched.data) ?: return@withContext CoverCacheResult.Unavailable
+                    val file = writeAndPrune(url, encoded) ?: return@withContext CoverCacheResult.Failed
+                    CoverCacheResult.Ready(file)
+                }
             }
         }
     }

@@ -383,4 +383,41 @@ class CoverArtTest {
         assertNotSame(cancellingThread, assertNotNull(disconnectThread.get()))
         assertFailsWith<CancellationException> { deferred.await() }
     }
+
+    @Test fun networkFetcherClassifiesContentTypesBeforeReadingBody() = runBlocking {
+        // Non-image 200 responses (e.g. HTML error/maintenance pages) fail transiently without reading body
+        for (transientType in listOf("text/html; charset=utf-8", "text/plain", "application/json", "application/xml")) {
+            val fetcher = NetworkCoverFetcher(connect = { url ->
+                fakeConnection(
+                    url,
+                    200,
+                    headers = mapOf("Content-Type" to transientType),
+                    inputStreamOverride = { error("Must not read body for Content-Type $transientType") },
+                )
+            })
+            assertEquals(CoverFetchResult.Failed, fetcher.fetch("https://example.com/cover.jpg"), transientType)
+        }
+
+        // Unsupported image/* formats are definitively unavailable without reading body
+        for (unsupportedImage in listOf("image/gif", "image/svg+xml; charset=utf-8", "image/tiff")) {
+            val fetcher = NetworkCoverFetcher(connect = { url ->
+                fakeConnection(
+                    url,
+                    200,
+                    headers = mapOf("Content-Type" to unsupportedImage),
+                    inputStreamOverride = { error("Must not read body for Content-Type $unsupportedImage") },
+                )
+            })
+            assertEquals(CoverFetchResult.Unavailable, fetcher.fetch("https://example.com/cover.jpg"), unsupportedImage)
+        }
+
+        // Allowed image types, octet-stream, and absent Content-Type proceed to read body
+        val payload = byteArrayOf(1, 2, 3, 4)
+        for (allowedType in listOf("image/jpeg", "Image/PNG; charset=binary", "image/webp", "image/jpg", "application/octet-stream", null)) {
+            val headers = if (allowedType != null) mapOf("Content-Type" to allowedType) else emptyMap()
+            val fetcher = NetworkCoverFetcher(connect = { url -> fakeConnection(url, 200, body = payload, headers = headers) })
+            val result = assertIs<CoverFetchResult.Bytes>(fetcher.fetch("https://example.com/cover.jpg"))
+            assertContentEquals(payload, result.data)
+        }
+    }
 }

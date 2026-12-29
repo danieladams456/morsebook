@@ -10,6 +10,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.util.Locale
 import java.util.Timer
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -43,6 +44,7 @@ internal const val MAX_COVER_SOURCE_PIXELS = 50_000_000L
 internal const val COVER_WEBP_QUALITY = 82
 
 private val ALLOWED_COVER_MIMES = setOf("image/jpeg", "image/png", "image/webp")
+private val ALLOWED_RESPONSE_CONTENT_TYPES = ALLOWED_COVER_MIMES + setOf("image/jpg", "application/octet-stream")
 private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
 
 internal fun coverUrlFor(book: Metadata): String? {
@@ -144,6 +146,9 @@ internal class NetworkCoverFetcher(
                             }
                             404, 410 -> return@coroutineScope CoverFetchResult.Unavailable
                             200 -> {
+                                classifyContentType(connection.getHeaderField("Content-Type"))?.let {
+                                    return@coroutineScope it
+                                }
                                 val expectedLength = connection.contentLengthLong
                                 if (expectedLength > maxBytes) return@coroutineScope CoverFetchResult.Unavailable
                                 val output = ByteArrayOutputStream()
@@ -192,6 +197,14 @@ internal class NetworkCoverFetcher(
             }
         }
     }
+}
+
+private fun classifyContentType(rawHeader: String?): CoverFetchResult? {
+    val mediaType = rawHeader?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
+        ?.takeIf { it.isNotEmpty() } ?: return null
+    if (mediaType in ALLOWED_RESPONSE_CONTENT_TYPES) return null
+    if (mediaType.startsWith("image/")) return CoverFetchResult.Unavailable
+    return CoverFetchResult.Failed
 }
 
 private fun parseHttpsUrl(raw: String): URL? = try {

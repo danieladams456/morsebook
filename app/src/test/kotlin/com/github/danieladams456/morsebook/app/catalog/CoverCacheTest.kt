@@ -35,6 +35,7 @@ class CoverCacheTest {
         ttlMillis: Long = DEFAULT_COVER_CACHE_TTL_MILLIS,
         failureCooldownMillis: Long = DEFAULT_COVER_FAILURE_COOLDOWN_MILLIS,
         maxUnavailableEntries: Int = DEFAULT_MAX_UNAVAILABLE_CACHE_ENTRIES,
+        maxConcurrentFetches: Int = DEFAULT_MAX_CONCURRENT_COVER_FETCHES,
         clock: () -> Long = System::currentTimeMillis,
         transcode: (ByteArray) -> ByteArray? = { it },
         dir: java.io.File = temp.newFolder(),
@@ -46,6 +47,7 @@ class CoverCacheTest {
         ttlMillis = ttlMillis,
         failureCooldownMillis = failureCooldownMillis,
         maxUnavailableEntries = maxUnavailableEntries,
+        maxConcurrentFetches = maxConcurrentFetches,
         clock = clock,
         transcode = transcode,
         scope = scope,
@@ -366,5 +368,66 @@ class CoverCacheTest {
         assertEquals(CoverCacheResult.Disabled, cache.get(missingUrl))
         assertEquals(existing, cache.peek(cachedUrl))
         assertEquals(CoverCacheResult.Ready(existing), cache.get(cachedUrl))
+    }
+
+    @Test fun concurrencyCapLimitsSimultaneousFetchesAndCancelsQueuedWaitersCleanly(): Unit = runBlocking {
+        assertFailsWith<IllegalArgumentException> { testCache(fetcher = null, maxConcurrentFetches = 0) }
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val active = AtomicInteger()
+            val peakActive = AtomicInteger()
+            val startedFirstTwo = CompletableDeferred<Unit>()
+            val releaseFirstTwo = CompletableDeferred<Unit>()
+            val startedUrls = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+            val cache = testCache(
+                fetcher = { url ->
+                    startedUrls += url
+                    val current = active.incrementAndGet()
+                    peakActive.accumulateAndGet(current, ::maxOf)
+                    if (startedUrls.size == 2) startedFirstTwo.complete(Unit)
+                    try {
+                        if (url.endsWith("/1") || url.endsWith("/2")) {
+                            releaseFirstTwo.await()
+                        }
+                        CoverFetchResult.Bytes(url.toByteArray())
+                    } finally {
+                        active.decrementAndGet()
+                    }
+                },
+                maxConcurrentFetches = 2,
+                scope = scope,
+            )
+
+            val r1 = async(Dispatchers.IO) { cache.get("https://example.com/1") }
+            val r2 = async(Dispatchers.IO) { cache.get("https://example.com/2") }
+            withTimeout(5_000) { startedFirstTwo.await() }
+
+            val r3 = async(Dispatchers.IO) { cache.get("https://example.com/3") }
+            val r4 = async(Dispatchers.IO) { cache.get("https://example.com/4") }
+
+            // Give r3 and r4 a moment to queue on the semaphore; peak concurrency must stay at 2
+            kotlinx.coroutines.delay(50)
+            assertEquals(2, peakActive.get())
+            assertFalse("https://example.com/3" in startedUrls)
+            assertFalse("https://example.com/4" in startedUrls)
+
+            // Cancel queued r3 before releasing permits -> fetcher must never be called for /3
+            r3.cancel()
+            assertTrue(runCatching { r3.await() }.exceptionOrNull() is CancellationException)
+
+            releaseFirstTwo.complete(Unit)
+            assertEquals("https://example.com/1", assertIs<CoverCacheResult.Ready>(withTimeout(5_000) { r1.await() }).file.readText())
+            assertEquals("https://example.com/2", assertIs<CoverCacheResult.Ready>(withTimeout(5_000) { r2.await() }).file.readText())
+            assertEquals("https://example.com/4", assertIs<CoverCacheResult.Ready>(withTimeout(5_000) { r4.await() }).file.readText())
+            assertEquals(2, peakActive.get())
+            assertFalse("https://example.com/3" in startedUrls)
+
+            // Cancelled /3 can still be fetched immediately without cooldown
+            val retried3 = assertIs<CoverCacheResult.Ready>(withTimeout(5_000) { cache.get("https://example.com/3") })
+            assertEquals("https://example.com/3", retried3.file.readText())
+        } finally {
+            scope.cancel()
+        }
     }
 }
