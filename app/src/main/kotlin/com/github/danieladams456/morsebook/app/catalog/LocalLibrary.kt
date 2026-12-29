@@ -15,11 +15,15 @@ import morsebook.v1.Book as Metadata
 import morsebook.v1.Chapter
 
 private val chapterIdPattern = Regex("[a-z0-9]+(?:-[a-z0-9]+)*")
+internal const val COVER_IMAGE_FILENAME = "cover.img"
+internal const val COVER_UNAVAILABLE_FILENAME = ".cover-unavailable"
+private const val COVER_TEMP_PREFIX = ".cover."
+private const val COVER_TEMP_SUFFIX = ".tmp"
 
 private fun readMetadata(folder: File): Metadata =
     folder.resolve("book.pb").inputStream().use { Metadata.parseFrom(it) }
 
-private fun validateBook(folder: File, expectedId: String, metadata: Metadata): Book {
+private fun validateBook(folder: File, expectedId: String, metadata: Metadata, publishedFolder: File = folder): Book {
     metadata.validateIdentity()
     require(metadata.id == expectedId && metadata.chaptersCount > 0)
     val ids = mutableSetOf<String>()
@@ -28,11 +32,29 @@ private fun validateBook(folder: File, expectedId: String, metadata: Metadata): 
         require(chapter.title.isNotBlank() && chapter.textLengthUtf16 > 0)
         require(folder.resolve("${chapter.id}.txt").run { isFile && length() > 0 })
     }
-    return Book(metadata)
+    // Cover files are optional and must never fail validation or quarantine a book.
+    try {
+        folder.listFiles()?.forEach { file ->
+            if (file.isFile && file.name.startsWith(COVER_TEMP_PREFIX) && file.name.endsWith(COVER_TEMP_SUFFIX)) {
+                file.delete()
+            }
+        }
+    } catch (_: Exception) {
+        // Ignore best-effort cleanup errors.
+    }
+    val hasCover = try {
+        folder.resolve(COVER_IMAGE_FILENAME).run { isFile && length() > 0L }
+    } catch (_: Exception) {
+        false
+    }
+    val coverFile = if (hasCover) publishedFolder.resolve(COVER_IMAGE_FILENAME) else null
+    val coverUnavailable = !hasCover && try {
+        folder.resolve(COVER_UNAVAILABLE_FILENAME).isFile
+    } catch (_: Exception) {
+        false
+    }
+    return Book(metadata, coverFile = coverFile, coverUnavailable = coverUnavailable)
 }
-
-internal enum class CoverFormat(val filename: String) { JPEG("cover.jpg"), PNG("cover.png") }
-internal class Cover(val format: CoverFormat, val bytes: ByteArray)
 
 internal class ResetRequired(val entry: CatalogEdition, val replacement: ImportedBook) : Exception()
 internal class RepairPending(val book: Book, cause: Exception) : IllegalStateException(cause)
@@ -78,7 +100,7 @@ internal class LocalLibrary(
         val failed = mutableMapOf<String, String>()
         for (folder in checkNotNull(repairs.listFiles())) {
             try {
-                val book = validateBook(folder, folder.name, readMetadata(folder))
+                val book = validateBook(folder, folder.name, readMetadata(folder), publishedFolder = directory.resolve(folder.name))
                 finishRepair(folder, book)
             } catch (_: Exception) {
                 failed[folder.name] = folder.name
@@ -120,7 +142,7 @@ internal class LocalLibrary(
     }
 
     fun commit(entry: CatalogEdition, imported: ImportedBook, repairing: Boolean,
-               resetApproved: Boolean = false, cover: Cover? = null, prepareRepair: PrepareRepair? = null): Book {
+               resetApproved: Boolean = false, prepareRepair: PrepareRepair? = null): Book {
         installedOrCheckPending(entry, prepareRepair)?.let { return it }
         check(repairing == (entry.id in unavailable.value)) { "Installation changed during download" }
         val ids = if (repairing && !resetApproved) compatibleIds(entry.id, imported.chapters) else null
@@ -128,7 +150,7 @@ internal class LocalLibrary(
         val metadata = entry.metadata.toBuilder().clearRevision().apply {
             imported.revision?.takeIf { it.isNotBlank() }?.let { setRevision(it) }
         }.build()
-        return publish(install(metadata, imported.chapters, cover, repairing, ids, prepareRepair), repairing)
+        return publish(install(metadata, imported.chapters, repairing, ids, prepareRepair), repairing)
     }
 
     private fun publish(book: Book, repaired: Boolean): Book {
@@ -137,12 +159,70 @@ internal class LocalLibrary(
         return book
     }
 
+    private fun updateBook(updated: Book) {
+        localBooks.value = books.value.map { if (it.id == updated.id) updated else it }
+    }
+
+    fun saveCover(bookId: String, source: File): Boolean {
+        val current = books.value.firstOrNull { it.id == bookId } ?: return false
+        val folder = directory.resolve(bookId)
+        if (!folder.isDirectory || !source.isFile || source.length() <= 0L) return false
+        val temp = folder.resolve("$COVER_TEMP_PREFIX${UUID.randomUUID()}$COVER_TEMP_SUFFIX")
+        val target = folder.resolve(COVER_IMAGE_FILENAME)
+        try {
+            Files.copy(source.toPath(), temp.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            if (temp.length() <= 0L) {
+                temp.delete()
+                return false
+            }
+            moveFileAtomically(temp, target)
+        } catch (_: IOException) {
+            temp.delete()
+            return false
+        }
+        try {
+            Files.deleteIfExists(folder.resolve(COVER_UNAVAILABLE_FILENAME).toPath())
+        } catch (_: IOException) {
+            // cover.img takes precedence; ignore cleanup error.
+        }
+        updateBook(current.copy(coverFile = target, coverUnavailable = false))
+        return true
+    }
+
+    fun markCoverUnavailable(bookId: String): Boolean {
+        val current = books.value.firstOrNull { it.id == bookId } ?: return false
+        val folder = directory.resolve(bookId)
+        if (!folder.isDirectory) return false
+        val existingCover = folder.resolve(COVER_IMAGE_FILENAME)
+        if (existingCover.isFile && existingCover.length() > 0L) {
+            if (current.coverFile != existingCover || current.coverUnavailable) {
+                updateBook(current.copy(coverFile = existingCover, coverUnavailable = false))
+            }
+            return false
+        }
+        val sentinel = folder.resolve(COVER_UNAVAILABLE_FILENAME)
+        if (!sentinel.isFile) {
+            val temp = folder.resolve("$COVER_TEMP_PREFIX${UUID.randomUUID()}$COVER_TEMP_SUFFIX")
+            try {
+                check(temp.createNewFile())
+                moveFileAtomically(temp, sentinel)
+            } catch (_: IOException) {
+                temp.delete()
+                return false
+            }
+        }
+        if (current.coverFile != null || !current.coverUnavailable) {
+            updateBook(current.copy(coverFile = null, coverUnavailable = true))
+        }
+        return true
+    }
+
     private fun installedOrCheckPending(entry: CatalogEdition, prepareRepair: PrepareRepair?): Book? {
         if (pendingDeletes.resolve(entry.id).exists()) throw DeletionPending(entry)
         books.value.firstOrNull { it.id == entry.id }?.let { return it }
         val replacement = repairs.resolve(entry.id)
         if (!replacement.exists()) return null
-        val book = validateBook(replacement, entry.id, readMetadata(replacement))
+        val book = validateBook(replacement, entry.id, readMetadata(replacement), publishedFolder = directory.resolve(entry.id))
         finishRepair(replacement, book, prepareRepair)
         return publish(book, repaired = true)
     }
@@ -179,7 +259,7 @@ internal class LocalLibrary(
         publishHistory?.invoke()
     }
 
-    private fun install(entry: Metadata, chapters: List<NormalizedChapter>, cover: Cover?,
+    private fun install(entry: Metadata, chapters: List<NormalizedChapter>,
                         repairing: Boolean, ids: List<String>?, prepareRepair: PrepareRepair?): Book {
         check(staging.mkdir())
         try {
@@ -190,19 +270,16 @@ internal class LocalLibrary(
                 metadata.addChapters(Chapter.newBuilder().setId(id).setTitle(chapter.title)
                     .setTextLengthUtf16(chapter.text.length))
             }
-            if (cover != null) {
-                require(cover.bytes.isNotEmpty())
-                staging.resolve(cover.format.filename).writeBytes(cover.bytes)
-            }
             staging.resolve("book.pb").outputStream().use { metadata.build().writeTo(it) }
-            val book = validateBook(staging, entry.id, readMetadata(staging))
+            val publishedFolder = directory.resolve(entry.id)
+            val book = validateBook(staging, entry.id, readMetadata(staging), publishedFolder = publishedFolder)
             if (repairing) {
                 if (ids == null) check(staging.resolve(".reset").createNewFile())
                 val replacement = repairs.resolve(entry.id)
                 Files.move(staging.toPath(), replacement.toPath(), StandardCopyOption.ATOMIC_MOVE)
                 finishRepair(replacement, book, prepareRepair)
             } else {
-                Files.move(staging.toPath(), directory.resolve(entry.id).toPath(), StandardCopyOption.ATOMIC_MOVE)
+                Files.move(staging.toPath(), publishedFolder.toPath(), StandardCopyOption.ATOMIC_MOVE)
             }
             return book
         } finally {

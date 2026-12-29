@@ -30,6 +30,8 @@ class BrowseTest {
     class BlockedLibraryApplication : MorseApplication() {
         val stopped = CountDownLatch(1)
 
+        override fun createCoverFetcher() = null
+
         override fun onCreate() {
             super.onCreate()
             filesDir.resolve("books").writeText("blocks the library directory")

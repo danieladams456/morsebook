@@ -60,6 +60,7 @@ android {
         }
     } else {
         sourceSets["androidTest"].kotlin.srcDir("src/fixtures/kotlin")
+        sourceSets["test"].kotlin.srcDir("src/fixtures/kotlin")
     }
 
     testOptions {
