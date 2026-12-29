@@ -97,7 +97,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--offline", action="store_true", help="use the SE baseline and cached Gutenberg CSV")
     mode.add_argument("--skip-se-refresh", action="store_true", help="use the tracked SE snapshot")
-    mode.add_argument("--force", action="store_true", help="refresh even known SE URLs")
+    mode.add_argument("--force-se-refresh", action="store_true", help="refresh even known SE URLs")
     parser.add_argument("--allow-removals", action="store_true", help="accept missing SE URLs")
     parser.add_argument("--gutenberg", type=Path, default=GUTENBERG)
     parser.add_argument("--output", type=Path, default=ASSET)
@@ -134,10 +134,10 @@ def build_candidate(args, source, work, *, publish_default):
     snapshot = work / catalog.SNAPSHOT
     shutil.copyfile(source, snapshot)
     if not args.offline and not args.skip_se_refresh:
-        catalog.refresh(PUBLISH_CACHE, output=snapshot, force=args.force,
+        catalog.refresh(PUBLISH_CACHE, output=snapshot, force=args.force_se_refresh,
                         allow_removals=args.allow_removals)
         books = list(catalog.snapshot_books(snapshot))
-        artwork.refresh(books, PUBLISH_CACHE / "covers", args.force)
+        artwork.refresh(books, PUBLISH_CACHE / "covers", args.force_se_refresh)
         catalog.write_records(snapshot, books)
     if args.offline:
         inputs = gutenberg(args.gutenberg)

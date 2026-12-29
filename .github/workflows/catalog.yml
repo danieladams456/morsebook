@@ -13,6 +13,10 @@ on:
         description: Accept reviewed provider removals
         type: boolean
         default: false
+      force_se_refresh:
+        description: Re-fetch all Standard Ebooks OPFs and covers instead of reusing the tracked snapshot
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,6 +27,7 @@ concurrency:
 
 env:
   ALLOW_REMOVALS: ${{ github.event_name == 'workflow_dispatch' && inputs.allow_removals }}
+  FORCE_SE_REFRESH: ${{ github.event_name == 'workflow_dispatch' && inputs.force_se_refresh }}
 
 jobs:
   calendar:
@@ -59,7 +64,11 @@ jobs:
         run: |
           # Defer the standalone SE guard to the edition-level policy below.
           version=$(python tools/catalog/release.py version)
-          python tools/catalog/build.py --version "$version" --allow-removals
+          args=(--version "$version" --allow-removals)
+          if [ "$FORCE_SE_REFRESH" = "true" ]; then
+            args+=(--force-se-refresh)
+          fi
+          python tools/catalog/build.py "${args[@]}"
       - id: files
         shell: bash
         run: |

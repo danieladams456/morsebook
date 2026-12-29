@@ -44,7 +44,7 @@ from `images/cover.jpg` in the edition's Standard Ebooks repository. It caches
 JPEGs in `build/standardebooks/covers/` and encodes 48 × 72 px lossy WebP
 at quality 20 without metadata. A 404, an unreadable image, or a JPEG larger
 than 4 MiB leaves the edition text-only. The limit applies to downloads and
-cached files. Transport failures stop the refresh after retries. Use `--force`
+cached files. Transport failures stop the refresh after retries. Use `--force-se-refresh`
 to refresh existing artwork and OPFs. The candidate snapshot carries the
 encoded thumbnails, so offline replay from that snapshot needs no JPEG cache.
 Older snapshots replay without artwork. Neither `--offline` nor
@@ -130,6 +130,8 @@ the tracked snapshot and compare each provider with the pin on main. More than 1
 Additions never offset removals. Check the Actions summary and download the
 catalog-removals JSON artifact for provider, ID, title, author and source.
 A manual rerun with allow_removals enabled applies to its fresh inputs.
+Enable `force_se_refresh` on a manual run to re-fetch all Standard Ebooks OPFs
+and covers instead of reusing records from the tracked snapshot.
 Scheduled and manual runs publish eligible changes by default. Disable publish for a dry run.
 
 Ordinary CI runs offline Python fixtures and checks the committed pair after Gradle resolution.
@@ -147,7 +149,7 @@ its number.
    Set environment secret `CATALOG_APP_PRIVATE_KEY` to the PEM. Enable release
    immutability where available. The installation token lets the promotion
    trigger ordinary PR CI. Never supply it to the validation job.
-2. Dispatch **Publish catalog** on `main` with both inputs off.
+2. Dispatch **Publish catalog** on `main` with all inputs off.
    The refresh uses the job's read-only GitHub token for `gh api graphql`
    access to public Standard Ebooks OPFs. It fetches both providers, compares
    all Standard Ebooks records in the two assets and checks for duplicates.
