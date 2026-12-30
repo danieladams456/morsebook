@@ -96,7 +96,7 @@ For highlighting, each word supplies the half-open UTF-16 range `[sourceStart, s
 
 ## Verification
 
-Root `check` runs module checks, validator tests and CLI audio acceptance. The JVM playback tests use a controllable playback head to separate rendered frames from audible progress. [Local and CI host checks](../README.md#run-host-and-device-tests) add buildSrc and Python catalog fixtures, the JVM catalog audit, debug assembly, the pin and snapshot comparison and Compose screenshots.
+Root `check` runs module checks, validator tests and CLI audio acceptance. The JVM playback tests use a controllable playback head to separate rendered frames from audible progress. [Local and CI host checks](../README.md#run-host-and-device-tests) add buildSrc and Python catalog fixtures, the JVM catalog audit, debug assembly and the pin and snapshot comparison (Compose screenshot baselines are paused during UI 2.0 until `#104`).
 
 [PR CI](../.github/workflows/ci.yml) and the full local suite also cover instrumentation, captured audio, lock-screen checkpoints, process loss and Maestro journeys. See the [test plan](test-plan.md) for manual and release checks.
 

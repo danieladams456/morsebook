@@ -75,9 +75,19 @@ Use Compose Testing APIs with Robolectric and a ComponentActivity in `app/src/te
 - **Now Playing** — assert chapter title, Play/Pause, Restart, CW speed and tone callbacks. Verify auto-continuation changes the displayed chapter and settings appear consistently across chapters.
 - **Recreation** — restore the Compose state and recreate the activity with the same controller. Verify the back stack, selection and saved scroll position, with no incidental Play, Pause or Select. Exercise compact and expanded windows and large fonts using DeviceConfigurationOverride.
 
-Render each screen at widths 400, 610 and 900 dp crossed with heights 400, 500 and 1000 dp. At 400 × 500 dp add each supported theme and a 1.5× font variant. Include mixed chapter statuses, long titles and active/paused controls. Render reusable chapter rows and playback controls across themes and font scales. Pin the renderer, fonts and locale. Review expected/actual/diff images before accepting a changed baseline.
+### Compose screenshot policy
 
-Choose the screenshot setup when the app pins AGP. With AGP 9.5.0-alpha03 or newer and a compatible engine, use the Compose Preview screenshot test suite. For a suite called screenshotTest on default/debug, the expected verification task is `:app:testScreenshotTestDefaultDebugTestSuite` and baselines live under `app/src/screenshotTestDefaultDebug/reference/`. For older supported AGP use the deprecated standalone plugin, `:app:validateDebugScreenshotTest` and `app/src/screenshotTestDebug/reference/`. Confirm generated task names with `./gradlew :app:tasks --all`. Reserve device screenshots for system surfaces such as the playback notification if a visual requirement arises. [Suite setup and task names](https://developer.android.com/studio/preview/compose-screenshot-testing-with-testsuites) · [Standalone setup](https://developer.android.com/studio/preview/compose-screenshot-testing)
+Landscape (`610×400`, `610×500`, `900×400`, `900×500`) and large-tablet (`900×1000`) screenshot specs are permanently dropped because UI 2.0 (`#104`) locks this release to portrait-only; only introduce landscape/tablet previews if a future milestone supports them. The `DesignSystem` screenshot test is also permanently dropped because `DesignSystemTest.kt` already asserts color tokens, WCAG ≥ 4.5:1 contrast ratios, serif/sans typography + `tnum`, 24 dp icon viewports/paths, dark system bars, and adaptive launcher icon rendering in fast JVM tests.
+
+Committed screenshot baselines under `app/src/screenshotTestDefaultDebug/reference/` and the PR CI / `invoke host` screenshot verification gate are **temporarily paused during UI 2.0 redesign churn (`#93`–`#103`)** so intermediate visual revisions do not accumulate dead binary PNG history in Git. During `#93`–`#103`, verify UI changes with Robolectric Compose behavior tests (using `DeviceConfigurationOverride` for viewport and font-scale checks) plus local visual inspection. The AGP `screenshotTests` configuration in `app/build.gradle.kts` and standalone `invoke screenshots` task (`:app:testDebugScreenshotTestDefaultTestSuite`) remain in place for `#104`.
+
+When re-enabling committed baselines once in `#104`:
+- Use 3–4 portrait phone viewports (e.g., compact phone, standard phone, compact-height for Book Details’ horizontal fallback, and large font scale `1.5×`/`2.0×`) with an explicit lower density (`device = "spec:width=...dp,height=...dp,dpi=240"`), cutting pixel count ~3.1× versus default 420 dpi while preserving exact `dp`/`sp` layout.
+- Apply the multi-viewport portrait annotation only to 1 canonical state per screen; test state/component variations (`#93`, `#94`, `#95`, `#97`, `#99`, `#100`, `#101`) at a single tight viewport.
+- Use clean, deterministic, low-entropy synthetic cover fixtures in previews (keeping full bitmap/WebP decoding tests in `app/src/test`).
+- Pin the renderer, fonts and locale, review expected/actual/diff images before accepting any changed baseline, and squash-merge PRs that add or update screenshot baselines so review-loop tweaks do not permanently store multiple full PNG revisions on `main`.
+
+Reserve device screenshots for system surfaces such as the playback notification if a visual requirement arises. [Suite setup and task names](https://developer.android.com/studio/preview/compose-screenshot-testing-with-testsuites)
 
 ## Android integration and recovery
 
@@ -111,10 +121,10 @@ Keep a small suite of plain YAML flows in `.maestro/`. Each starts from a known 
 
 | Flow | Assertions visible on the installed app |
 | --- | --- |
-| First listen, paused seek, and restore | Play Chapter II of *The Call of the Wild* until its Book row shows Last played. Pause, scroll inside the passage, seek to the calibrated word, and select Chapter V without playing it. Relaunch with data retained and verify Chapter II opens paused on the sought passage, with Last played in Book and Library. |
+| First listen, paused seek, and restore | Play Chapter II of *The Call of the Wild* until its Book row shows Last played. Pause, scroll inside the anchored `chapter-passage` reading pane until the target passage is visible, seek by tapping inside the pane, and select Chapter V without playing it. Relaunch with data retained and verify Chapter II opens paused on the sought passage, with Last played in Book and Library. |
 | CW settings | Verify 20 WPM and 500 Hz. Establish actual playback in Chapter II, change speed and tone while playing, then edit speed while paused. Verify the final pair after opening Chapter V and after relaunch restores Chapter II. |
 | Manual reading status and chapter selection | Mark Chapter III read. Play Chapter II, wait for its Last played indicator, and select Chapter IV. Verify it opens paused and Chapter II keeps Last played. Mark Chapter III unread and verify its indicator and menu change. |
-| Finish and replay | Scroll to the bottom of Chapter XXIII of *Riders of the Purple Sage*. Seek to “closed” while paused and play the final two words. Verify Chapter XXIII stays selected and its Book row becomes Read. Reopen the chapter at the start, replay, and verify the row becomes Partially read. |
+| Finish and replay | Scroll to the bottom of Chapter XXIII of *Riders of the Purple Sage* inside the anchored `chapter-passage` pane. Seek near the end of the chapter while paused and play the final word(s) to completion. Verify Chapter XXIII stays selected and its Book row becomes Read. Reopen the chapter at the start, replay, and verify the row becomes Partially read. |
 
 For each flow or regression, use this authoring cycle:
 
@@ -130,9 +140,9 @@ Run commands from the repository root. Follow the [host setup and test matrix](.
 
 | When | Command or gate |
 | --- | --- |
-| On each change | `invoke host --offline` runs the offline host suite, including catalog and screenshot verification. For a fast synthesis-only iteration use `./gradlew :core:test`. |
-| Each app change | `./gradlew :app:testDebugUnitTest` runs controller, ViewModel and Robolectric tests. Run `invoke screenshots --offline` to isolate preview changes. Apply JaCoCo to tested modules and publish line/branch reports for changes to playback and recovery logic. Review uncovered transitions alongside the behavioral cases above. |
-| Before merge | Run `invoke full` on a disposable emulator and review preview diffs, captured audio measurements and device results. |
+| On each change | `invoke host --offline` runs the active offline host suite (`fixtures` and `checks`; Compose screenshots are paused during UI 2.0 until `#104`). For a fast synthesis-only iteration use `./gradlew :core:test`. |
+| Each app change | `./gradlew :app:testDebugUnitTest` runs controller, ViewModel and Robolectric tests. Standalone `invoke screenshots --offline` remains available when working on previews or re-enabling baselines in `#104`. Apply JaCoCo to tested modules and publish line/branch reports for changes to playback and recovery logic. Review uncovered transitions alongside the behavioral cases above. |
+| Before merge | Run `invoke full` on a disposable emulator and review captured audio measurements and device results (plus preview diffs once screenshot baselines are re-enabled in `#104`). |
 | After merge or nightly | Run all debug Maestro flows and the external process-loss/lock driver. Rotate emulator jobs across the minimum supported API and the current target API once those are chosen. Archive API, APK revision, logs and timestamped checkpoint evidence for failures. |
 | Release candidate | Install the signed, optimized APK on a clean emulator and physical phone. Run the manual checks below on both devices and complete the Pixel 11 listening check above. |
 

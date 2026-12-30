@@ -46,10 +46,6 @@ jobs:
       - name: Run host checks
         run: invoke checks
 
-      - name: Verify Compose screenshots
-        if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}
-        run: invoke screenshots
-
       - name: Boot Android emulator
         id: emulator
         if: ${{ !cancelled() && steps.sdk.outcome == 'success' }}

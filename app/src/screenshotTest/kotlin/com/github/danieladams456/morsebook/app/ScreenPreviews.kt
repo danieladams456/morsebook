@@ -1,22 +1,9 @@
 package com.github.danieladams456.morsebook.app
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import com.github.danieladams456.morsebook.app.ui.MorsebookIcons
-import com.github.danieladams456.morsebook.app.ui.MorsebookProgressIndicator
 import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
@@ -35,12 +22,7 @@ import kotlin.time.Duration
 @Preview(widthDp = 400, heightDp = 400, locale = "en-US")
 @Preview(widthDp = 400, heightDp = 500, locale = "en-US")
 @Preview(widthDp = 400, heightDp = 1000, locale = "en-US")
-@Preview(widthDp = 610, heightDp = 400, locale = "en-US")
-@Preview(widthDp = 610, heightDp = 500, locale = "en-US")
 @Preview(widthDp = 610, heightDp = 1000, locale = "en-US")
-@Preview(widthDp = 900, heightDp = 400, locale = "en-US")
-@Preview(widthDp = 900, heightDp = 500, locale = "en-US")
-@Preview(widthDp = 900, heightDp = 1000, locale = "en-US")
 @Preview(widthDp = 400, heightDp = 500, fontScale = 1.5f, locale = "en-US")
 private annotation class ScreenSizes
 
@@ -95,63 +77,6 @@ fun ManuallyScrolledPassage() {
             Box(Modifier.padding(horizontal = 20.dp)) {
                 val anchor = remember { mutableStateOf<Int?>(excerpt.indexOf("Line 7.")) }
                 PassageWindow(passage, completedSeekId = 0, viewportAnchor = anchor) { 0 }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@PreviewTest
-@Preview(widthDp = 400, heightDp = 500, locale = "en-US")
-@Composable
-fun DesignSystem() {
-    MorsebookTheme {
-        Surface(Modifier.fillMaxSize()) {
-            Column(
-                Modifier.fillMaxSize().padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Text("Screen Title", style = MaterialTheme.typography.headlineMedium)
-                Text("The Call of the Wild", style = MaterialTheme.typography.headlineLarge)
-                Text("Jack London · 42% · 20 WPM · 500 Hz", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Muted chapter count · Book 27%", style = MaterialTheme.typography.bodySmall, color = MorsebookTheme.colors.mutedText)
-                Text("Unable to load", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                MorsebookProgressIndicator(progress = { 0.42f }, modifier = Modifier.fillMaxWidth())
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        MaterialTheme.colorScheme.surfaceContainerLow,
-                        MaterialTheme.colorScheme.surfaceContainer,
-                        MaterialTheme.colorScheme.surfaceContainerHigh,
-                        MaterialTheme.colorScheme.surfaceContainerHighest,
-                        MaterialTheme.colorScheme.primary,
-                        MaterialTheme.colorScheme.primaryContainer,
-                        MaterialTheme.colorScheme.secondary,
-                        MaterialTheme.colorScheme.error,
-                    ).forEach { swatch ->
-                        Box(Modifier.size(32.dp).background(swatch, MaterialTheme.shapes.extraSmall))
-                    }
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    listOf(
-                        MorsebookIcons.Back to MaterialTheme.colorScheme.onSurface,
-                        MorsebookIcons.Add to MaterialTheme.colorScheme.onSurface,
-                        MorsebookIcons.Minus to MaterialTheme.colorScheme.onSurface,
-                        MorsebookIcons.MoreVert to MaterialTheme.colorScheme.onSurface,
-                        MorsebookIcons.Search to MaterialTheme.colorScheme.secondary,
-                        MorsebookIcons.Check to MaterialTheme.colorScheme.secondary,
-                        MorsebookIcons.Play to MaterialTheme.colorScheme.primary,
-                        MorsebookIcons.Pause to MaterialTheme.colorScheme.primary,
-                        MorsebookIcons.Replay15 to MaterialTheme.colorScheme.onSurface,
-                        MorsebookIcons.PlaybackSettings to MaterialTheme.colorScheme.onSurface,
-                        MorsebookIcons.ActivePlayback to MaterialTheme.colorScheme.primary,
-                        MorsebookIcons.Error to MaterialTheme.colorScheme.error,
-                    ).forEach { (icon, tint) ->
-                        Icon(icon, contentDescription = icon.name, tint = tint, modifier = Modifier.size(28.dp))
-                    }
-                }
             }
         }
     }

@@ -26,7 +26,9 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.drawText
@@ -188,6 +190,7 @@ internal fun PassageWindow(
             Canvas(
                 Modifier.fillMaxWidth().height(height)
                     .semantics {
+                        testTagsAsResourceId = true
                         val startLine = layout.getLineForVerticalPosition(offset)
                         val bottom = offset + viewportHeight
                         val endLine = layout.getLineForVerticalPosition(Math.nextDown(bottom))
@@ -195,6 +198,7 @@ internal fun PassageWindow(
                             passage.text.substring(layout.getLineStart(startLine), layout.getLineEnd(endLine))
                         )
                     }
+                    .testTag("chapter-passage")
                     .pointerInput(layout) {
                         detectPassageTaps { tap ->
                             syncToAudio(layout.getOffsetForPosition(tap + Offset(0f, offset)))

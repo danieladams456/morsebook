@@ -28,15 +28,26 @@ class TaskTests(unittest.TestCase):
                     "-m unittest",
                     ":core:validateCatalog",
                     "verify_pin.py",
-                    ":app:testDebugScreenshotTestDefaultTestSuite",
                 ]
                 ordered = [stage for command in commands for stage in stages if stage in command and "test_tasks" not in command]
                 self.assertEqual(ordered, stages)
                 gradle = [command for command in commands if "gradlew" in command]
-                self.assertEqual(len(gradle), 3)
+                self.assertEqual(len(gradle), 2)
                 for command in gradle:
                     self.assertEqual("--offline" in command.split(), offline)
+                self.assertFalse(any("testDebugScreenshotTest" in command for command in commands))
                 self.assertFalse(any("adb " in command or "maestro " in command for command in commands))
+
+    def test_screenshots_standalone_and_offline_flag(self):
+        for offline in (False, True):
+            with self.subTest(offline=offline):
+                self.run_command.reset_mock()
+                tasks.screenshots(self.context, offline=offline)
+                commands = self.commands()
+                self.assertEqual(len(commands), 1)
+                self.assertIn(":app:testDebugScreenshotTestDefaultTestSuite", commands[0])
+                self.assertEqual("--offline" in commands[0].split(), offline)
+                self.assertIs(self.run_command.call_args.kwargs["warn"], False)
 
     def test_required_commands_override_ambient_warn(self):
         self.context.config.run.warn = True

@@ -14,27 +14,32 @@ appId: com.github.danieladams456.morsebook
     timeout: 10000
 - evalScript: ${output.scrollStarted = Date.now(); output.swipes = 0}
 - repeat:
-    times: 85
+    times: 120
     while:
       notVisible: "(?s).*The outlet to Deception Pass closed forever[.].*"
       true: ${Date.now() - output.scrollStarted < 170000}
     commands:
       - swipe:
-          start: 540, 1918
-          end: 540, 1093
+          from:
+            id: chapter-passage
+            point: "50%, 85%"
+          direction: UP
           duration: 90
           waitToSettleTimeoutMs: 1200
       - evalScript: ${output.swipes += 1}
 - assertVisible: "(?s).*The outlet to Deception Pass closed forever[.].*"
 - evalScript: ${console.log('Closing sentence after ' + output.swipes + ' swipes, ' + (Date.now() - output.scrollStarted) + ' ms')}
-# Reach the hard bottom so the final line has a fixed screen coordinate.
+# Reach the hard bottom so the final sentence sits at the bottom of the passage pane.
 - swipe:
-    start: 540, 1918
-    end: 540, 1093
+    from:
+      id: chapter-passage
+      point: "50%, 85%"
+    direction: UP
     duration: 220
 - assertVisible: sync to audio
 - tapOn:
-    point: 115, 1820
+    id: chapter-passage
+    point: "90%, 95%"
 - extendedWaitUntil:
     notVisible: sync to audio
     timeout: 5000
