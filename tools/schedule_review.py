@@ -26,6 +26,7 @@ CODERABBIT_LOGINS = frozenset({"coderabbitai", "coderabbitai[bot]"})
 ACTIVE_CHECK_STATUSES = frozenset({"IN_PROGRESS", "QUEUED", "PENDING", "WAITING", "REQUESTED"})
 WALKTHROUGH_MARKER = "<!-- walkthrough_start -->"
 IN_PROGRESS_MARKER = "<!-- This is an auto-generated comment: review in progress by coderabbit.ai -->"
+READ_RETRY_DELAYS = (5.0, 15.0)
 TIME_RE = re.compile(r"^(?:(?P<date>\d{4}-\d{2}-\d{2})[ T])?(?P<hour>[01]?\d|2[0-3]):(?P<minute>[0-5]\d)$")
 
 
@@ -180,23 +181,41 @@ def compute_auto_start(
     return now_utc, f"{latest[1]} (elapsed; starting now)"
 
 
-def run_gh(args: list[str], repo: str | None) -> str:
+def run_gh(
+    args: list[str], repo: str | None, *, retry_delays: tuple[float, ...] = (), sleep_fn=time.sleep
+) -> str:
     cmd = ["gh", *args, *(["-R", repo] if repo else [])]
-    result = subprocess.run(cmd, cwd=None if repo else REPO_ROOT, text=True, capture_output=True, timeout=60)
-    if result.returncode != 0:
-        raise RuntimeError(result.stderr.strip() or result.stdout.strip() or f"gh exited with {result.returncode}")
-    return result.stdout
+    label = " ".join(["gh", *args[:2]])
+    attempt = 0
+    while True:
+        try:
+            result = subprocess.run(cmd, cwd=None if repo else REPO_ROOT, text=True, capture_output=True, timeout=60)
+            if result.returncode == 0:
+                return result.stdout
+            error = RuntimeError(result.stderr.strip() or result.stdout.strip() or f"{label} exited with {result.returncode}")
+        except subprocess.TimeoutExpired as exc:
+            error = RuntimeError(f"{label} timed out after {exc.timeout:g}s")
+            error.__cause__ = exc
+        if attempt >= len(retry_delays):
+            raise error
+        delay = retry_delays[attempt]
+        print(f"Warning: {error}; retrying in {delay:g}s...", file=sys.stderr, flush=True)
+        sleep_fn(delay)
+        attempt += 1
 
 
-def fetch_open_prs(repo: str | None) -> list[dict]:
+def fetch_open_prs(repo: str | None, sleep_fn=time.sleep) -> list[dict]:
     fields = "number,title,isDraft,author,reviews,comments,statusCheckRollup"
-    return json.loads(run_gh(["pr", "list", "--state", "open", "--limit", "100", "--json", fields], repo))
+    return json.loads(
+        run_gh(["pr", "list", "--state", "open", "--limit", "100", "--json", fields], repo,
+               retry_delays=READ_RETRY_DELAYS, sleep_fn=sleep_fn)
+    )
 
 
-def fetch_recent_prs(repo: str | None) -> list[dict]:
+def fetch_recent_prs(repo: str | None, sleep_fn=time.sleep) -> list[dict]:
     fields = "number,reviews,statusCheckRollup"
     args = ["pr", "list", "--state", "all", "--limit", "20", "--search", "sort:updated-desc", "--json", fields]
-    return json.loads(run_gh(args, repo))
+    return json.loads(run_gh(args, repo, retry_delays=READ_RETRY_DELAYS, sleep_fn=sleep_fn))
 
 
 def comment_review(pr_number: int, repo: str | None) -> str:
@@ -209,11 +228,16 @@ def wait_until(target: datetime, now_fn=lambda: datetime.now(timezone.utc), slee
         sleep_fn(min(remaining, 60.0))
 
 
-def trigger_pr(pr_number: int, label: str, comment_fn, now_fn, tz: tzinfo | None) -> None:
+def trigger_pr(pr_number: int, label: str, comment_fn, now_fn, tz: tzinfo | None) -> bool:
     print(f"[{fmt_local(now_fn(), tz)}] Requesting CodeRabbit review on PR #{pr_number} ({label})...", flush=True)
-    output = comment_fn(pr_number)
+    try:
+        output = comment_fn(pr_number)
+    except RuntimeError as exc:
+        print(f"[{fmt_local(now_fn(), tz)}] Error requesting review on PR #{pr_number}: {exc}", file=sys.stderr, flush=True)
+        return False
     if output:
         print(output, flush=True)
+    return True
 
 
 def wait_for_slot(target: datetime, description: str, now_fn, sleep_fn, tz: tzinfo | None) -> bool:
@@ -275,8 +299,8 @@ def main(
         if not shutil.which("gh"):
             print("gh is required.", file=sys.stderr)
             return 1
-    get_open = open_prs_fn or (lambda: fetch_open_prs(args.repo))
-    get_recent = recent_prs_fn or (lambda: fetch_recent_prs(args.repo))
+    get_open = open_prs_fn or (lambda: fetch_open_prs(args.repo, sleep_fn=sleep_fn))
+    get_recent = recent_prs_fn or (lambda: fetch_recent_prs(args.repo, sleep_fn=sleep_fn))
     post_comment = comment_fn or (lambda pr: comment_review(pr, args.repo))
 
     try:
@@ -307,36 +331,45 @@ def main(
             return 0
 
         next_time = start_time
+        failures = 0
         if args.prs:
             for i, num in enumerate(args.prs, start=1):
                 wait_for_slot(next_time, f"for PR #{num} ({i}/{len(args.prs)})", now_fn, sleep_fn, tz)
-                trigger_pr(num, f"{i}/{len(args.prs)}", post_comment, now_fn, tz)
+                if not trigger_pr(num, f"{i}/{len(args.prs)}", post_comment, now_fn, tz):
+                    failures += 1
                 if i < len(args.prs):
                     next_time = now_fn().astimezone(timezone.utc) + interval
-            return 0
+            return 1 if failures else 0
 
-        triggered: set[int] = set()
+        attempted: set[int] = set()
         while eligible:
             waited = wait_for_slot(next_time, "before next auto-discovered review", now_fn, sleep_fn, tz)
             if waited:
-                eligible, _ = find_unreviewed(get_open(), exclude=triggered)
+                try:
+                    eligible, _ = find_unreviewed(get_open(), exclude=attempted)
+                except RuntimeError as exc:
+                    print(
+                        f"[{fmt_local(now_fn(), tz)}] Warning: could not refresh open PRs ({exc}); using previous queue.",
+                        file=sys.stderr,
+                        flush=True,
+                    )
                 if not eligible:
                     print("No remaining open PRs need an initial CodeRabbit review.", flush=True)
                     break
             pr = eligible.pop(0)
-            done_count = len(triggered) + 1
-            trigger_pr(pr["number"], f"{done_count}/{done_count + len(eligible)}", post_comment, now_fn, tz)
-            triggered.add(pr["number"])
+            done_count = len(attempted) + 1
+            if not trigger_pr(pr["number"], f"{done_count}/{done_count + len(eligible)}", post_comment, now_fn, tz):
+                failures += 1
+            attempted.add(pr["number"])
             if eligible:
                 next_time = now_fn().astimezone(timezone.utc) + interval
+        return 1 if failures else 0
     except KeyboardInterrupt:
         print("\nCancelled.", file=sys.stderr, flush=True)
         return 130
     except RuntimeError as exc:
         print(f"Error: {exc}", file=sys.stderr, flush=True)
         return 1
-
-    return 0
 
 
 if __name__ == "__main__":

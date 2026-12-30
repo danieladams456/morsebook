@@ -264,6 +264,90 @@ class SchedulerFlowTests(unittest.TestCase):
         self.assertIn("sort:updated-desc", cmd)
         self.assertEqual(cmd[-2:], ["-R", "octo/demo"])
 
+    def test_timeout_and_read_retries_without_retrying_posts(self):
+        # Read-only fetch retries transient failures/timeouts with bounded backoff.
+        sleeps: list[float] = []
+        responses = [
+            subprocess.TimeoutExpired(["gh"], 60),
+            subprocess.CompletedProcess(["gh"], 1, stdout="", stderr="502 Bad Gateway"),
+            subprocess.CompletedProcess(["gh"], 0, stdout=json.dumps([make_pr(121)]), stderr=""),
+        ]
+        with patch("schedule_review.subprocess.run", side_effect=responses), redirect_stderr(io.StringIO()):
+            prs = sr.fetch_open_prs(None, sleep_fn=sleeps.append)
+        self.assertEqual([p["number"] for p in prs], [121])
+        self.assertEqual(sleeps, [5.0, 15.0])
+
+        # Posting a comment converts TimeoutExpired to RuntimeError and NEVER retries.
+        with patch("schedule_review.subprocess.run", side_effect=subprocess.TimeoutExpired(["gh"], 60)) as mock_run:
+            with self.assertRaisesRegex(RuntimeError, "gh pr comment timed out after 60s"):
+                sr.comment_review(121, None)
+        self.assertEqual(mock_run.call_count, 1)
+
+    def test_transient_post_and_refresh_failures_do_not_abort_queue(self):
+        clock = FakeClock(datetime(2026, 12, 30, 3, 0, tzinfo=timezone.utc))
+        open_calls = 0
+
+        def flaky_open():
+            nonlocal open_calls
+            open_calls += 1
+            if open_calls == 1:
+                return [make_pr(121), make_pr(122), make_pr(123)]
+            if open_calls == 2:
+                raise RuntimeError("temporary network outage")
+            return [make_pr(121), make_pr(122), make_pr(123)]
+
+        attempts: list[tuple[int, datetime]] = []
+
+        def flaky_comment(pr: int) -> str:
+            attempts.append((pr, clock.now()))
+            if pr == 121:
+                raise RuntimeError("gh pr comment timed out after 60s")
+            return ""
+
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = sr.main(
+                ["--start", "now"],
+                open_prs_fn=flaky_open,
+                recent_prs_fn=lambda: [],
+                comment_fn=flaky_comment,
+                now_fn=clock.now,
+                sleep_fn=clock.sleep,
+                tz=EST,
+            )
+
+        self.assertEqual(rc, 1)
+        self.assertEqual(attempts, [
+            (121, datetime(2026, 12, 30, 3, 0, tzinfo=timezone.utc)),
+            (122, datetime(2026, 12, 30, 4, 20, tzinfo=timezone.utc)),
+            (123, datetime(2026, 12, 30, 5, 40, tzinfo=timezone.utc)),
+        ])
+        self.assertIn("Error requesting review on PR #121", err.getvalue())
+        self.assertIn("using previous queue", err.getvalue())
+
+        # Explicit --prs mode also continues after a failed comment and returns 1.
+        clock2 = FakeClock(datetime(2026, 12, 30, 3, 0, tzinfo=timezone.utc))
+        explicit_attempts: list[int] = []
+
+        def fail_first(pr: int) -> str:
+            explicit_attempts.append(pr)
+            if pr == 121:
+                raise RuntimeError("boom")
+            return ""
+
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            rc2 = sr.main(
+                ["--prs", "121", "122", "--start", "now"],
+                open_prs_fn=lambda: [],
+                recent_prs_fn=lambda: [],
+                comment_fn=fail_first,
+                now_fn=clock2.now,
+                sleep_fn=clock2.sleep,
+                tz=EST,
+            )
+        self.assertEqual(rc2, 1)
+        self.assertEqual(explicit_attempts, [121, 122])
+
 
 if __name__ == "__main__":
     unittest.main()
