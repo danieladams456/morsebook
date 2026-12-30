@@ -199,7 +199,8 @@ Waves","Marín, Alex; Doe, Jane",
                 release.validate_candidate(build.BUILD, baseline, False)
             removal, = json.loads((build.BUILD / "removals.json").read_text())
             self.assertEqual(removal["id"], books[1].id)
-            self.assertEqual(removal["source"], books[1].source.external_id)
+            self.assertEqual(books[1].source.external_id, B)
+            self.assertEqual(removal["source"], catalog.BASE + B)
             self.assertTrue(release.validate_candidate(build.BUILD, baseline, True)[0])
             snapshot.write_bytes(self.snapshot.read_bytes())
             with self.assertRaisesRegex(ValueError, "Missing snapshot"):
@@ -223,6 +224,7 @@ Waves","Marín, Alex; Doe, Jane",
         self.assertEqual(sum(len(e.editions) for e in entries), 8)
         mixed = next(e for e in entries if len(e.editions) == 3)
         self.assertEqual([b.id for b in mixed.editions[:2]], [books[1].id, books[0].id])
+        self.assertEqual([b.source.external_id for b in mixed.editions[:2]], [A, B])
         self.assertEqual(mixed.editions[2].id, "pg-4")
         self.assertIn([unique.id], [[b.id for b in e.editions] for e in entries[:2]])
         self.assertEqual([[b.id for b in e.editions] for e in entries[2:]],

@@ -298,6 +298,8 @@ class CatalogJourneyTest {
         ui.setContent { MorsebookTheme { CatalogBrowser(model, {}, {}) } }
         ui.onNodeWithText("Add to Library").performClick()
         waitFor("Using Standard Ebooks")
+        ui.onNodeWithText("($standardSlug)", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("https://", substring = true).assertDoesNotExist()
         ui.onNodeWithText("Continue").performClick()
         assertEquals("se-alice", model.openedBook)
     }

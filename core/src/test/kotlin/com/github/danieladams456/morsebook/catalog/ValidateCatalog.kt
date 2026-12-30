@@ -27,9 +27,10 @@ internal class CatalogAudit {
                 require(book.id == "pg-$number" && book.source.externalId == number.toString())
                 gutenberg++
             } else {
-                val url = requireNotNull(book.standardEbooksUrl()) { "Unsupported edition ${book.id}" }
+                val slug = requireNotNull(book.standardEbooksSlug()) { "Unsupported edition ${book.id}" }
+                val url = requireNotNull(book.standardEbooksUrl())
                 val hash = MessageDigest.getInstance("SHA-256").digest(url.toByteArray())
-                require(book.id == "se-" + hash.toHexString(0, 16)) { "Invalid identity for $url" }
+                require(book.id == "se-" + hash.toHexString(0, 16)) { "Invalid identity for $slug" }
                 standard++
             }
         }
@@ -51,14 +52,13 @@ fun main(args: Array<String>) {
 private fun checkEditorialExamples(catalog: ContentSearch) {
 
     fun work(query: String, slug: String?, vararg numbers: Int): CatalogBook {
-        val url = slug?.let { "https://standardebooks.org/ebooks/$it" }
         val group = catalog.search(query, Int.MAX_VALUE).singleOrNull { result ->
-            (url == null || result.editions.any { it.standardEbooksUrl() == url }) &&
+            (slug == null || result.editions.any { it.standardEbooksSlug() == slug }) &&
                 numbers.all { id -> result.editions.any { it.gutenbergNumber() == id } }
         }
         checkNotNull(group) { "Missing or ambiguous group for $query" }
-        if (url != null) {
-            val edition = group.editions.single { it.standardEbooksUrl() == url }
+        if (slug != null) {
+            val edition = group.editions.single { it.standardEbooksSlug() == slug }
             check(catalog.edition(edition.id)?.metadata == edition)
         }
         return group
@@ -75,8 +75,8 @@ private fun checkEditorialExamples(catalog: ContentSearch) {
     work("shelley frankenstein", "mary-shelley/frankenstein")
 
     // Provider-specific acceptance cases for #61, independent of general grouping.
-    check(wild.metadata.standardEbooksUrl() != null)
-    check(dracula.metadata.standardEbooksUrl() != null)
+    check(wild.metadata.standardEbooksSlug() != null)
+    check(dracula.metadata.standardEbooksSlug() != null)
     val numbers = dracula.editions.mapNotNull { it.gutenbergNumber() }
     check(numbers.indexOf(45839) < numbers.indexOf(345))
 }

@@ -7,6 +7,10 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+import morsebook.v1.Book
+import morsebook.v1.Source
+import morsebook.v1.SourceType
 
 class StandardEbooksTest {
     private val url = "https://standardebooks.org/ebooks/author/title"
@@ -59,5 +63,22 @@ class StandardEbooksTest {
         assertFailsWith<IllegalArgumentException> { readStandardEbook(epub("<!DOCTYPE html>"), url) }
         assertFailsWith<IllegalArgumentException> { readStandardEbook(epub(" ".repeat(4194304)), url) }
         assertFails { readStandardEbook("invalid".byteInputStream(), url) }
+    }
+
+    @Test fun resolvesStandardEbooksSlugAndCanonicalUrl() {
+        fun se(id: String, type: SourceType = SourceType.STANDARD_EBOOKS) = Book.newBuilder()
+            .setId("se-1").setTitle("Title")
+            .setSource(Source.newBuilder().setType(type).setExternalId(id)).build()
+
+        for (id in listOf("author/title", url)) {
+            assertEquals("author/title", se(id).standardEbooksSlug())
+            assertEquals(url, se(id).standardEbooksUrl())
+        }
+        assertEquals("a/b/c", se("a/b/c").standardEbooksSlug())
+        assertNull(se("author/title", SourceType.PROJECT_GUTENBERG).standardEbooksSlug())
+        for (bad in listOf("", "onlyone", "http://standardebooks.org/ebooks/a/b", "/a/b", "a/b/", "a//b", "A/b")) {
+            assertNull(se(bad).standardEbooksSlug(), bad)
+            assertNull(se(bad).standardEbooksUrl(), bad)
+        }
     }
 }

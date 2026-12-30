@@ -78,7 +78,7 @@ def editions(asset):
                 link = "https://www.gutenberg.org/ebooks/" + book.source.external_id
             elif book.source.type == catalog.STANDARD_EBOOKS:
                 provider = "Standard Ebooks"
-                link = book.source.external_id
+                link = catalog.BASE + catalog.normalize_slug(book.source.external_id, allow_url=True)
             else:
                 raise ValueError("Unknown provider")
             key = (provider, book.id)

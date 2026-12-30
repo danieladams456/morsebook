@@ -31,6 +31,7 @@ def thumbnail(data):
 
 
 def download(slug):
+    slug = catalog.normalize_slug(slug)
     repo = github.repository(slug)
     url = f"https://raw.githubusercontent.com/standardebooks/{repo}/master/images/cover.jpg"
     for attempt in range(4):
@@ -54,7 +55,7 @@ def download(slug):
 
 def refresh(books, cache, force=False):
     def load(book):
-        slug = book.source.external_id.removeprefix(catalog.BASE)
+        slug = catalog.normalize_slug(book.source.external_id, allow_url=True)
         path = cache / (book.id + ".jpg")
         cached = path.exists() and not force
         if cached:

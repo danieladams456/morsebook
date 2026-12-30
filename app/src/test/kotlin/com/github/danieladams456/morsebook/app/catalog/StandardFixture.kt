@@ -9,14 +9,15 @@ import java.util.zip.ZipOutputStream
 import morsebook.v1.Source
 import morsebook.v1.SourceType
 
-private const val path = "/ebooks/author/alice"
+internal const val standardSlug = "author/alice"
+private const val path = "/ebooks/$standardSlug"
 private const val canonical = "https://standardebooks.org$path"
 private const val epubPath = "$path/downloads/author_alice.epub"
 
 internal fun standardEntry(): CatalogBook {
     val pg = catalogBook(11, "Alice", "Author", "").metadata
     val se = pg.toBuilder().setId("se-alice").setSource(Source.newBuilder()
-        .setType(SourceType.STANDARD_EBOOKS).setExternalId(canonical)).build()
+        .setType(SourceType.STANDARD_EBOOKS).setExternalId(standardSlug)).build()
     return CatalogBook(se, listOf(se, pg))
 }
 

@@ -30,6 +30,7 @@ export message CoverArt {
 
 export message Source {
   SourceType type = 1;
+  // Provider-specific ID: numeric ID for Project Gutenberg, bare slug for Standard Ebooks.
   string external_id = 2;
 }
 

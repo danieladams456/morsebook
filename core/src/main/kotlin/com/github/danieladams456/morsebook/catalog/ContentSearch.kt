@@ -18,13 +18,15 @@ fun Book.validateIdentity() {
 fun Book.gutenbergNumber() = source.takeIf { it.type == SourceType.PROJECT_GUTENBERG }
     ?.externalId?.toIntOrNull()?.takeIf { it > 0 }
 
-private val standardUrl = Regex("https://standardebooks[.]org/ebooks/[a-z0-9_-]+(?:/[a-z0-9_-]+)+")
+private const val STANDARD_EBOOKS_BASE_URL = "https://standardebooks.org/ebooks/"
+private val standardSlug = Regex("[a-z0-9_-]+(?:/[a-z0-9_-]+)+")
 
-fun Book.standardEbooksUrl() = source.externalId.takeIf {
-    source.type == SourceType.STANDARD_EBOOKS && standardUrl.matches(it)
-}
+fun Book.standardEbooksSlug(): String? = source.takeIf { it.type == SourceType.STANDARD_EBOOKS }
+    ?.externalId?.removePrefix(STANDARD_EBOOKS_BASE_URL)?.takeIf(standardSlug::matches)
 
-fun Book.isSupportedEdition() = gutenbergNumber() != null || standardEbooksUrl() != null
+fun Book.standardEbooksUrl(): String? = standardEbooksSlug()?.let { "$STANDARD_EBOOKS_BASE_URL$it" }
+
+fun Book.isSupportedEdition() = gutenbergNumber() != null || standardEbooksSlug() != null
 
 sealed interface CatalogSelection {
     val metadata: Book

@@ -50,7 +50,7 @@ class AnalysisTest(unittest.TestCase):
                     for entry in entries if len(entry.editions) > 1]
         actual = [[edition["id"] for edition in group["editions"]] for group in report["groups"]]
         self.assertEqual(actual, expected)
-        self.assertEqual(actual[0][0], catalog.BASE + "j/b")
+        self.assertEqual(actual[0][0], "j/b")
 
     def test_citations_and_groups_are_independent(self):
         report = self.report([("j/c", []), ("j/b", [2, 2]), ("j/a", [2, 3, 4, 99])], [
@@ -64,9 +64,9 @@ class AnalysisTest(unittest.TestCase):
             gutenberg=3, standard_ebooks=3, zero=1, one=1, multiple=1, distinct_sources=4,
             shared_sources=1, matched=2, different=1, excluded=1, missing=1, uncited_matches=4,
             groups=1, mixed=1, pg_only=0, se_only=0, flagged_groups=0, before=6, after=2, flagged_reduction=0, unflagged_reduction=4))
-        self.assertEqual(report["shared"], {2: [catalog.BASE + "j/b", catalog.BASE + "j/a"]})
+        self.assertEqual(report["shared"], {2: ["j/b", "j/a"]})
         self.assertEqual(report["records"][0]["uncited_matches"], [2, 10])
-        self.assertEqual(report["groups"][0]["preferred"], catalog.BASE + "j/a")
+        self.assertEqual(report["groups"][0]["preferred"], "j/a")
 
     def test_automatic_groups_keep_qualifiers_and_ignore_translator_credits(self):
         report = self.report([("j/a", [])], [
@@ -99,7 +99,7 @@ class AnalysisTest(unittest.TestCase):
         ], creator="F. Scott Fitzgerald")
         group, = report["groups"]
         self.assertEqual(report["summary"]["matched"], 1)
-        self.assertEqual([e["id"] for e in group["editions"]], [catalog.BASE + "f/book", "pg-1"])
+        self.assertEqual([e["id"] for e in group["editions"]], ["f/book", "pg-1"])
         self.assertEqual(group["editions"][1]["authors"], ["F. Scott Fitzgerald"])
 
     def test_multiple_initials_and_distinct_middle_names(self):
