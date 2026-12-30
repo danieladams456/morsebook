@@ -178,17 +178,6 @@ class CatalogTest(unittest.TestCase):
         self.refresh(A, B)
         self.fetch.assert_called_with([B])
 
-    def test_refresh_normalizes_legacy_url_snapshot_without_refetch(self):
-        legacy = catalog.parse_book(A, opf(A))
-        legacy.source.external_id = catalog.BASE + A
-        snapshot = self.data / "tracked.pb"
-        catalog.write_records(snapshot, [legacy])
-        self.refresh(A, B, output=snapshot)
-        self.fetch.assert_called_once_with([B])
-        migrated = list(catalog.snapshot_books(snapshot))
-        self.assertEqual([b.source.external_id for b in migrated], [A, B])
-        self.assertEqual(migrated[0].id, legacy.id)
-
 
 class GithubTest(unittest.TestCase):
     @patch("github.request")

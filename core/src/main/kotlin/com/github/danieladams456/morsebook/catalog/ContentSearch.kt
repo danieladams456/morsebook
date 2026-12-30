@@ -22,7 +22,7 @@ private const val STANDARD_EBOOKS_BASE_URL = "https://standardebooks.org/ebooks/
 private val standardSlug = Regex("[a-z0-9_-]+(?:/[a-z0-9_-]+)+")
 
 fun Book.standardEbooksSlug(): String? = source.takeIf { it.type == SourceType.STANDARD_EBOOKS }
-    ?.externalId?.removePrefix(STANDARD_EBOOKS_BASE_URL)?.takeIf(standardSlug::matches)
+    ?.externalId?.takeIf(standardSlug::matches)
 
 fun Book.standardEbooksUrl(): String? = standardEbooksSlug()?.let { "$STANDARD_EBOOKS_BASE_URL$it" }
 
