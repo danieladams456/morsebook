@@ -3,16 +3,16 @@ description: Install Android and Python tools and generate catalog bindings
 runs:
   using: composite
   steps:
-    - uses: actions/setup-java@v4
+    - uses: actions/setup-java@v6
       with:
         distribution: temurin
         java-version: '25'
     # Start Gradle with the same Python on PATH that installs the validator dependencies.
-    - uses: actions/setup-python@v5
+    - uses: actions/setup-python@v7
       with:
         python-version: '3.12'
-    - uses: gradle/actions/setup-gradle@v4
-    - uses: android-actions/setup-android@v3
+    - uses: gradle/actions/setup-gradle@v6
+    - uses: android-actions/setup-android@v4
       id: sdk
       with:
         packages: platform-tools platforms;android-37.1

@@ -36,7 +36,7 @@ jobs:
     outputs:
       due: ${{ steps.calendar.outputs.due }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - id: calendar
@@ -50,7 +50,7 @@ jobs:
     outputs:
       fingerprint: ${{ steps.files.outputs.fingerprint }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Isolate candidate cache
@@ -75,7 +75,7 @@ jobs:
           ./gradlew :catalog:resolveCatalog
           cp catalog/build/generated/offlineCatalog/catalog.pb.gz tools/catalog/build/baseline.pb.gz
           python tools/catalog/release.py verify | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always() && hashFiles('tools/catalog/build/removals.json') != ''
         with:
           name: catalog-removals
@@ -101,7 +101,7 @@ jobs:
       - name: Verify fixture APK and offline search
         if: steps.files.outputs.action == 'publish'
         run: bash .github/scripts/maestro.sh .maestro/offline-catalog.yaml
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: github.event_name == 'schedule' || inputs.publish
         with:
           name: validated-catalog
@@ -118,11 +118,11 @@ jobs:
     runs-on: ubuntu-24.04
     environment: catalog-publication
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: validated-catalog
           path: tools/catalog/build

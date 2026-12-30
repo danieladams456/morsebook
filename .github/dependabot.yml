@@ -1,15 +1,32 @@
 version: 2
+
+# Combine weekly Gradle and GitHub Actions version updates into a single PR.
+# GitHub requires security updates to stay in per-ecosystem groups.
+multi-ecosystem-groups:
+  dependencies:
+    schedule:
+      interval: "weekly"
+
 updates:
   - package-ecosystem: "gradle"
     directory: "/"
-    schedule:
-      interval: "weekly"
+    multi-ecosystem-group: "dependencies"
+    patterns:
+      - "*"
     groups:
-      gradle-dependencies:
-        applies-to: version-updates
+      gradle-security:
+        applies-to: security-updates
         patterns:
           - "*"
-      gradle-security:
+  - package-ecosystem: "github-actions"
+    directories:
+      - "/"
+      - "/.github/actions/*"
+    multi-ecosystem-group: "dependencies"
+    patterns:
+      - "*"
+    groups:
+      github-actions-security:
         applies-to: security-updates
         patterns:
           - "*"
