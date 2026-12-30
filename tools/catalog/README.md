@@ -36,7 +36,7 @@ python build.py --offline          # use the committed SE baseline and cached CS
 ```
 
 The maintainer command checks the sitemap and reuses records from the tracked
-`standardebooks.pb`. Only new URLs need an OPF from the local cache or
+`standardebooks.pb`. Only new slugs need an OPF from the local cache or
 GitHub. The publisher caches OPFs under `build/standardebooks/`.
 
 For editions without a thumbnail, the publisher fetches the textless portrait
@@ -52,7 +52,7 @@ Older snapshots replay without artwork. Neither `--offline` nor
 
 Only the diagnostic CLI writes the sitemap and OPFs in `data/`.
 The tracked snapshot stays unchanged. Use `--allow-removals` after reviewing
-disappearing URLs. CI needs no GitHub credentials.
+disappearing slugs. CI needs no GitHub credentials.
 
 The online modes download the [Gutenberg CSV](https://www.gutenberg.org/cache/epub/feeds/pg_catalog.csv.gz)
 to `build/gutenberg/pg_catalog.csv.gz`. Use `--gutenberg FILE` to
@@ -62,7 +62,7 @@ credits and splits raw CSV titles/subtitles in `gutenberg_splitting.py`, splits
 subjects on semicolons, applies the [#55 rules](../../app/library-decisions.md#edition-grouping-study-55)
 and emits a gzip stream of length-delimited `CatalogEntry` messages. Each
 entry contains every matching `Book` in non-increasing quality order.
-Provider, URL and numeric ID break ties. The builder sorts entries by the
+Provider, slug and numeric ID break ties. The builder sorts entries by the
 first edition’s descending quality, then by its accent- and case-folded title
 and ID. Android preserves that order. No text or chapters are bundled.
 
@@ -108,7 +108,7 @@ python tools/catalog/verify_pin.py catalog/build/generated/offlineCatalog/catalo
 | Gate | Responsibility |
 | --- | --- |
 | Gradle resolution | Validate the v1 manifest, stage the selected release and check compressed length and SHA-256. Python and Gradle require counts and byte length in 1–2,147,483,647. |
-| Python in PR CI and release validation | Require one complete gzip member for `catalog.pb.gz` with no trailing bytes. Match the exact Standard Ebooks ID set, provider, canonical URL, title, subtitle, ordered author and subject lists, and thumbnail bytes. Reject duplicate Standard Ebooks IDs and installed fields. |
+| Python in PR CI and release validation | Require one complete gzip member for `catalog.pb.gz` with no trailing bytes. Match the exact Standard Ebooks ID set, provider, source external ID (slug), title, subtitle, ordered author and subject lists, and thumbnail bytes. Reject duplicate Standard Ebooks IDs and installed fields. |
 | Python generation | Read the encoded candidate back and compare scores with the builder inputs. Verify every edition and result tie-break using the producer sort keys. |
 | Kotlin reader and audit | Decode complete frames and reject empty entries and installed fields. The audit checks that edition IDs are unique across both providers and verifies supported identities, counts and non-increasing scores. Run the named search and preference examples separately. |
 | Android packaging | Check the exact compressed bytes in APKs and bundles against the pin. APKs must store the asset without recompression. |
@@ -156,7 +156,7 @@ its number.
    For a new candidate it runs the production reader
    and eight searches, checks the normal and fixture
    APKs, and runs `.maestro/offline-catalog.yaml` alone on an offline Pixel 6.
-   Review any missing URLs before explicitly allowing removals. The override
+   Review any missing editions before explicitly allowing removals. The override
    cannot waive empty inputs or integrity checks.
 3. Dispatch with **publish** enabled to rebuild and repeat all gates. The
    publisher checks the tested commit, artifact fingerprints and draft asset
@@ -228,7 +228,7 @@ First identify a compatible source snapshot for the target release. For
 `2026.12.23.1`, use the migrated snapshot from #77 with its unchanged pin.
 Earlier `Book` snapshots lack the explicit cover flag and fail current CI.
 If no migrated snapshot exists, rebuild the target edition set from its
-original OPFs, preserving the canonical URL order. Never infer cover flags
+original OPFs, preserving the canonical slug order. Never infer cover flags
 from scores. If those OPFs are unavailable, restore the matching historical
 tooling, verifier and snapshot together on a recovery branch and run that
 revision's checks.
@@ -283,7 +283,7 @@ The default `data/` directory is ignored by Git. Run one writer per directory.
 - `refresh --force` refetches every OPF. Ordinary refreshes intentionally
   miss upstream corrections to existing books. To refresh just one, move its
   OPF out of the cache and run a normal refresh.
-- If an edition disappears, review the reported URLs before rerunning with
+- If an edition disappears, review the reported slugs before rerunning with
   `--allow-removals`. Removed OPFs stay cached. Invalid XML, missing titles,
   inconsistent identifiers, incomplete downloads and duplicate IDs prevent
   replacement of the snapshot. The cache updates as each OPF passes validation,
@@ -309,14 +309,16 @@ for replay and later analysis, including zero or more Gutenberg citations.
 
 `standardebooks.pb` contains uncompressed length-delimited
 [SourceEdition](proto/morsebook/v1/snapshot.proto) messages in canonical
-URL order. Each record contains
+slug order. Each record contains
 
 - an ID of `se-` followed by the first 32 hex digits of the canonical URL's
-  SHA-256 digest, suitable for the app's filesystem-safe ID rules
+  (`https://standardebooks.org/ebooks/<slug>`) SHA-256 digest, suitable for the
+  app's filesystem-safe ID rules
 - the main Dublin Core title (plus optional `title-type="subtitle"` subtitle),
   ordered creators as authors, and subjects. Missing authors or subjects produce
   empty lists and are counted in the log
-- a single source with the STANDARD_EBOOKS provider and canonical URL
+- a single source with the STANDARD_EBOOKS provider and bare slug (e.g.
+  `jane-austen/pride-and-prejudice`) in `source.external_id`
 - `has_cover`, true when a manifest item declares `cover-image`
 - optional `cover_art.thumbnail_webp` in publisher snapshots, copied to the
   matching catalog edition and preserved in the installed `book.pb`
@@ -364,7 +366,7 @@ and IDs that matched without a citation. Only OPF sources of the form
 `gutenberg.org/ebooks/<number>` count. A citation can match the group key
 (`matched`), fall outside the group (`different`), be filtered out of Find Books
 (`excluded`) or be absent from the CSV (`missing`). A missing OPF stops the run.
-`shared` maps reused Gutenberg numbers to Standard Ebooks URLs.
+`shared` maps reused Gutenberg numbers to Standard Ebooks slugs.
 `groups` lists every non-singleton group in publisher result order with the
 preferred edition first. See the [decision log](../../app/library-decisions.md#edition-grouping-study-55)
 for examples and limitations.

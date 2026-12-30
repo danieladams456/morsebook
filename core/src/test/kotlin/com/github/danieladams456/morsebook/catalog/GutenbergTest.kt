@@ -22,7 +22,7 @@ class GutenbergTest {
                 .setExternalId(id.toString())).addAuthors("Marín").build()
         val preferred = Book.newBuilder().setTitle("Sea Voyage").setId("se-a")
             .setSource(Source.newBuilder().setType(SourceType.STANDARD_EBOOKS)
-                .setExternalId("https://standardebooks.org/ebooks/author/voyage"))
+                .setExternalId("author/voyage"))
             .addAuthors("Marín").setQuality(75).build()
         GZIPOutputStream(file.outputStream()).use { output ->
             fun group(vararg editions: Book) = CatalogEntry.newBuilder()

@@ -23,6 +23,7 @@ import com.github.danieladams456.morsebook.catalog.ContentSearch
 import com.github.danieladams456.morsebook.catalog.CatalogBook
 import com.github.danieladams456.morsebook.catalog.CatalogEdition
 import com.github.danieladams456.morsebook.catalog.CatalogSelection
+import com.github.danieladams456.morsebook.catalog.standardEbooksSlug
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -207,7 +208,9 @@ internal fun CatalogBrowser(
     }
     model.fallback?.let { other ->
         val provider = other.providerName
-        val edition = other.number?.let { "eBook #$it" } ?: other.metadata.source.externalId
+        val edition = other.number?.let { "eBook #$it" }
+            ?: other.metadata.standardEbooksSlug()
+            ?: other.metadata.source.externalId
         AlertDialog(
             onDismissRequest = model::acknowledgeFallback,
             title = { Text("Using $provider") },

@@ -23,7 +23,7 @@ RISKS = {
 
 
 def edition(book, translated=False):
-    identifier = book.id if book.id.startswith("pg-") else book.source.external_id
+    identifier = book.id if book.id.startswith("pg-") else catalog.normalize_slug(book.source.external_id, allow_url=True)
     title = full_title(book)
     subjects = " ".join(book.subjects)
     title_key = fold(title)
@@ -46,11 +46,10 @@ def pg_translations(csv_path):
 
 def standard_ebooks(data):
     for book in catalog.snapshot_books(data / catalog.SNAPSHOT):
-        url = book.source.external_id
-        slug = url.removeprefix(catalog.BASE)
+        slug = catalog.normalize_slug(book.source.external_id, allow_url=True)
         raw = (data / "opf" / (slug.replace("/", "_") + ".opf")).read_bytes()
         if catalog.parse_book(slug, raw) != book:
-            raise ValueError(f"OPF disagrees with snapshot for {url}")
+            raise ValueError(f"OPF disagrees with snapshot for {slug}")
         metadata = ET.fromstring(raw).find("{*}metadata")
         ids = sorted({int(match[1]) for node in metadata.findall("{*}source")
                       if (match := catalog.SOURCE.fullmatch((node.text or "").strip()))})
@@ -111,7 +110,7 @@ def analyze(data, csv_path):
         links["uncited_matches"] += len(uncited)
         records.append(dict(edition=describe(book), citations=citations, uncited_matches=uncited))
 
-    shared = {number: urls for number, urls in sorted(sources.items()) if len(urls) > 1}
+    shared = {number: slugs for number, slugs in sorted(sources.items()) if len(slugs) > 1}
     total = len(pg) + len(se)
     summary = dict(gutenberg=len(pg), standard_ebooks=len(se), zero=counts[0], one=counts[1],
                    multiple=counts[2], distinct_sources=len(sources), shared_sources=len(shared),

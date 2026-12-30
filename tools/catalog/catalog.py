@@ -25,10 +25,18 @@ from morsebook.v1.snapshot_pb2 import SourceEdition
 from morsebook.v1.book_pb2 import STANDARD_EBOOKS
 
 SOURCE = re.compile(r"https?://(?:www\.)?gutenberg\.org/ebooks/([0-9]+)/?")
+SLUG = re.compile(r"[a-z0-9_-]+(?:/[a-z0-9_-]+)+")
 SITEMAP = "https://standardebooks.org/sitemap"
 BASE = "https://standardebooks.org/ebooks/"
 DATA = Path(__file__).resolve().parent / "data"
 SNAPSHOT = "standardebooks.pb"
+
+
+def normalize_slug(value, *, allow_url=False):
+    slug = value.removeprefix(BASE) if allow_url else value
+    if not SLUG.fullmatch(slug):
+        raise ValueError(f"Invalid Standard Ebooks slug: {value}")
+    return slug
 
 
 def listing(xml):
@@ -40,7 +48,7 @@ def listing(xml):
         if url and url.startswith(BASE) and url.endswith("/text/single-page"):
             page = url.removesuffix("/text/single-page")
             slug = page[len(BASE):]
-            if page not in urls or not re.fullmatch(r"[a-z0-9_-]+(?:/[a-z0-9_-]+)+", slug):
+            if page not in urls or not SLUG.fullmatch(slug):
                 raise ValueError(f"Invalid sitemap entry: {url}")
             slugs.append(slug)
     if text_pages != {BASE + s for s in slugs}:
@@ -57,6 +65,7 @@ def edition_id(url):
 
 
 def parse_book(slug, xml):
+    slug = normalize_slug(slug)
     package = ET.fromstring(xml)
     metadata = package.find("{http://www.idpf.org/2007/opf}metadata")
     if metadata is None:
@@ -94,7 +103,7 @@ def parse_book(slug, xml):
     if subtitle:
         book.subtitle = subtitle
     book.source.type = STANDARD_EBOOKS
-    book.source.external_id = url
+    book.source.external_id = slug
     items = package.findall("{http://www.idpf.org/2007/opf}manifest/{http://www.idpf.org/2007/opf}item")
     book.has_cover = any("cover-image" in item.get("properties", "").split() for item in items)
     return book
@@ -148,11 +157,10 @@ def snapshot_books(path):
         book.DiscardUnknownFields()
         if book.ByteSize() != size or not book.HasField("has_cover"):
             raise ValueError(f"Invalid source fields or missing cover flag: {book.id}")
-        url = book.source.external_id
-        if (book.source.type != STANDARD_EBOOKS or not url.startswith(BASE)
-                or not re.fullmatch(r"[a-z0-9_-]+(?:/[a-z0-9_-]+)+", url[len(BASE):])
-                or not book.title.strip() or book.id != edition_id(url) or book.id in seen):
-            raise ValueError(f"Invalid or duplicate Standard Ebooks record: {url}")
+        slug = book.source.external_id.removeprefix(BASE)
+        if (book.source.type != STANDARD_EBOOKS or not SLUG.fullmatch(slug)
+                or not book.title.strip() or book.id != edition_id(BASE + slug) or book.id in seen):
+            raise ValueError(f"Invalid or duplicate Standard Ebooks record: {book.source.external_id}")
         seen.add(book.id)
         yield book
     if not seen:
@@ -172,11 +180,11 @@ def refresh(data, offline=False, force=False, allow_removals=False, batch_size=2
     slugs = listing(xml)
     previous = {}
     if output.exists() and reuse_snapshot:
-        previous = {b.source.external_id: b for b in snapshot_books(output)}
+        previous = {normalize_slug(b.source.external_id, allow_url=True): b for b in snapshot_books(output)}
     elif output.exists():
-        previous = {b.source.external_id: b
+        previous = {normalize_slug(b.source.external_id, allow_url=True): b
                     for b in read_records(output) if b.source.type == STANDARD_EBOOKS}
-    removed = previous.keys() - {BASE + s for s in slugs}
+    removed = previous.keys() - set(slugs)
     if removed:
         print("Removed:", *sorted(removed), sep="\n")
         if not allow_removals:
@@ -186,7 +194,7 @@ def refresh(data, offline=False, force=False, allow_removals=False, batch_size=2
         return data / "opf" / (slug.replace("/", "_") + ".opf")
 
     retained = previous if reuse_snapshot and not force else {}
-    missing = [s for s in slugs if BASE + s not in retained and (force or not cache(s).exists())]
+    missing = [s for s in slugs if s not in retained and (force or not cache(s).exists())]
     print(f"Listed {len(slugs)}, cached {len(slugs)-len(missing)}, to fetch {len(missing)}", flush=True)
     if offline and missing:
         raise ValueError(f"Missing cached OPF for {missing[0]}")
@@ -203,7 +211,12 @@ def refresh(data, offline=False, force=False, allow_removals=False, batch_size=2
     books = []
     for slug in slugs:
         try:
-            books.append(retained.get(BASE + slug) or parse_book(slug, cache(slug).read_bytes()))
+            book = retained.get(slug)
+            if book is not None:
+                book.source.external_id = slug
+            else:
+                book = parse_book(slug, cache(slug).read_bytes())
+            books.append(book)
         except (ValueError, ET.ParseError) as exc:
             raise ValueError(f"Invalid cache file {cache(slug)}: {exc}") from exc
     if len({b.id for b in books}) != len(slugs):

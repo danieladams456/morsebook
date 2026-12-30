@@ -51,7 +51,9 @@ trying the remaining editions. Choosing **Repair book** targets only that copy.
 
 The source identifies the provider and its download identifier.
 Only the offline study reads Gutenberg citations. Standard Ebooks
-uses `se-` plus the first 32 hex digits of the canonical URL’s SHA-256 hash.
+stores its bare slug (e.g. `jane-austen/pride-and-prejudice`) in
+`source.external_id` and uses `se-` plus the first 32 hex digits of the
+canonical URL’s (`https://standardebooks.org/ebooks/<slug>`) SHA-256 hash.
 Duplicate IDs fail generation. The v1 catalog and source snapshot omit
 chapters and revision, including an explicitly empty revision. Installation
 and repair use only the downloaded text’s revision when known. PR CI checks
@@ -114,7 +116,7 @@ Full-resolution covers are downloaded on demand and stored outside `book.pb` so 
 
 Cover URLs are derived deterministically from `Book.source`:
 
-- **Standard Ebooks**: strip `https://standardebooks.org/ebooks/` from the canonical URL, replace `/` with `_`, take the first 100 characters (matching `tools/catalog/github.py`), and fetch `https://raw.githubusercontent.com/standardebooks/<repo>/master/images/cover.jpg`. Titled EPUB covers are never extracted.
+- **Standard Ebooks**: take the bare slug from `Book.standardEbooksSlug()`, replace `/` with `_`, take the first 100 characters (matching `tools/catalog/github.py`), and fetch `https://raw.githubusercontent.com/standardebooks/<repo>/master/images/cover.jpg`. Titled EPUB covers are never extracted.
 - **Project Gutenberg**: fetch `https://www.gutenberg.org/cache/epub/<number>/images/cover.jpg`.
 
 `NetworkCoverFetcher` enforces a 4 MiB wire cap, 15 s connect and 30 s read timeouts, a 60 s total deadline timer (matching `HttpTransport.kt`), status-code and `Content-Type` inspection before reading the body (non-image 200 responses such as HTML error pages fail transiently; unsupported `image/*` types classify as unavailable), and at most 5 HTTPS-only redirects (rejecting HTTP downgrades and malformed redirects). Downloaded bytes are checked with `inJustDecodeBounds` before decoding: only JPEG, PNG and WebP portraits with `width >= 240`, aspect ratio `height / width` in `1.15..1.9`, and bounded source dimensions/pixels are accepted. Valid images are decoded with power-of-two `inSampleSize`, scaled preserving aspect ratio to fit within `600 × 900` px without upscaling, and encoded as lossy WebP (quality 82) before touching disk.
@@ -156,7 +158,7 @@ and never join groups. No manual decisions or per-book exceptions are needed.
   or expands from its initial. Keep the original credits for display.
   Preserve middle names and coauthors. Aliases can still prevent matches.
 - Order editions by non-increasing book quality score. For equal scores,
-  prefer Standard Ebooks in ascending canonical URL order, followed by
+  prefer Standard Ebooks in ascending slug order, followed by
   Gutenberg editions in descending numeric ID order. This is deterministic
   for a snapshot. A new ID can change the default, and the metadata gives
   no evidence that higher numbers mean better texts.

@@ -65,8 +65,9 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(list(book.authors), ["A. Writer", "B. Writer"])
         self.assertEqual(list(book.subjects), ["Fiction"])
         self.assertRegex(book.id, r"^se-[0-9a-f]{32}$")
+        self.assertEqual(book.id, catalog.edition_id(catalog.BASE + A))
         self.assertEqual(book.source.type, catalog.STANDARD_EBOOKS)
-        self.assertEqual(book.source.external_id, catalog.BASE + A)
+        self.assertEqual(book.source.external_id, A)
 
     def test_canonical_opf_title_and_subtitle(self):
         raw = f"""<package xmlns="http://www.idpf.org/2007/opf"
@@ -90,8 +91,7 @@ class CatalogTest(unittest.TestCase):
         self.fetch.assert_called_with([A])
         before = self.output.read_bytes()
         books = list(catalog.read_records(self.output))
-        self.assertEqual([b.source.external_id for b in books],
-                         [catalog.BASE + s for s in (A, B)])
+        self.assertEqual([b.source.external_id for b in books], [A, B])
         self.assertFalse(books[0].authors)
         self.fetch.reset_mock()
         self.refresh(A, B)
@@ -177,6 +177,17 @@ class CatalogTest(unittest.TestCase):
         self.fetch.return_value = [(B, opf(B))]
         self.refresh(A, B)
         self.fetch.assert_called_with([B])
+
+    def test_refresh_normalizes_legacy_url_snapshot_without_refetch(self):
+        legacy = catalog.parse_book(A, opf(A))
+        legacy.source.external_id = catalog.BASE + A
+        snapshot = self.data / "tracked.pb"
+        catalog.write_records(snapshot, [legacy])
+        self.refresh(A, B, output=snapshot)
+        self.fetch.assert_called_once_with([B])
+        migrated = list(catalog.snapshot_books(snapshot))
+        self.assertEqual([b.source.external_id for b in migrated], [A, B])
+        self.assertEqual(migrated[0].id, legacy.id)
 
 
 class GithubTest(unittest.TestCase):

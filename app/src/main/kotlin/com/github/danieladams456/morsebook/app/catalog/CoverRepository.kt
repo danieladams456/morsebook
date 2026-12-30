@@ -2,7 +2,7 @@ package com.github.danieladams456.morsebook.app.catalog
 
 import com.github.danieladams456.morsebook.app.data.Book
 import com.github.danieladams456.morsebook.catalog.gutenbergNumber
-import com.github.danieladams456.morsebook.catalog.standardEbooksUrl
+import com.github.danieladams456.morsebook.catalog.standardEbooksSlug
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -13,14 +13,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import morsebook.v1.Book as Metadata
 
-private const val STANDARD_EBOOKS_PREFIX = "https://standardebooks.org/ebooks/"
 private const val STANDARD_EBOOKS_REPO_MAX_LENGTH = 100
 
 internal fun coverUrlFor(book: Metadata): String? {
-    book.standardEbooksUrl()?.let { canonical ->
-        val repo = canonical.removePrefix(STANDARD_EBOOKS_PREFIX)
-            .replace('/', '_')
-            .take(STANDARD_EBOOKS_REPO_MAX_LENGTH)
+    book.standardEbooksSlug()?.let { slug ->
+        val repo = slug.replace('/', '_').take(STANDARD_EBOOKS_REPO_MAX_LENGTH)
         return "https://raw.githubusercontent.com/standardebooks/$repo/master/images/cover.jpg"
     }
     book.gutenbergNumber()?.let { number ->

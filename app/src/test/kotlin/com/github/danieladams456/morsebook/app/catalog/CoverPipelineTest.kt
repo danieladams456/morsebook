@@ -53,11 +53,11 @@ class CoverPipelineTest {
     @Test fun coverUrlForStandardEbooksMatchesGithubRepositorySlug() {
         assertEquals(
             "https://raw.githubusercontent.com/standardebooks/jane-austen_pride-and-prejudice/master/images/cover.jpg",
-            coverUrlFor(seBook("https://standardebooks.org/ebooks/jane-austen/pride-and-prejudice")),
+            coverUrlFor(seBook("jane-austen/pride-and-prejudice")),
         )
         assertEquals(
             "https://raw.githubusercontent.com/standardebooks/fyodor-dostoevsky_the-brothers-karamazov_constance-garnett/master/images/cover.jpg",
-            coverUrlFor(seBook("https://standardebooks.org/ebooks/fyodor-dostoevsky/the-brothers-karamazov/constance-garnett")),
+            coverUrlFor(seBook("fyodor-dostoevsky/the-brothers-karamazov/constance-garnett")),
         )
         val longAuthor = "a".repeat(60)
         val longTitle = "b".repeat(60)
@@ -65,7 +65,7 @@ class CoverPipelineTest {
         assertEquals(100, expectedRepo.length)
         assertEquals(
             "https://raw.githubusercontent.com/standardebooks/$expectedRepo/master/images/cover.jpg",
-            coverUrlFor(seBook("https://standardebooks.org/ebooks/$longAuthor/$longTitle")),
+            coverUrlFor(seBook("$longAuthor/$longTitle")),
         )
     }
 
@@ -81,6 +81,8 @@ class CoverPipelineTest {
         assertNull(coverUrlFor(pgBook("0")))
         assertNull(coverUrlFor(pgBook("-5")))
         assertNull(coverUrlFor(pgBook("abc")))
+        assertNull(coverUrlFor(seBook("onlyone")))
+        assertNull(coverUrlFor(seBook("a//b")))
         assertNull(coverUrlFor(seBook("http://standardebooks.org/ebooks/a/b")))
         assertNull(coverUrlFor(seBook("https://standardebooks.org/ebooks/onlyone")))
         assertNull(coverUrlFor(seBook("https://example.com/ebooks/a/b")))
