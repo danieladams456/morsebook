@@ -141,6 +141,7 @@ androidComponents.onVariants { variant ->
 
 dependencies {
     implementation(libs.androidx.datastore.preferences)
+    implementation(libs.okhttp)
     implementation(libs.room.runtime)
     ksp(libs.room.compiler)
     implementation(project(":core"))

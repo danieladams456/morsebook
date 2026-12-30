@@ -269,7 +269,7 @@ class CatalogJourneyTest {
         val attempts = AtomicInteger()
         val model = CatalogBrowserModel(LibraryCoordinator(library), { ContentSearch.open(index.inputStream()) },
             ProviderImporter(GutenbergImporter { attempts.incrementAndGet(); "Chapter I\n\nNew." },
-                StandardEbooksImporter { throw IOException("Offline") }))
+                StandardEbooksImporter(fakeCallFactory { _, _ -> throw IOException("Offline") })))
         model.select(entry)
         ui.setContent { MorsebookTheme { CatalogBrowser(model, {}, {}) } }
         ui.onNodeWithText("Add to Library").performClick()
@@ -313,7 +313,7 @@ class CatalogJourneyTest {
         GZIPOutputStream(index.outputStream()).use { entry.writeEntryTo(it) }
         val model = CatalogBrowserModel(LibraryCoordinator(library), { ContentSearch.open(index.inputStream()) },
             ProviderImporter(GutenbergImporter { error("Already installed") },
-                StandardEbooksImporter { throw IOException("Offline") }))
+                StandardEbooksImporter(fakeCallFactory { _, _ -> throw IOException("Offline") })))
         model.select(entry)
         ui.setContent { MorsebookTheme { CatalogBrowser(model, {}, {}) } }
         ui.onNodeWithText("Standard Ebooks").assertExists()

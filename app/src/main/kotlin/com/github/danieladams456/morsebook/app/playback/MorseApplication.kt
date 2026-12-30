@@ -10,6 +10,7 @@ import com.github.danieladams456.morsebook.app.catalog.LibraryCoordinator
 import com.github.danieladams456.morsebook.app.catalog.LibraryPlayback
 import com.github.danieladams456.morsebook.app.catalog.LocalLibrary
 import com.github.danieladams456.morsebook.app.catalog.NetworkCoverFetcher
+import com.github.danieladams456.morsebook.app.catalog.createHttpClient
 import com.github.danieladams456.morsebook.app.data.ReadingDatabase
 import com.github.danieladams456.morsebook.app.data.loadReading
 
@@ -21,6 +22,7 @@ open class MorseApplication : Application() {
     internal val coordinator get() = playback.coordinator
     val playback by lazy { PlaybackRuntime(this) }
     @Volatile private var coverFetcherDisabled = false
+    internal val httpClient by lazy { createHttpClient() }
     internal val coverCache by lazy { CoverCache(cacheDir.resolve("covers")) }
     internal val coverLoader by lazy {
         CoverLoader(coverCache, if (coverFetcherDisabled) null else createCoverFetcher())
@@ -31,7 +33,7 @@ open class MorseApplication : Application() {
         coverFetcherDisabled = true
     }
 
-    open fun createCoverFetcher(): CoverFetcher? = NetworkCoverFetcher()
+    open fun createCoverFetcher(): CoverFetcher? = NetworkCoverFetcher(httpClient)
 
     internal fun createCoordinator(
         commands: LibraryPlayback,

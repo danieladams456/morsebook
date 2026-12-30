@@ -6,8 +6,6 @@ import android.graphics.Color
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -17,15 +15,20 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import okhttp3.Call
+import okhttp3.EventListener
+import okhttp3.OkHttpClient
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -52,6 +55,11 @@ class CoverFetcherTest {
         val crc = CRC32().apply { update(png, 12, 17) }.value.toInt()
         ByteBuffer.wrap(png, 29, 4).putInt(crc)
         return png
+    }
+
+    private fun unreadStream(message: String): InputStream = object : InputStream() {
+        override fun read(): Int = error(message)
+        override fun read(b: ByteArray, off: Int, len: Int): Int = error(message)
     }
 
     @Test
@@ -146,63 +154,66 @@ class CoverFetcherTest {
         assertEquals(4, computeCoverSampleSize(2400, 3600, 600, 900))
     }
 
-    private fun fakeConnection(
-        url: String,
-        code: Int,
-        body: ByteArray = byteArrayOf(),
-        headers: Map<String, String> = emptyMap(),
-        contentLength: Long = -1L,
-        inputStreamOverride: (() -> InputStream)? = null,
-        onDisconnect: () -> Unit = {},
-    ): HttpURLConnection = object : HttpURLConnection(URL(url)) {
-        override fun connect() {}
-        override fun disconnect() { onDisconnect() }
-        override fun usingProxy() = false
-        override fun getResponseCode() = code
-        override fun getHeaderField(name: String?): String? =
-            headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
-        override fun getContentLengthLong(): Long = contentLength
-        override fun getInputStream(): InputStream = inputStreamOverride?.invoke() ?: body.inputStream()
-    }
-
-    @Test fun networkFetcherClassifiesStatusesWithoutTouchingStreamOn404Or410() = runBlocking {
+    @Test fun networkFetcherClassifiesStatusesWithoutReadingBodyOn404Or410() = runTest {
         for (missingCode in listOf(404, 410)) {
-            val fetcher = NetworkCoverFetcher(connect = { url ->
-                fakeConnection(url, missingCode, inputStreamOverride = {
-                    error("inputStream must not be read on HTTP $missingCode")
-                })
-            })
+            val fetcher = NetworkCoverFetcher(
+                callFactory = fakeCallFactory { request, _ ->
+                    fakeResponse(
+                        request = request,
+                        code = missingCode,
+                        inputStream = { unreadStream("body must not be read on HTTP $missingCode") },
+                    )
+                },
+            )
             assertEquals(CoverFetchResult.Unavailable, fetcher.fetch("https://example.com/cover.jpg"))
         }
 
-        for (transientCode in listOf(429, 500, 502, 503, 403, 204)) {
-            val fetcher = NetworkCoverFetcher(connect = { url -> fakeConnection(url, transientCode) })
-            assertEquals(CoverFetchResult.Failed, fetcher.fetch("https://example.com/cover.jpg"))
+        for (transientCode in listOf(429, 500, 502, 503, 403, 204, 301, 302, 307, 308)) {
+            val fetcher = NetworkCoverFetcher(
+                callFactory = fakeCallFactory { request, _ ->
+                    fakeResponse(
+                        request = request,
+                        code = transientCode,
+                        inputStream = { unreadStream("body must not be read on HTTP $transientCode") },
+                    )
+                },
+            )
+            assertEquals(CoverFetchResult.Failed, fetcher.fetch("https://example.com/cover.jpg"), "HTTP $transientCode")
         }
 
-        val ioFetcher = NetworkCoverFetcher(connect = { throw IOException("No network") })
+        val ioFetcher = NetworkCoverFetcher(
+            callFactory = fakeCallFactory { _, _ -> throw IOException("No network") },
+        )
         assertEquals(CoverFetchResult.Failed, ioFetcher.fetch("https://example.com/cover.jpg"))
 
-        // Reject non-HTTPS URLs outright
-        val nonHttps = NetworkCoverFetcher(connect = { error("Should not connect to http://") })
+        // Reject non-HTTPS and malformed URLs outright without invoking Call.Factory
+        val nonHttps = NetworkCoverFetcher(
+            callFactory = fakeCallFactory { _, _ -> error("Should not connect to non-HTTPS or malformed URL") },
+        )
         assertEquals(CoverFetchResult.Failed, nonHttps.fetch("http://example.com/cover.jpg"))
+        assertEquals(CoverFetchResult.Failed, nonHttps.fetch("https://bad host/cover.jpg"))
     }
 
-    @Test fun networkFetcherEnforcesWireCapAndTruncation(): Unit = runBlocking {
+    @Test fun networkFetcherEnforcesWireCapAndTruncation() = runTest {
         val exact = ByteArray(1024) { 7 }
         val okFetcher = NetworkCoverFetcher(
-            connect = { url -> fakeConnection(url, 200, body = exact, contentLength = exact.size.toLong()) },
+            callFactory = fakeCallFactory { request, _ ->
+                fakeResponse(request, code = 200, body = exact, contentLength = exact.size.toLong())
+            },
             maxBytes = 1024,
         )
         val ok = assertIs<CoverFetchResult.Bytes>(okFetcher.fetch("https://example.com/cover.jpg"))
         assertContentEquals(exact, ok.data)
 
-        // Rejected via Content-Length before reading inputStream
+        // Rejected via Content-Length before reading stream
         val headerOverCap = NetworkCoverFetcher(
-            connect = { url ->
-                fakeConnection(url, 200, contentLength = 1025L, inputStreamOverride = {
-                    error("Should not stream when Content-Length exceeds cap")
-                })
+            callFactory = fakeCallFactory { request, _ ->
+                fakeResponse(
+                    request = request,
+                    code = 200,
+                    contentLength = 1025L,
+                    inputStream = { unreadStream("Should not stream when Content-Length exceeds cap") },
+                )
             },
             maxBytes = 1024,
         )
@@ -211,173 +222,162 @@ class CoverFetcherTest {
         // Rejected while streaming when Content-Length is unknown
         var bytesPulled = 0
         val streamOverCap = NetworkCoverFetcher(
-            connect = { url ->
-                fakeConnection(url, 200, inputStreamOverride = {
-                    object : InputStream() {
-                        override fun read(): Int { bytesPulled++; return 1 }
-                        override fun read(b: ByteArray, off: Int, len: Int): Int {
-                            bytesPulled += len
-                            return len
+            callFactory = fakeCallFactory { request, _ ->
+                fakeResponse(
+                    request = request,
+                    code = 200,
+                    contentLength = -1L,
+                    inputStream = {
+                        object : InputStream() {
+                            override fun read(): Int { bytesPulled++; return 1 }
+                            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                                bytesPulled += len
+                                return len
+                            }
                         }
-                    }
-                })
+                    },
+                )
             },
             maxBytes = 1024,
         )
         assertEquals(CoverFetchResult.Unavailable, streamOverCap.fetch("https://example.com/cover.jpg"))
-        assertTrue(bytesPulled <= 1025, "Read too many bytes past cap: $bytesPulled")
+        // Okio buffers one 8 KiB segment on refill; verify we stop immediately without draining further.
+        assertTrue(bytesPulled <= 8192, "Read too many bytes past cap: $bytesPulled")
 
         // Truncated response (fewer bytes than Content-Length) is transient failure, not permanent unavailable
         val truncated = NetworkCoverFetcher(
-            connect = { url -> fakeConnection(url, 200, body = ByteArray(50), contentLength = 100L) },
+            callFactory = fakeCallFactory { request, _ ->
+                fakeResponse(request, code = 200, body = ByteArray(50), contentLength = 100L)
+            },
             maxBytes = 1024,
         )
         assertEquals(CoverFetchResult.Failed, truncated.fetch("https://example.com/cover.jpg"))
 
         // Int.MAX_VALUE maxBytes does not overflow byte-budget arithmetic, and non-positive maxBytes is rejected
         val maxCap = NetworkCoverFetcher(
-            connect = { url -> fakeConnection(url, 200, body = exact) },
+            callFactory = fakeCallFactory { request, _ -> fakeResponse(request, code = 200, body = exact) },
             maxBytes = Int.MAX_VALUE,
         )
         assertContentEquals(exact, assertIs<CoverFetchResult.Bytes>(maxCap.fetch("https://example.com/cover.jpg")).data)
-        assertFailsWith<IllegalArgumentException> { NetworkCoverFetcher(maxBytes = 0) }
-        assertFailsWith<IllegalArgumentException> { NetworkCoverFetcher(maxBytes = -1) }
+        assertFailsWith<IllegalArgumentException> { NetworkCoverFetcher(createHttpClient(), maxBytes = 0) }
+        assertFailsWith<IllegalArgumentException> { NetworkCoverFetcher(createHttpClient(), maxBytes = -1) }
     }
 
-    @Test fun networkFetcherHandlesHttpsRedirectsSafely() = runBlocking {
-        // 5 HTTPS hops (including relative path) succeeds
-        val visited = mutableListOf<String>()
-        val payload = byteArrayOf(1, 2, 3, 4)
-        val fiveHops = NetworkCoverFetcher(connect = { url ->
-            visited += url
-            when (visited.size) {
-                1 -> fakeConnection(url, 301, headers = mapOf("Location" to "https://cdn.example.com/step2"))
-                2 -> fakeConnection(url, 302, headers = mapOf("Location" to "/step3"))
-                3 -> fakeConnection(url, 303, headers = mapOf("Location" to "https://cdn.example.com/step4"))
-                4 -> fakeConnection(url, 307, headers = mapOf("Location" to "https://cdn.example.com/step5"))
-                5 -> fakeConnection(url, 308, headers = mapOf("Location" to "https://cdn.example.com/final.jpg"))
-                else -> fakeConnection(url, 200, body = payload)
-            }
-        })
-        val ok = assertIs<CoverFetchResult.Bytes>(fiveHops.fetch("https://example.com/start.jpg"))
-        assertContentEquals(payload, ok.data)
-        assertEquals("https://cdn.example.com/step3", visited[2])
-        assertEquals(6, visited.size)
-
-        // 6th redirect fails
-        val tooMany = NetworkCoverFetcher(connect = { url ->
-            fakeConnection(url, 302, headers = mapOf("Location" to "https://example.com/loop"))
-        })
-        assertEquals(CoverFetchResult.Failed, tooMany.fetch("https://example.com/start.jpg"))
-
-        // Reject HTTPS -> HTTP downgrade
-        val downgrade = NetworkCoverFetcher(connect = { url ->
-            assertTrue(url.startsWith("https://"), "Must never follow http:// redirect: $url")
-            fakeConnection(url, 302, headers = mapOf("Location" to "http://insecure.example.com/cover.jpg"))
-        })
-        assertEquals(CoverFetchResult.Failed, downgrade.fetch("https://example.com/start.jpg"))
-
-        // Reject missing or malformed Location header
-        val missingLoc = NetworkCoverFetcher(connect = { url -> fakeConnection(url, 302) })
-        assertEquals(CoverFetchResult.Failed, missingLoc.fetch("https://example.com/start.jpg"))
-
-        val malformedLoc = NetworkCoverFetcher(connect = { url ->
-            fakeConnection(url, 302, headers = mapOf("Location" to "https://bad host/cover.jpg"))
-        })
-        assertEquals(CoverFetchResult.Failed, malformedLoc.fetch("https://example.com/start.jpg"))
+    @Test fun networkFetcherDerivesSharedClientWithHttpsOnlyRedirectPolicyAndCoverTimeouts() {
+        val shared = createHttpClient()
+        val fetcher = NetworkCoverFetcher(shared)
+        val derived = assertIs<OkHttpClient>(fetcher.callFactory)
+        assertEquals(shared.connectionPool, derived.connectionPool)
+        assertEquals(shared.dispatcher, derived.dispatcher)
+        assertTrue(derived.followRedirects)
+        assertFalse(derived.followSslRedirects)
+        assertEquals(COVER_CONNECT_TIMEOUT_MILLIS, derived.connectTimeoutMillis)
+        assertEquals(COVER_READ_TIMEOUT_MILLIS, derived.readTimeoutMillis)
+        assertEquals(COVER_DEADLINE_MILLIS.toInt(), derived.callTimeoutMillis)
     }
 
-    @Test fun networkFetcherEnforcesDeadlineAndCancellationOnBlockedRead(): Unit = runBlocking {
-        // Deadline fires and classifies blocked read as transient Failed
-        val deadlineDisconnected = CountDownLatch(1)
-        val slowFetcher = NetworkCoverFetcher(
-            connect = { url ->
-                fakeConnection(
-                    url,
-                    200,
-                    onDisconnect = { deadlineDisconnected.countDown() },
-                    inputStreamOverride = {
-                        object : InputStream() {
-                            override fun read(): Int {
-                                assertTrue(deadlineDisconnected.await(5, TimeUnit.SECONDS))
-                                return -1
-                            }
-                        }
-                    },
-                )
+    @Test fun networkFetcherEnforcesCallTimeoutAndCancellationOnBlockedRead() = runTest {
+        // Real OkHttp callTimeout fires and classifies stalled call as transient Failed
+        val timedOut = CountDownLatch(1)
+        val timeoutClient = interceptingClient(
+            configure = {
+                eventListener(object : EventListener() {
+                    override fun canceled(call: Call) { timedOut.countDown() }
+                })
             },
-            deadlineMillis = 100L,
-        )
+        ) { request, _ ->
+            assertTrue(timedOut.await(5, TimeUnit.SECONDS), "Timed out waiting for OkHttp callTimeout")
+            fakeResponse(request = request, code = 200, body = byteArrayOf(1, 2, 3))
+        }
+        val slowFetcher = NetworkCoverFetcher(timeoutClient, deadlineMillis = 100L)
         assertEquals(CoverFetchResult.Failed, slowFetcher.fetch("https://example.com/slow.jpg"))
 
-        // Coroutine cancellation disconnects blocked read off the cancelling thread and propagates CancellationException
-        val readStarted = CountDownLatch(1)
-        val cancelDisconnected = CountDownLatch(1)
-        val disconnectThread = AtomicReference<Thread?>(null)
+        // Coroutine cancellation cancels the OkHttp call off the cancelling thread and propagates CancellationException
+        val readStarted = CompletableDeferred<Unit>()
+        val cancelCalled = CountDownLatch(1)
+        val cancelThread = AtomicReference<Thread?>(null)
         val cancelFetcher = NetworkCoverFetcher(
-            connect = { url ->
-                fakeConnection(
-                    url,
-                    200,
-                    onDisconnect = {
-                        disconnectThread.compareAndSet(null, Thread.currentThread())
-                        cancelDisconnected.countDown()
-                    },
-                    inputStreamOverride = {
+            callFactory = fakeCallFactory(
+                onCancel = {
+                    cancelThread.compareAndSet(null, Thread.currentThread())
+                    cancelCalled.countDown()
+                },
+            ) { request, _ ->
+                fakeResponse(
+                    request = request,
+                    code = 200,
+                    contentLength = -1L,
+                    inputStream = {
                         object : InputStream() {
                             override fun read(): Int {
-                                readStarted.countDown()
-                                assertTrue(cancelDisconnected.await(5, TimeUnit.SECONDS))
+                                readStarted.complete(Unit)
+                                assertTrue(cancelCalled.await(5, TimeUnit.SECONDS))
                                 return -1
                             }
                         }
                     },
                 )
             },
-            deadlineMillis = 60_000L,
         )
         val deferred = async(Dispatchers.IO) { cancelFetcher.fetch("https://example.com/cancel.jpg") }
-        assertTrue(readStarted.await(5, TimeUnit.SECONDS))
+        readStarted.await()
         val cancellingThread = Thread.currentThread()
         deferred.cancel()
-        assertTrue(cancelDisconnected.await(5, TimeUnit.SECONDS))
-        assertNotSame(cancellingThread, assertNotNull(disconnectThread.get()))
+        assertTrue(cancelCalled.await(5, TimeUnit.SECONDS))
+        assertNotSame(cancellingThread, assertNotNull(cancelThread.get()))
         assertFailsWith<CancellationException> { deferred.await() }
     }
 
-    @Test fun networkFetcherClassifiesContentTypesBeforeReadingBody() = runBlocking {
-        // Non-image 200 responses (e.g. HTML error/maintenance pages) fail transiently without reading body
-        for (transientType in listOf("text/html; charset=utf-8", "text/plain", "application/json", "application/xml")) {
-            val fetcher = NetworkCoverFetcher(connect = { url ->
-                fakeConnection(
-                    url,
-                    200,
-                    headers = mapOf("Content-Type" to transientType),
-                    inputStreamOverride = { error("Must not read body for Content-Type $transientType") },
-                )
-            })
+    @Test fun networkFetcherClassifiesContentTypesBeforeReadingBody() = runTest {
+        // Non-image 200 responses and malformed non-empty headers fail transiently without reading body
+        for (transientType in listOf("text/html; charset=utf-8", "text/plain", "application/json", "application/xml", "invalid", "; charset=utf-8")) {
+            val fetcher = NetworkCoverFetcher(
+                callFactory = fakeCallFactory { request, _ ->
+                    fakeResponse(
+                        request = request,
+                        code = 200,
+                        headers = mapOf("Content-Type" to transientType),
+                        inputStream = { unreadStream("Must not read body for Content-Type $transientType") },
+                    )
+                },
+            )
             assertEquals(CoverFetchResult.Failed, fetcher.fetch("https://example.com/cover.jpg"), transientType)
         }
 
         // Unsupported image/* formats are definitively unavailable without reading body
-        for (unsupportedImage in listOf("image/gif", "image/svg+xml; charset=utf-8", "image/tiff")) {
-            val fetcher = NetworkCoverFetcher(connect = { url ->
-                fakeConnection(
-                    url,
-                    200,
-                    headers = mapOf("Content-Type" to unsupportedImage),
-                    inputStreamOverride = { error("Must not read body for Content-Type $unsupportedImage") },
-                )
-            })
+        for (unsupportedImage in listOf("image/gif", "image/svg+xml; charset=utf-8", "image/tiff", "image/gif; quirky")) {
+            val fetcher = NetworkCoverFetcher(
+                callFactory = fakeCallFactory { request, _ ->
+                    fakeResponse(
+                        request = request,
+                        code = 200,
+                        headers = mapOf("Content-Type" to unsupportedImage),
+                        inputStream = { unreadStream("Must not read body for Content-Type $unsupportedImage") },
+                    )
+                },
+            )
             assertEquals(CoverFetchResult.Unavailable, fetcher.fetch("https://example.com/cover.jpg"), unsupportedImage)
         }
 
-        // Allowed image types, octet-stream, and absent Content-Type proceed to read body
+        // Allowed image types (including trailing semicolons / quirky parameters), octet-stream, and absent Content-Type proceed to read body
         val payload = byteArrayOf(1, 2, 3, 4)
-        for (allowedType in listOf("image/jpeg", "Image/PNG; charset=binary", "image/webp", "image/jpg", "application/octet-stream", null)) {
+        for (allowedType in listOf(
+            "image/jpeg",
+            "image/jpeg;",
+            "Image/PNG; charset=binary",
+            "image/png; quirky-param",
+            "image/webp; charset=",
+            "image/jpg",
+            "application/octet-stream",
+            null,
+        )) {
             val headers = if (allowedType != null) mapOf("Content-Type" to allowedType) else emptyMap()
-            val fetcher = NetworkCoverFetcher(connect = { url -> fakeConnection(url, 200, body = payload, headers = headers) })
-            val result = assertIs<CoverFetchResult.Bytes>(fetcher.fetch("https://example.com/cover.jpg"))
+            val fetcher = NetworkCoverFetcher(
+                callFactory = fakeCallFactory { request, _ ->
+                    fakeResponse(request, code = 200, body = payload, headers = headers)
+                },
+            )
+            val result = assertIs<CoverFetchResult.Bytes>(fetcher.fetch("https://example.com/cover.jpg"), "Content-Type=$allowedType")
             assertContentEquals(payload, result.data)
         }
     }

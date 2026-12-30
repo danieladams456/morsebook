@@ -93,7 +93,7 @@ class MainActivity : ComponentActivity() {
                     CatalogBrowserModel(
                         installed,
                         { openCatalog(app) },
-                        ProviderImporter(),
+                        ProviderImporter(app.httpClient),
                         onBookInstalled = { id -> covers.promoteInstalledCover(id) },
                     )
                 }, deleteBook = { id ->
