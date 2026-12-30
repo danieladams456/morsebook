@@ -46,21 +46,17 @@ private sealed interface FollowMode {
     class Syncing(val tappedOffset: Int?, val seekId: Long?) : FollowMode
 }
 
-// The preview loads asynchronously on a new Activity. Keep its anchor for the lifetime of the route.
+// The preview loads asynchronously on a new Activity. Keep its anchor scoped to the Now Playing entry.
 internal class ChapterViewport : ViewModel() {
     private var chapter: ChapterKey? = null
     private var anchor = mutableStateOf<Int?>(null)
 
-    fun anchorFor(selected: ChapterKey): MutableState<Int?> {
+    fun anchorFor(selected: ChapterKey, initial: Int? = null): MutableState<Int?> {
         if (chapter != selected) {
-            anchor = mutableStateOf(null)
+            anchor = mutableStateOf(initial)
             chapter = selected
         }
         return anchor
-    }
-
-    fun clear() {
-        chapter = null
     }
 }
 

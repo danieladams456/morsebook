@@ -1,6 +1,5 @@
 package com.github.danieladams456.morsebook.app.catalog
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,6 +17,7 @@ import com.github.danieladams456.morsebook.app.ui.MorsebookIcons
 import com.github.danieladams456.morsebook.app.ui.MorsebookProgressIndicator
 import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.github.danieladams456.morsebook.catalog.ContentSearch
 import com.github.danieladams456.morsebook.catalog.CatalogBook
@@ -176,7 +176,7 @@ internal fun CatalogBrowser(
     open: (String) -> Unit,
     fetchCoverPreview: (suspend (morsebook.v1.Book) -> Unit)? = null,
 ) {
-    val books by model.books.collectAsState()
+    val books by model.books.collectAsStateWithLifecycle()
     val entry = model.selected
     val previewId = entry?.id
     LaunchedEffect(previewId) {
@@ -189,7 +189,6 @@ internal fun CatalogBrowser(
             if (entry != null && model.repairId == null) model.select(null) else close()
         }
     }
-    BackHandler(onBack = back)
     LaunchedEffect(model.openedBook) {
         model.openedBook?.let(open)
     }
@@ -334,8 +333,8 @@ internal fun CatalogBrowser(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                val unavailable by model.unavailableTitles.collectAsState()
-                val pending by model.pendingDeletionTitles.collectAsState()
+                val unavailable by model.unavailableTitles.collectAsStateWithLifecycle()
+                val pending by model.pendingDeletionTitles.collectAsStateWithLifecycle()
                 if (entry.id in pending) {
                     Text(
                         "Deletion pending. Will retry at startup.",

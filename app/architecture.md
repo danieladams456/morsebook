@@ -39,7 +39,7 @@ The Library reopens these files independently of search. Room keys remain the bo
 
 ## Screens and data flow
 
-LibraryBrowser collects playback state and uses saveable IDs and flags for navigation. ChapterViewport is activity-scoped. Find Books and Book Details share a CatalogBrowserModel scoped to the open browser. Closing the browser clears that scope.
+LibraryBrowser collects playback state with `collectAsStateWithLifecycle()` and navigates with a Navigation 3 `NavDisplay` over a saveable `SnapshotStateList<Route>`. `ChapterViewport` is scoped to its `Route.NowPlaying` entry, and Find Books and Book Details share a `CatalogBrowserModel` scoped to `Route.Catalog`; popping either entry clears its `ViewModelStore`.
 
 - **Library** lists installed books and marks the book last played. Opening a book changes only the route. Its plus button opens **Find Books**.
 - **Find Books** searches the title, subtitle and authors of the first supported edition in each entry and displays that edition. Selecting a result opens Book Details.
