@@ -4,6 +4,7 @@ import com.github.danieladams456.morsebook.app.data.Book
 import com.github.danieladams456.morsebook.catalog.gutenbergNumber
 import com.github.danieladams456.morsebook.catalog.standardEbooksSlug
 import java.io.File
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -29,13 +30,15 @@ internal fun coverUrlFor(book: Metadata): String? {
 internal class CoverRepository(
     private val loader: CoverLoader,
     private val coordinator: () -> LibraryCoordinator,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
 ) {
     constructor(
         loader: CoverLoader,
         coordinator: LibraryCoordinator,
-        scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-    ) : this(loader, { coordinator }, scope)
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
+    ) : this(loader, { coordinator }, ioDispatcher, scope)
 
     fun resolveCoverFile(book: Metadata, installed: Book? = null): File? {
         installed?.coverFile?.takeIf { it.isFile && it.length() > 0L }?.let { return it }
@@ -45,7 +48,7 @@ internal class CoverRepository(
     suspend fun fetchPreview(book: Metadata): File? {
         val installed = coordinator().books.value.firstOrNull { it.id == book.id }
         val existingCover = installed?.coverFile
-        if (existingCover != null && withContext(Dispatchers.IO) { existingCover.isFile && existingCover.length() > 0L }) {
+        if (existingCover != null && withContext(ioDispatcher) { existingCover.isFile && existingCover.length() > 0L }) {
             return existingCover
         }
         if (installed?.coverUnavailable == true) return null
@@ -60,7 +63,7 @@ internal class CoverRepository(
         val library = coordinator()
         val current = library.books.value.firstOrNull { it.id == book.id } ?: book
         val existingCover = current.coverFile
-        if (existingCover != null && withContext(Dispatchers.IO) { existingCover.isFile && existingCover.length() > 0L }) {
+        if (existingCover != null && withContext(ioDispatcher) { existingCover.isFile && existingCover.length() > 0L }) {
             return existingCover
         }
         if (current.coverUnavailable) return null
@@ -69,7 +72,7 @@ internal class CoverRepository(
             is CoverLoadResult.Ready -> {
                 val latest = library.books.value.firstOrNull { it.id == current.id }
                 val latestCover = latest?.coverFile
-                if (latestCover != null && withContext(Dispatchers.IO) { latestCover.isFile && latestCover.length() > 0L }) {
+                if (latestCover != null && withContext(ioDispatcher) { latestCover.isFile && latestCover.length() > 0L }) {
                     return latestCover
                 }
                 if (library.saveCover(current.id, result.file)) {

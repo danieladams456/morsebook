@@ -7,6 +7,7 @@ import com.github.danieladams456.morsebook.catalog.CatalogSelection
 import com.github.danieladams456.morsebook.catalog.isSupportedEdition
 import java.io.File
 import java.io.IOException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -30,9 +31,13 @@ internal class LibraryCoordinator(
     private val clearHistory: (String) -> Unit,
     private val playback: LibraryPlayback?,
     private val prepareRepair: PrepareRepair?,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     restore: suspend (LocalLibrary) -> Unit
 ) {
-    constructor(library: LocalLibrary) : this({ library }, { error("History unavailable") }, null, null, {})
+    constructor(
+        library: LocalLibrary,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ) : this({ library }, { error("History unavailable") }, null, null, ioDispatcher, {})
 
     private val library by lazy(open)
     val books get() = library.books
@@ -40,7 +45,7 @@ internal class LibraryCoordinator(
     val pendingDeletionTitles get() = library.pendingDeletionTitles
     private val mutations = Mutex()
 
-    val ready = CoroutineScope(Dispatchers.IO).async {
+    val ready = CoroutineScope(ioDispatcher).async {
         val installed = library
         try {
             installed.finishPendingDeletes(clearHistory)
@@ -54,7 +59,7 @@ internal class LibraryCoordinator(
         ready.await()
         return mutations.withLock {
             // Cancellation can abandon a download, but cannot strand a reservation or a rename.
-            withContext(Dispatchers.IO + NonCancellable) {
+            withContext(ioDispatcher + NonCancellable) {
                 // An open or a concurrent install that won the race is a read-only operation.
                 if (!deleting && books.value.any { it.id == id }) return@withContext operation()
                 try {
@@ -70,7 +75,7 @@ internal class LibraryCoordinator(
     private suspend fun <T> mutateCover(operation: () -> T): T {
         ready.await()
         return mutations.withLock {
-            withContext(Dispatchers.IO + NonCancellable) {
+            withContext(ioDispatcher + NonCancellable) {
                 operation()
             }
         }
@@ -116,7 +121,7 @@ internal class LibraryCoordinator(
     }
 
     private suspend fun acquire(editions: Sequence<CatalogEdition>, importer: BookImporter): CatalogEdition =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             val candidates = editions.iterator()
             while (candidates.hasNext()) {
                 currentCoroutineContext().ensureActive()

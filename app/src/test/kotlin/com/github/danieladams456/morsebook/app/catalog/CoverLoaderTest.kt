@@ -4,43 +4,51 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.attribute.FileTime
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class CoverLoaderTest {
     @get:Rule val temp = TemporaryFolder()
 
-    private fun testLoader(
+    private companion object {
+        const val BASE_TIME_MILLIS = 1_000_000L
+    }
+
+    private fun TestScope.testLoader(
         fetcher: CoverFetcher?,
         maxBytes: Long = DEFAULT_COVER_CACHE_MAX_BYTES,
         ttlMillis: Long = DEFAULT_COVER_CACHE_TTL_MILLIS,
         failureCooldownMillis: Long = DEFAULT_COVER_FAILURE_COOLDOWN_MILLIS,
         maxUnavailableEntries: Int = DEFAULT_MAX_UNAVAILABLE_CACHE_ENTRIES,
         maxConcurrentFetches: Int = DEFAULT_MAX_CONCURRENT_COVER_FETCHES,
-        clock: () -> Long = System::currentTimeMillis,
+        clock: () -> Long = { BASE_TIME_MILLIS + testScheduler.currentTime },
         transcode: (ByteArray) -> ByteArray? = { it },
         dir: java.io.File = temp.newFolder(),
-        scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        ioDispatcher: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
+        scope: CoroutineScope = backgroundScope,
     ) = CoverLoader(
         cache = CoverCache(
             directory = dir,
@@ -54,18 +62,17 @@ class CoverLoaderTest {
         maxConcurrentFetches = maxConcurrentFetches,
         clock = clock,
         transcode = transcode,
+        ioDispatcher = ioDispatcher,
         scope = scope,
     )
 
-    @Test fun loadPopulatesCacheAndServesSubsequentHitsWithoutRefetching() = runBlocking {
+    @Test fun loadPopulatesCacheAndServesSubsequentHitsWithoutRefetching() = runTest {
         val dir = temp.newFolder("covers")
-        val now = AtomicLong(1_000_000L)
         val fetches = AtomicInteger()
         val payload = "webp-bytes".toByteArray()
         val url = "https://example.com/a/cover.jpg"
         val loader = testLoader(
             fetcher = { fetches.incrementAndGet(); CoverFetchResult.Bytes(payload) },
-            clock = now::get,
             dir = dir,
         )
 
@@ -74,18 +81,18 @@ class CoverLoaderTest {
         assertContentEquals(payload, first.file.readBytes())
         assertEquals(1, fetches.get())
 
-        now.set(2_000_000L)
+        advanceTimeBy(1_000_000L)
         assertEquals(first.file, loader.peek(url))
         assertEquals(2_000_000L, Files.getLastModifiedTime(first.file.toPath()).toMillis())
 
-        now.set(3_000_000L)
+        advanceTimeBy(1_000_000L)
         val second = assertIs<CoverLoadResult.Ready>(loader.load(url))
         assertEquals(first.file, second.file)
         assertEquals(1, fetches.get())
         assertEquals(3_000_000L, Files.getLastModifiedTime(second.file.toPath()).toMillis())
     }
 
-    @Test fun cacheWriteFailureReturnsFailed() = runBlocking {
+    @Test fun cacheWriteFailureReturnsFailed() = runTest {
         val dir = temp.newFolder("covers")
         val loader = testLoader(
             fetcher = { CoverFetchResult.Bytes(ByteArray(300)) },
@@ -96,81 +103,71 @@ class CoverLoaderTest {
         assertTrue(dir.listFiles().orEmpty().isEmpty())
     }
 
-    @Test fun concurrentRequestsCoalesceIntoOneFetchWithRefCountedCancellation() = runBlocking {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        try {
-            val fetches = AtomicInteger()
-            val started = CompletableDeferred<Unit>()
-            val gate = CompletableDeferred<ByteArray>()
-            val loader = testLoader(
-                fetcher = {
-                    fetches.incrementAndGet()
+    @Test fun concurrentRequestsCoalesceIntoOneFetchWithRefCountedCancellation() = runTest {
+        val fetches = AtomicInteger()
+        val started = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<ByteArray>()
+        val loader = testLoader(
+            fetcher = {
+                fetches.incrementAndGet()
+                started.complete(Unit)
+                CoverFetchResult.Bytes(gate.await())
+            },
+        )
+        val url = "https://example.com/shared.jpg"
+
+        val waiter1 = async { loader.load(url) }
+        runCurrent()
+        started.await()
+        val waiter2 = async(start = CoroutineStart.UNDISPATCHED) { loader.load(url) }
+
+        waiter1.cancel()
+        assertTrue(runCatching { waiter1.await() }.exceptionOrNull() is CancellationException)
+
+        val expected = "coalesced-image".toByteArray()
+        gate.complete(expected)
+        val result2 = assertIs<CoverLoadResult.Ready>(waiter2.await())
+        assertContentEquals(expected, result2.file.readBytes())
+        assertEquals(1, fetches.get())
+    }
+
+    @Test fun cancellingSoleWaiterCancelsFetchWithoutPoisoningCooldownOr404Cache() = runTest {
+        val fetches = AtomicInteger()
+        val started = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        val loader = testLoader(
+            fetcher = {
+                val attempt = fetches.incrementAndGet()
+                if (attempt == 1) {
                     started.complete(Unit)
-                    CoverFetchResult.Bytes(gate.await())
-                },
-                scope = scope,
-            )
-            val url = "https://example.com/shared.jpg"
-
-            val waiter1 = async { loader.load(url) }
-            started.await()
-            val waiter2 = async(start = CoroutineStart.UNDISPATCHED) { loader.load(url) }
-
-            waiter1.cancel()
-            assertTrue(runCatching { waiter1.await() }.exceptionOrNull() is CancellationException)
-
-            val expected = "coalesced-image".toByteArray()
-            gate.complete(expected)
-            val result2 = assertIs<CoverLoadResult.Ready>(waiter2.await())
-            assertContentEquals(expected, result2.file.readBytes())
-            assertEquals(1, fetches.get())
-        } finally {
-            scope.cancel()
-        }
-    }
-
-    @Test fun cancellingSoleWaiterCancelsFetchWithoutPoisoningCooldownOr404Cache() = runBlocking {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        try {
-            val fetches = AtomicInteger()
-            val started = CompletableDeferred<Unit>()
-            val cancelled = CompletableDeferred<Unit>()
-            val loader = testLoader(
-                fetcher = {
-                    val attempt = fetches.incrementAndGet()
-                    if (attempt == 1) {
-                        started.complete(Unit)
-                        try {
-                            CompletableDeferred<CoverFetchResult>().await()
-                        } catch (e: CancellationException) {
-                            cancelled.complete(Unit)
-                            throw e
-                        }
-                    } else {
-                        CoverFetchResult.Bytes("recovered".toByteArray())
+                    try {
+                        CompletableDeferred<CoverFetchResult>().await()
+                    } catch (e: CancellationException) {
+                        cancelled.complete(Unit)
+                        throw e
                     }
-                },
-                scope = scope,
-            )
-            val url = "https://example.com/cancel-sole.jpg"
+                } else {
+                    CoverFetchResult.Bytes("recovered".toByteArray())
+                }
+            },
+        )
+        val url = "https://example.com/cancel-sole.jpg"
 
-            val sole = async { loader.load(url) }
-            started.await()
-            sole.cancel()
-            cancelled.await()
+        val sole = async { loader.load(url) }
+        runCurrent()
+        started.await()
+        sole.cancel()
+        runCurrent()
+        cancelled.await()
 
-            // Immediate retry succeeds without waiting for transient cooldown
-            val result = assertIs<CoverLoadResult.Ready>(loader.load(url))
-            assertEquals("recovered", result.file.readText())
-            assertEquals(2, fetches.get())
-        } finally {
-            scope.cancel()
-        }
+        // Immediate retry succeeds without waiting for transient cooldown
+        val result = assertIs<CoverLoadResult.Ready>(loader.load(url))
+        assertEquals("recovered", result.file.readText())
+        assertEquals(2, fetches.get())
     }
 
-    @Test fun abnormalJobExitsCleanUpInFlightWithoutDeadlockingWaiters() = runBlocking {
+    @Test fun abnormalJobExitsCleanUpInFlightWithoutDeadlockingWaiters() = runTest {
         // 1. Fetcher throws a stray CancellationException while the loader job itself is active
-        val now = AtomicLong(1_000_000L)
         val attempts = AtomicInteger()
         val strayLoader = testLoader(
             fetcher = {
@@ -178,30 +175,30 @@ class CoverLoaderTest {
                 CoverFetchResult.Bytes("recovered".toByteArray())
             },
             failureCooldownMillis = 15_000L,
-            clock = now::get,
         )
         val strayUrl = "https://example.com/stray.jpg"
-        assertEquals(CoverLoadResult.Failed, withTimeout(5_000) { strayLoader.load(strayUrl) })
-        now.addAndGet(15_000L)
-        val recovered = assertIs<CoverLoadResult.Ready>(withTimeout(5_000) { strayLoader.load(strayUrl) })
+        assertEquals(CoverLoadResult.Failed, strayLoader.load(strayUrl))
+        advanceTimeBy(15_000L)
+        val recovered = assertIs<CoverLoadResult.Ready>(strayLoader.load(strayUrl))
         assertEquals("recovered", recovered.file.readText())
         assertEquals(2, attempts.get())
 
         // 2. External scope cancellation during an in-flight fetch (and on an already-cancelled scope)
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val externalScope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
         val started = CompletableDeferred<Unit>()
         val scopedLoader = testLoader(
             fetcher = {
                 started.complete(Unit)
                 CompletableDeferred<CoverFetchResult>().await()
             },
-            scope = scope,
+            scope = externalScope,
         )
         val waiter = async { scopedLoader.load("https://example.com/scoped.jpg") }
+        runCurrent()
         started.await()
-        scope.cancel()
-        assertFailsWith<CancellationException> { withTimeout(5_000) { waiter.await() } }
-        assertFailsWith<CancellationException> { withTimeout(5_000) { scopedLoader.load("https://example.com/after-cancel.jpg") } }
+        externalScope.cancel()
+        assertFailsWith<CancellationException> { waiter.await() }
+        assertFailsWith<CancellationException> { scopedLoader.load("https://example.com/after-cancel.jpg") }
 
         // 3. Non-Exception Error (e.g. OOM/AssertionError) during transcode cleans up inFlight and propagates
         val transcodeAttempts = AtomicInteger()
@@ -213,13 +210,13 @@ class CoverLoaderTest {
             },
         )
         val errorUrl = "https://example.com/error.jpg"
-        assertFailsWith<AssertionError> { withTimeout(5_000) { errorLoader.load(errorUrl) } }
-        val retried = assertIs<CoverLoadResult.Ready>(withTimeout(5_000) { errorLoader.load(errorUrl) })
+        assertFailsWith<AssertionError> { errorLoader.load(errorUrl) }
+        val retried = assertIs<CoverLoadResult.Ready>(errorLoader.load(errorUrl))
         assertEquals("raw", retried.file.readText())
         assertEquals(2, transcodeAttempts.get())
     }
 
-    @Test fun sessionUnavailableCacheIsBoundedAndSkipsRefetching() = runBlocking {
+    @Test fun sessionUnavailableCacheIsBoundedAndSkipsRefetching() = runTest {
         val fetches = AtomicInteger()
         val loader = testLoader(
             fetcher = { fetches.incrementAndGet(); CoverFetchResult.Unavailable },
@@ -238,7 +235,7 @@ class CoverLoaderTest {
         assertEquals(4, fetches.get())
     }
 
-    @Test fun invalidImageTranscodeClassifiesAsUnavailableAndCachesForSession() = runBlocking {
+    @Test fun invalidImageTranscodeClassifiesAsUnavailableAndCachesForSession() = runTest {
         val fetches = AtomicInteger()
         val loader = testLoader(
             fetcher = { fetches.incrementAndGet(); CoverFetchResult.Bytes("not-an-image".toByteArray()) },
@@ -250,8 +247,7 @@ class CoverLoaderTest {
         assertEquals(1, fetches.get())
     }
 
-    @Test fun transcodeEncodingFailureClassifiesAsRetryableFailed() = runBlocking {
-        val now = AtomicLong(1_000_000L)
+    @Test fun transcodeEncodingFailureClassifiesAsRetryableFailed() = runTest {
         val attempts = AtomicInteger()
         val loader = testLoader(
             fetcher = { CoverFetchResult.Bytes("raw-cover".toByteArray()) },
@@ -260,21 +256,19 @@ class CoverLoaderTest {
                 bytes
             },
             failureCooldownMillis = 15_000L,
-            clock = now::get,
         )
         val url = "https://example.com/encode-fail.jpg"
 
         assertEquals(CoverLoadResult.Failed, loader.load(url))
         assertEquals(1, attempts.get())
 
-        now.addAndGet(15_000L)
+        advanceTimeBy(15_000L)
         val ready = assertIs<CoverLoadResult.Ready>(loader.load(url))
         assertEquals("raw-cover", ready.file.readText())
         assertEquals(2, attempts.get())
     }
 
-    @Test fun transientFailureRespectsCooldownThenRetriesCleanly() = runBlocking {
-        val now = AtomicLong(1_000_000L)
+    @Test fun transientFailureRespectsCooldownThenRetriesCleanly() = runTest {
         val fetches = AtomicInteger()
         val loader = testLoader(
             fetcher = {
@@ -282,7 +276,6 @@ class CoverLoaderTest {
                 else CoverFetchResult.Bytes("ok".toByteArray())
             },
             failureCooldownMillis = 15_000L,
-            clock = now::get,
         )
         val url = "https://example.com/flaky.jpg"
 
@@ -290,28 +283,27 @@ class CoverLoaderTest {
         assertEquals(1, fetches.get())
 
         // Still within 15s cooldown -> no second fetch
-        now.addAndGet(14_999L)
+        advanceTimeBy(14_999L)
         assertEquals(CoverLoadResult.Failed, loader.load(url))
         assertEquals(1, fetches.get())
 
         // Past 15s cooldown -> retries and succeeds
-        now.addAndGet(1L)
+        advanceTimeBy(1L)
         val ready = assertIs<CoverLoadResult.Ready>(loader.load(url))
         assertEquals("ok", ready.file.readText())
         assertEquals(2, fetches.get())
     }
 
-    @Test fun disabledFetcherMakesZeroNetworkCallsButPeekAndLoadStillReadLocalFiles() = runBlocking {
+    @Test fun disabledFetcherMakesZeroNetworkCallsButPeekAndLoadStillReadLocalFiles() = runTest {
         val dir = temp.newFolder("covers")
-        val now = AtomicLong(1_000_000L)
         val cachedUrl = "https://example.com/already-cached.jpg"
         val missingUrl = "https://example.com/missing.jpg"
         val existing = dir.resolve(coverCacheKey(cachedUrl)).apply {
             writeBytes("existing-webp".toByteArray())
         }
-        Files.setLastModifiedTime(existing.toPath(), FileTime.fromMillis(now.get()))
+        Files.setLastModifiedTime(existing.toPath(), FileTime.fromMillis(BASE_TIME_MILLIS))
 
-        val loader = testLoader(fetcher = null, clock = now::get, dir = dir)
+        val loader = testLoader(fetcher = null, dir = dir)
         assertFalse(loader.isFetchingEnabled)
         assertNull(loader.peek(missingUrl))
         assertEquals(CoverLoadResult.Disabled, loader.load(missingUrl))
@@ -319,66 +311,61 @@ class CoverLoaderTest {
         assertEquals(CoverLoadResult.Ready(existing), loader.load(cachedUrl))
     }
 
-    @Test fun concurrencyCapLimitsSimultaneousFetchesAndCancelsQueuedWaitersCleanly(): Unit = runBlocking {
+    @Test fun concurrencyCapLimitsSimultaneousFetchesAndCancelsQueuedWaitersCleanly() = runTest {
         assertFailsWith<IllegalArgumentException> { testLoader(fetcher = null, maxConcurrentFetches = 0) }
         assertFailsWith<IllegalArgumentException> { testLoader(fetcher = null, maxUnavailableEntries = 0) }
         assertFailsWith<IllegalArgumentException> { testLoader(fetcher = null, failureCooldownMillis = -1L) }
 
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        try {
-            val active = AtomicInteger()
-            val peakActive = AtomicInteger()
-            val startedFirstTwo = CompletableDeferred<Unit>()
-            val releaseFirstTwo = CompletableDeferred<Unit>()
-            val startedUrls = java.util.Collections.synchronizedSet(mutableSetOf<String>())
-            val loader = testLoader(
-                fetcher = { url ->
-                    startedUrls += url
-                    val current = active.incrementAndGet()
-                    peakActive.accumulateAndGet(current, ::maxOf)
-                    if (startedUrls.size == 2) startedFirstTwo.complete(Unit)
-                    try {
-                        if (url.endsWith("/1") || url.endsWith("/2")) {
-                            releaseFirstTwo.await()
-                        }
-                        CoverFetchResult.Bytes(url.toByteArray())
-                    } finally {
-                        active.decrementAndGet()
+        val active = AtomicInteger()
+        val peakActive = AtomicInteger()
+        val startedFirstTwo = CompletableDeferred<Unit>()
+        val releaseFirstTwo = CompletableDeferred<Unit>()
+        val startedUrls = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+        val loader = testLoader(
+            fetcher = { url ->
+                startedUrls += url
+                val current = active.incrementAndGet()
+                peakActive.accumulateAndGet(current, ::maxOf)
+                if (startedUrls.size == 2) startedFirstTwo.complete(Unit)
+                try {
+                    if (url.endsWith("/1") || url.endsWith("/2")) {
+                        releaseFirstTwo.await()
                     }
-                },
-                maxConcurrentFetches = 2,
-                scope = scope,
-            )
+                    CoverFetchResult.Bytes(url.toByteArray())
+                } finally {
+                    active.decrementAndGet()
+                }
+            },
+            maxConcurrentFetches = 2,
+        )
 
-            val r1 = async(Dispatchers.IO) { loader.load("https://example.com/1") }
-            val r2 = async(Dispatchers.IO) { loader.load("https://example.com/2") }
-            withTimeout(5_000) { startedFirstTwo.await() }
+        val r1 = async { loader.load("https://example.com/1") }
+        val r2 = async { loader.load("https://example.com/2") }
+        runCurrent()
+        startedFirstTwo.await()
 
-            val r3 = async(Dispatchers.IO) { loader.load("https://example.com/3") }
-            val r4 = async(Dispatchers.IO) { loader.load("https://example.com/4") }
+        val r3 = async { loader.load("https://example.com/3") }
+        val r4 = async { loader.load("https://example.com/4") }
+        runCurrent()
 
-            // Give r3 and r4 a moment to queue on the semaphore; peak concurrency must stay at 2
-            kotlinx.coroutines.delay(50)
-            assertEquals(2, peakActive.get())
-            assertFalse("https://example.com/3" in startedUrls)
-            assertFalse("https://example.com/4" in startedUrls)
+        // Both queued waiters are suspended on the semaphore; peak concurrency must stay at 2
+        assertEquals(2, peakActive.get())
+        assertFalse("https://example.com/3" in startedUrls)
+        assertFalse("https://example.com/4" in startedUrls)
 
-            // Cancel queued r3 before releasing permits -> fetcher must never be called for /3
-            r3.cancel()
-            assertTrue(runCatching { r3.await() }.exceptionOrNull() is CancellationException)
+        // Cancel queued r3 before releasing permits -> fetcher must never be called for /3
+        r3.cancel()
+        assertTrue(runCatching { r3.await() }.exceptionOrNull() is CancellationException)
 
-            releaseFirstTwo.complete(Unit)
-            assertEquals("https://example.com/1", assertIs<CoverLoadResult.Ready>(withTimeout(5_000) { r1.await() }).file.readText())
-            assertEquals("https://example.com/2", assertIs<CoverLoadResult.Ready>(withTimeout(5_000) { r2.await() }).file.readText())
-            assertEquals("https://example.com/4", assertIs<CoverLoadResult.Ready>(withTimeout(5_000) { r4.await() }).file.readText())
-            assertEquals(2, peakActive.get())
-            assertFalse("https://example.com/3" in startedUrls)
+        releaseFirstTwo.complete(Unit)
+        assertEquals("https://example.com/1", assertIs<CoverLoadResult.Ready>(r1.await()).file.readText())
+        assertEquals("https://example.com/2", assertIs<CoverLoadResult.Ready>(r2.await()).file.readText())
+        assertEquals("https://example.com/4", assertIs<CoverLoadResult.Ready>(r4.await()).file.readText())
+        assertEquals(2, peakActive.get())
+        assertFalse("https://example.com/3" in startedUrls)
 
-            // Cancelled /3 can still be fetched immediately without cooldown
-            val retried3 = assertIs<CoverLoadResult.Ready>(withTimeout(5_000) { loader.load("https://example.com/3") })
-            assertEquals("https://example.com/3", retried3.file.readText())
-        } finally {
-            scope.cancel()
-        }
+        // Cancelled /3 can still be fetched immediately without cooldown
+        val retried3 = assertIs<CoverLoadResult.Ready>(loader.load("https://example.com/3"))
+        assertEquals("https://example.com/3", retried3.file.readText())
     }
 }

@@ -28,7 +28,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import morsebook.v1.CatalogEntry
 import org.junit.Rule
 import org.junit.Test
@@ -262,7 +262,7 @@ class CoverJourneyTest {
         assertEquals(2, fetches.get())
     }
 
-    @Test fun disableCoverFetcherHookDisablesApplicationCoverLoaderBeforeInit() = runBlocking {
+    @Test fun disableCoverFetcherHookDisablesApplicationCoverLoaderBeforeInit() = runTest {
         val app = RuntimeEnvironment.getApplication() as MorseApplication
         app.disableCoverFetcher()
         assertFalse(app.coverLoader.isFetchingEnabled)

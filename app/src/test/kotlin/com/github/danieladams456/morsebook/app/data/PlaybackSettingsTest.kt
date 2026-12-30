@@ -1,7 +1,6 @@
 package com.github.danieladams456.morsebook.app.data
 
 import android.content.Context
-import com.github.danieladams456.morsebook.app.TestApplication
 import android.os.Looper
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -10,22 +9,28 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.test.core.app.ApplicationProvider
+import com.github.danieladams456.morsebook.DEFAULT_SAMPLE_RATE_HZ
 import com.github.danieladams456.morsebook.DEFAULT_TONE_HZ
 import com.github.danieladams456.morsebook.DEFAULT_WPM
-import com.github.danieladams456.morsebook.DEFAULT_SAMPLE_RATE_HZ
 import com.github.danieladams456.morsebook.MorsePcmStream
 import com.github.danieladams456.morsebook.StreamOptions
 import com.github.danieladams456.morsebook.SynthesisOptions
+import com.github.danieladams456.morsebook.app.TestApplication
 import com.github.danieladams456.morsebook.app.playback.*
 import java.io.IOException
 import java.util.concurrent.Executors
-import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -41,7 +46,7 @@ class PlaybackSettingsTest {
     private val defaults = PlaybackPreferences(defaultSynthesis, DEFAULT_TEXT_MODE)
     private val Context.testStore by playbackSettingsStore()
 
-    @Test fun outOfRangeValuesDefaultIndependently() = runBlocking {
+    @Test fun outOfRangeValuesDefaultIndependently() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val settings = PlaybackSettings(context.testStore)
         suspend fun load(speed: Int, tone: Int, mode: String = "completed_words"): PlaybackPreferences {
@@ -58,7 +63,7 @@ class PlaybackSettingsTest {
         assertEquals(PlaybackPreferences(SynthesisOptions(100, DEFAULT_TONE_HZ), PlaybackTextMode.CompletedWords), load(100, 1201))
     }
 
-    @Test fun textModeRoundTripsForAllEntries() = runBlocking {
+    @Test fun textModeRoundTripsForAllEntries() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val settings = PlaybackSettings(context.testStore)
         val synthesis = SynthesisOptions(32, 680)
@@ -69,7 +74,7 @@ class PlaybackSettingsTest {
         }
     }
 
-    @Test fun missingInvalidAndWrongTypedFieldsFallBackIndependently() = runBlocking {
+    @Test fun missingInvalidAndWrongTypedFieldsFallBackIndependently() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val settings = PlaybackSettings(context.testStore)
 
@@ -117,7 +122,7 @@ class PlaybackSettingsTest {
         assertEquals(PlaybackPreferences(SynthesisOptions(28, DEFAULT_TONE_HZ), PlaybackTextMode.CompletedWords), settings.load())
     }
 
-    @Test fun corruptPreferencesRecoverAndAcceptTheNextEdit() = runBlocking {
+    @Test fun corruptPreferencesRecoverAndAcceptTheNextEdit() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val file = context.preferencesDataStoreFile("playback")
         file.parentFile!!.mkdirs()
@@ -130,7 +135,7 @@ class PlaybackSettingsTest {
         assertEquals(edited, settings.load())
     }
 
-    @Test fun failedReadReturnsCoreDefaults() = runBlocking {
+    @Test fun failedReadReturnsCoreDefaults() = runTest {
         val store = object : DataStore<Preferences> {
             override val data = flow<Preferences> { throw IOException("unavailable") }
             override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
@@ -139,55 +144,50 @@ class PlaybackSettingsTest {
         assertEquals(defaults, PlaybackSettings(store).load())
     }
 
-    @Test fun unavailableSettingsDirectoryKeepsLibraryUsableAndReportsUnsavedEdit() {
+    @Test fun unavailableSettingsDirectoryKeepsLibraryUsableAndReportsUnsavedEdit() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val directory = context.preferencesDataStoreFile("playback").parentFile!!
         directory.writeText("blocks the settings directory")
         val worker = Executors.newSingleThreadScheduledExecutor()
         try {
             val runtime = PlaybackRuntime(context, worker, PlaybackSettings(context.testStore))
-            runBlocking { runtime.ready.await() }
+            runtime.ready.await()
             worker.submit {}.get(10, TimeUnit.SECONDS)
             assertEquals(HistoryStatus.Loaded, runtime.state.value.historyStatus)
             assertEquals(DEFAULT_TEXT_MODE, runtime.state.value.textMode)
             runtime.setTextMode(PlaybackTextMode.Hidden)
             worker.submit {}.get(10, TimeUnit.SECONDS)
             assertEquals(PlaybackTextMode.Hidden, runtime.state.value.textMode)
-            await {
-                shadowOf(Looper.getMainLooper()).idle()
-                ShadowToast.shownToastCount() == 1
-            }
+            awaitToastCount(1)
             assertEquals("Settings couldn’t be saved", ShadowToast.getTextOfLatestToast())
 
             runtime.adjustSettings(wpmDelta = 1)
             worker.submit {}.get(10, TimeUnit.SECONDS)
             assertEquals(DEFAULT_WPM + 1, runtime.state.value.settings.wpm)
-            await {
-                shadowOf(Looper.getMainLooper()).idle()
-                ShadowToast.shownToastCount() == 2
-            }
+            awaitToastCount(2)
             assertEquals("Settings couldn’t be saved", ShadowToast.getTextOfLatestToast())
         } finally {
             worker.shutdownNow()
         }
     }
 
-    @Test fun startupRestoresTextModeAndIgnoresNoOpTextModeWrites() {
+    @Test fun startupRestoresTextModeAndIgnoresNoOpTextModeWrites() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val writes = AtomicInteger()
+        val saved = CompletableDeferred<Unit>()
         val stored = PlaybackPreferences(SynthesisOptions(31, 640), PlaybackTextMode.CompletedWords)
         val settings = PlaybackSettings(context.testStore)
-        runBlocking { settings.save(stored) }
+        settings.save(stored)
         val counted = object : DataStore<Preferences> by context.testStore {
             override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
                 writes.incrementAndGet()
-                return context.testStore.updateData(transform)
+                return context.testStore.updateData(transform).also { saved.complete(Unit) }
             }
         }
         val worker = Executors.newSingleThreadScheduledExecutor()
         try {
             val runtime = PlaybackRuntime(context, worker, PlaybackSettings(counted))
-            runBlocking { runtime.ready.await() }
+            runtime.ready.await()
             worker.submit {}.get(10, TimeUnit.SECONDS)
             assertEquals(stored.synthesis, runtime.state.value.settings)
             assertEquals(PlaybackTextMode.CompletedWords, runtime.state.value.textMode)
@@ -197,33 +197,33 @@ class PlaybackSettingsTest {
             assertEquals(0, writes.get())
 
             runtime.setTextMode(PlaybackTextMode.Hidden)
-            await { runBlocking { settings.load().textMode == PlaybackTextMode.Hidden } }
+            saved.await()
             assertEquals(1, writes.get())
-            assertEquals(stored.copy(textMode = PlaybackTextMode.Hidden), runBlocking { settings.load() })
+            assertEquals(stored.copy(textMode = PlaybackTextMode.Hidden), settings.load())
         } finally {
             worker.shutdownNow()
         }
     }
 
     @Config(application = TestApplication::class)
-    @Test fun delayedSavesConflateWhilePausedAndWhileTheFinalWordCompletes() {
+    @Test fun delayedSavesConflateWhilePausedAndWhileTheFinalWordCompletes() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val catalog = (context.applicationContext as MorseApplication).library
         val book = catalog.books.value.single { it.id == "pg-215" }
         val chapter = ChapterKey(book.id, book.chapters.first().id)
         val successor = ChapterKey(book.id, book.chapters[1].id)
         val source = catalog.loadChapterText(chapter.book, chapter.chapter)
-        val starts = LinkedBlockingQueue<Int>()
-        val commits = LinkedBlockingQueue<Int>()
+        val starts = Channel<Int>(Channel.UNLIMITED)
+        val commits = Channel<Int>(Channel.UNLIMITED)
         val releases = Channel<Unit>(Channel.UNLIMITED)
         val writes = AtomicInteger()
         val settings = PlaybackSettings(context.testStore)
         val delayed = object : DataStore<Preferences> by context.testStore {
             override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
                 val write = writes.incrementAndGet()
-                starts.add(write)
+                starts.trySend(write)
                 releases.receive()
-                return context.testStore.updateData(transform).also { commits.add(write) }
+                return context.testStore.updateData(transform).also { commits.trySend(write) }
             }
         }
         val tracks = mutableListOf<TestTrack>()
@@ -236,14 +236,14 @@ class PlaybackSettingsTest {
         val runtime = PlaybackRuntime(context, worker, PlaybackSettings(delayed), audio)
         val owner = PlaybackService()
         fun drain() { worker.submit {}.get(10, TimeUnit.SECONDS) }
-        fun started(write: Int) { assertEquals(write, starts.poll(10, TimeUnit.SECONDS)) }
-        fun commit(write: Int, expected: PlaybackPreferences) {
+        suspend fun started(write: Int) { assertEquals(write, starts.receive()) }
+        suspend fun commit(write: Int, expected: PlaybackPreferences) {
             releases.trySend(Unit)
-            assertEquals(write, commits.poll(10, TimeUnit.SECONDS))
-            assertEquals(expected, runBlocking { settings.load() })
+            assertEquals(write, commits.receive())
+            assertEquals(expected, settings.load())
         }
         try {
-            runBlocking { runtime.ready.await() }
+            runtime.ready.await()
             runtime.select(chapter)
             runtime.adjustSettings(wpmDelta = 1)
             started(1)
@@ -270,13 +270,13 @@ class PlaybackSettingsTest {
             val track = tracks.single()
             val finalWordFrames = MorsePcmStream.open(StreamOptions(source, DEFAULT_SAMPLE_RATE_HZ, lastWord))
                 .read(pausedPair, ShortArray(100000)).framesWritten
-            await { track.submitted.get() > 0 }
+            track.submitted.first { it > 0 }
             track.head.set(1)
-            await { runtime.state.value.phase == Phase.Playing }
+            runtime.state.first { it.phase == Phase.Playing }
 
             runtime.adjustSettings(toneDelta = 30)
             started(3)
-            val submitted = track.submitted.get()
+            val submitted = track.submitted.value
             runtime.adjustSettings(wpmDelta = 2)
             runtime.setTextMode(PlaybackTextMode.FullText)
             runtime.adjustSettings(toneDelta = 50)
@@ -290,9 +290,9 @@ class PlaybackSettingsTest {
             assertEquals(lastWord, runtime.state.value.bookmarks[chapter])
             assertEquals(chapter, runtime.state.value.lastPlayed)
             track.acceptThrough.set(Int.MAX_VALUE)
-            await { track.submitted.get() > submitted && track.submitted.get() >= finalWordFrames }
+            track.submitted.first { it > submitted && it >= finalWordFrames }
             track.head.set(finalWordFrames.toLong())
-            await { runtime.state.value.selected == successor }
+            runtime.state.first { it.selected == successor }
             drain()
             assertEquals(setOf(chapter), runtime.state.value.readChapters)
             assertEquals(2, tracks.size)
@@ -316,17 +316,18 @@ class PlaybackSettingsTest {
         }
     }
 
-    private fun await(condition: () -> Boolean) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (!condition()) {
-            check(System.nanoTime() < deadline) { "Timed out waiting for playback or settings" }
-            Thread.sleep(10)
+    private suspend fun awaitToastCount(expected: Int) {
+        while (true) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (ShadowToast.shownToastCount() == expected) return
+            withContext(Dispatchers.Default) { delay(10) }
         }
     }
 
     private class TestTrack : PcmOutput {
         override val bufferSizeFrames = 24000
-        val submitted = AtomicInteger()
+        private val written = AtomicInteger()
+        val submitted = MutableStateFlow(0)
         val head = AtomicLong()
         val acceptThrough = AtomicInteger(997)
         override fun start() = Unit
@@ -334,7 +335,10 @@ class PlaybackSettingsTest {
         override fun flush() = Unit
         override fun close() = Unit
         override fun playedFrames() = head.get()
-        override fun write(samples: ShortArray, offset: Int, length: Int): Int =
-            minOf(length, 997, acceptThrough.get() - submitted.get()).also { submitted.addAndGet(it) }
+        override fun write(samples: ShortArray, offset: Int, length: Int): Int {
+            val accepted = minOf(length, 997, acceptThrough.get() - written.get())
+            submitted.value = written.addAndGet(accepted)
+            return accepted
+        }
     }
 }

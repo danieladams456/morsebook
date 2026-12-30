@@ -4,7 +4,6 @@ import android.os.Looper
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.test.core.app.ApplicationProvider
-import kotlinx.coroutines.flow.flow
 import com.github.danieladams456.morsebook.*
 import com.github.danieladams456.morsebook.app.catalog.*
 import com.github.danieladams456.morsebook.app.data.PlaybackSettings
@@ -15,13 +14,19 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.*
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlinx.coroutines.*
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
-import org.robolectric.shadows.ShadowToast
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowToast
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -44,7 +49,7 @@ class RepairPlaybackTest {
 
     private fun drain() { worker.submit {}.get(10, TimeUnit.SECONDS) }
 
-    @Test fun coldNotificationWaitsForRecoveryBeforeRestoringSelection() {
+    @Test fun coldNotificationWaitsForRecoveryBeforeRestoringSelection() = runTest {
         seed()
         assertTrue(target.copyRecursively(replacement))
         assertTrue(target.resolve("1.txt").delete())
@@ -53,7 +58,7 @@ class RepairPlaybackTest {
         val runtime = PlaybackRuntime(app, worker, PlaybackSettings(app.store))
         runtime.media.notification(null, Phase.Paused)
         release.countDown()
-        runBlocking { runtime.ready.await() }
+        runtime.ready.await()
         drain()
 
         assertFalse(replacement.exists())
@@ -61,11 +66,11 @@ class RepairPlaybackTest {
         assertEquals(6, runtime.state.value.bookmarks[key])
     }
 
-    @Test fun startupRealignsLegacyBookmarkAfterOldDirectoryWasMoved() {
+    @Test fun startupRealignsLegacyBookmarkAfterOldDirectoryWasMoved() = runTest {
         seed(offset = 9) // The old repair left the bookmark inside "world".
         assertTrue(target.renameTo(replacement))
         val runtime = PlaybackRuntime(app, worker, PlaybackSettings(app.store))
-        runBlocking { runtime.ready.await() }
+        runtime.ready.await()
         drain()
 
         val state = runtime.state.value
@@ -75,17 +80,17 @@ class RepairPlaybackTest {
         assertEquals(6, saved)
         assertEquals(6, state.bookmarks[key])
         assertEquals(6f / "Hello world.".length, state.progress(key, "Hello world.".length))
-        val preview = kotlinx.coroutines.runBlocking { runtime.preview(key, state.bookmarks.getValue(key)) }
+        val preview = runtime.preview(key, state.bookmarks.getValue(key))
         assertEquals(WordRange(6, 11), preview.word)
     }
 
-    @Test fun failedHistoryReadKeepsReplacementForOfflineRetry() {
+    @Test fun failedHistoryReadKeepsReplacementForOfflineRetry() = runTest {
         seed()
         val staged = app.filesDir.resolve("replacement")
         assertTrue(target.renameTo(staged))
         assertTrue(target.mkdir())
         val runtime = PlaybackRuntime(app, worker, PlaybackSettings(app.store))
-        runBlocking { runtime.ready.await() }
+        runtime.ready.await()
         drain()
         assertTrue(target.delete())
         assertTrue(staged.renameTo(replacement))
@@ -99,20 +104,21 @@ class RepairPlaybackTest {
         drain()
         assertNull(runtime.state.value.selected)
 
-        runBlocking { runtime.coordinator.repair(entry.preferred, BookImporter { error("Unexpected download") }) }
+        runtime.coordinator.repair(entry.preferred, BookImporter { error("Unexpected download") })
         drain()
         assertEquals(entry.id, library.books.value.single().id)
         assertEquals(6, runtime.state.value.bookmarks[key])
     }
 
-    @Test fun blockedDeletionAllowsOtherBookmarksAndTransportCommands() = runBlocking {
+    @Test fun blockedDeletionAllowsOtherBookmarksAndTransportCommands() = runTest {
         seed()
         val other = catalogBook(22, "Other", "Author", "")
         LocalLibrary(books).addGutenberg(other) { "Another story." }
-        val entered = CountDownLatch(1)
+        val entered = CompletableDeferred<Unit>()
         val release = CountDownLatch(1)
         var closes = 0
-        val writes = java.util.concurrent.atomic.AtomicInteger()
+        val writeCount = java.util.concurrent.atomic.AtomicInteger()
+        val writes = MutableStateFlow(0)
         val audio = object : AudioDevice {
             override fun acquireFocus() = true
             override fun abandonFocus() = Unit
@@ -120,7 +126,7 @@ class RepairPlaybackTest {
                 override val bufferSizeFrames = 4096
                 override fun start() = Unit
                 override fun write(samples: ShortArray, offset: Int, length: Int): Int {
-                    writes.incrementAndGet()
+                    writes.value = writeCount.incrementAndGet()
                     return length
                 }
                 override fun playedFrames() = 1L
@@ -130,7 +136,7 @@ class RepairPlaybackTest {
             }
         }
         val runtime = PlaybackRuntime(app, worker, PlaybackSettings(app.store), audio, clearHistory = {
-            entered.countDown()
+            entered.complete(Unit)
             check(release.await(10, TimeUnit.SECONDS))
             app.reading.deleteBook(it)
         })
@@ -139,14 +145,12 @@ class RepairPlaybackTest {
         suspend fun play() {
             runtime.start(runtime.nextRequest(), key, owner) {}
             drain()
-            withTimeout(5000) {
-                while (runtime.state.value.phase != Phase.Playing) delay(5)
-            }
+            runtime.state.first { it.phase == Phase.Playing }
         }
         play()
         val deletion = async(Dispatchers.IO) { runtime.coordinator.deleteBook(other.id) }
         try {
-            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            entered.await()
             val blocked = ChapterKey(other.id, "1")
             runtime.select(blocked)
             runtime.setRead(blocked, true)
@@ -154,11 +158,9 @@ class RepairPlaybackTest {
             drain()
             assertEquals(key, runtime.state.value.selected)
             assertFalse(blocked in runtime.state.value.readChapters)
-            val before = writes.get()
+            val before = writes.value
             runtime.seek(key, 0)
-            withTimeout(5000) {
-                while (writes.get() == before) delay(5)
-            }
+            writes.first { it > before }
             runtime.focusLost()
             drain()
             assertEquals(1, closes)
@@ -176,7 +178,7 @@ class RepairPlaybackTest {
         deletion.await()
     }
 
-    @Test fun failedClearRestoresPausedSelectionAndInvalidatesQueuedPlay() = runBlocking {
+    @Test fun failedClearRestoresPausedSelectionAndInvalidatesQueuedPlay() = runTest {
         seed()
         val runtime = PlaybackRuntime(app, worker, PlaybackSettings(app.store), clearHistory = {
             throw java.io.IOException("History unavailable")
@@ -184,9 +186,9 @@ class RepairPlaybackTest {
         runtime.ready.await()
         val ticket = runtime.nextRequest()
         assertFailsWith<java.io.IOException> { runtime.coordinator.deleteBook(entry.id) }
-        val stopped = CountDownLatch(1)
-        runtime.start(ticket, key, PlaybackService()) { stopped.countDown() }
-        assertTrue(stopped.await(5, TimeUnit.SECONDS))
+        val stopped = CompletableDeferred<Unit>()
+        runtime.start(ticket, key, PlaybackService()) { stopped.complete(Unit) }
+        stopped.await()
         drain()
         assertEquals(key, runtime.state.value.selected)
         assertEquals(Phase.Paused, runtime.state.value.phase)
@@ -194,7 +196,7 @@ class RepairPlaybackTest {
         assertTrue(target.exists())
     }
 
-    @Test fun failedStartupRejectsQueuedAndLaterStarts() = runBlocking {
+    @Test fun failedStartupRejectsQueuedAndLaterStarts() = runTest {
         val release = CompletableDeferred<Unit>()
         val failingStore = object : DataStore<Preferences> by app.store {
             override val data = flow<Preferences> {
@@ -204,18 +206,18 @@ class RepairPlaybackTest {
         }
         val runtime = PlaybackRuntime(app, worker, PlaybackSettings(failingStore))
         val owner = PlaybackService()
-        val queued = CountDownLatch(1)
-        runtime.start(runtime.nextRequest(), key, owner) { queued.countDown() }
+        val queued = CompletableDeferred<Unit>()
+        runtime.start(runtime.nextRequest(), key, owner) { queued.complete(Unit) }
         release.complete(Unit)
         assertFailsWith<IllegalStateException> { runtime.ready.await() }
-        assertTrue(queued.await(5, TimeUnit.SECONDS))
-        val later = CountDownLatch(1)
-        runtime.start(runtime.nextRequest(), key, owner) { later.countDown() }
-        assertTrue(later.await(5, TimeUnit.SECONDS))
+        queued.await()
+        val later = CompletableDeferred<Unit>()
+        runtime.start(runtime.nextRequest(), key, owner) { later.complete(Unit) }
+        later.await()
         assertEquals(Phase.Paused, runtime.state.value.phase)
     }
 
-    @Test fun queuedPlayFocusFailureStillAllowsStartupAndFollowingCommands() = runBlocking {
+    @Test fun queuedPlayFocusFailureStillAllowsStartupAndFollowingCommands() = runTest {
         seed()
         val release = CountDownLatch(1)
         worker.execute { release.await() }
@@ -225,16 +227,16 @@ class RepairPlaybackTest {
             override fun open(): PcmOutput = error("Unexpected audio")
         }
         val runtime = PlaybackRuntime(app, worker, PlaybackSettings(app.store), audio)
-        val stopped = CountDownLatch(1)
+        val stopped = CompletableDeferred<Unit>()
         var failure: StartupError? = null
         runtime.start(runtime.nextRequest(), key, PlaybackService()) {
             failure = runtime.state.value.startupError
-            stopped.countDown()
+            stopped.complete(Unit)
         }
         runtime.seek(key, 0)
         release.countDown()
         runtime.ready.await()
-        assertTrue(stopped.await(5, TimeUnit.SECONDS))
+        stopped.await()
         drain()
         assertEquals(StartupError.PlaybackFailed, failure)
         assertEquals(Phase.Paused, runtime.state.value.phase)
@@ -249,7 +251,7 @@ class RepairPlaybackTest {
         assertEquals(6, runtime.state.value.bookmarks[key])
     }
 
-    @Test fun runtimeSeekByUpdatesBookmarkWhilePausedAndPlaying() = runBlocking {
+    @Test fun runtimeSeekByUpdatesBookmarkWhilePausedAndPlaying() = runTest {
         // "E " * 20: each word + gap = 8 units = 480ms at 20 WPM.
         val chapterText = "E ".repeat(20)
         LocalLibrary(books).addGutenberg(entry) { chapterText }
@@ -259,6 +261,7 @@ class RepairPlaybackTest {
         val running = java.util.concurrent.atomic.AtomicBoolean(false)
         val head = java.util.concurrent.atomic.AtomicLong(0L)
         val accepted = mutableListOf<Short>()
+        val acceptedCount = MutableStateFlow(0)
         val audio = object : AudioDevice {
             override fun acquireFocus() = true
             override fun abandonFocus() = Unit
@@ -270,7 +273,11 @@ class RepairPlaybackTest {
                 }
                 override fun write(samples: ShortArray, offset: Int, length: Int): Int {
                     if (!running.get()) return 0
-                    synchronized(accepted) { accepted.addAll(samples.slice(offset until offset + length)) }
+                    val size = synchronized(accepted) {
+                        accepted.addAll(samples.slice(offset until offset + length))
+                        accepted.size
+                    }
+                    acceptedCount.value = size
                     head.set(1L)
                     return length
                 }
@@ -278,6 +285,7 @@ class RepairPlaybackTest {
                 override fun pause() { running.set(false) }
                 override fun flush() {
                     synchronized(accepted) { accepted.clear() }
+                    acceptedCount.value = 0
                     head.set(0L)
                     flushes.incrementAndGet()
                 }
@@ -300,16 +308,12 @@ class RepairPlaybackTest {
         val owner = PlaybackService()
         runtime.start(runtime.nextRequest(), key, owner) {}
         drain()
-        withTimeout(5000) {
-            while (runtime.state.value.phase != Phase.Playing) delay(5)
-        }
+        runtime.state.first { it.phase == Phase.Playing }
         val startsBefore = starts.get()
         val flushesBefore = flushes.get()
         runtime.seekBy((-960).milliseconds) // 16 -> 12
         drain()
-        withTimeout(5000) {
-            while (synchronized(accepted) { accepted.size < 4096 }) delay(5)
-        }
+        acceptedCount.first { it >= 4096 }
         assertEquals(Phase.Playing, runtime.state.value.phase)
         assertTrue(running.get())
         assertEquals(startsBefore + 1, starts.get())
@@ -336,12 +340,12 @@ class RepairPlaybackTest {
         assertEquals(6, runtime.state.value.bookmarks[key])
     }
 
-    private fun duringFailedDeletion(action: (PlaybackRuntime) -> Unit) = runBlocking {
+    private fun duringFailedDeletion(action: (PlaybackRuntime) -> Unit) = runTest {
         seed()
-        val entered = CountDownLatch(1)
+        val entered = CompletableDeferred<Unit>()
         val release = CountDownLatch(1)
         val runtime = PlaybackRuntime(app, worker, PlaybackSettings(app.store), clearHistory = {
-            entered.countDown()
+            entered.complete(Unit)
             check(release.await(10, TimeUnit.SECONDS))
             throw java.io.IOException("Rollback")
         })
@@ -350,7 +354,7 @@ class RepairPlaybackTest {
             assertFailsWith<java.io.IOException> { runtime.coordinator.deleteBook(entry.id) }
         }
         try {
-            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            entered.await()
             action(runtime)
         } finally {
             release.countDown()
@@ -361,7 +365,7 @@ class RepairPlaybackTest {
         assertEquals(6, worker.submit<Int?> { app.reading.chapters().single().offset }.get(5, TimeUnit.SECONDS))
     }
 
-    @Test fun startupFinishesInterruptedDeletionBeforeRestoringSelection() = runBlocking {
+    @Test fun startupFinishesInterruptedDeletionBeforeRestoringSelection() = runTest {
         seed()
         val pending = books.resolve(".deleting/${entry.id}")
         checkNotNull(pending.parentFile).mkdirs()
