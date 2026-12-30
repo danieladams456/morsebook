@@ -40,7 +40,10 @@ def tree():
 
 
 def node(label):
-    return wait_for(lambda: any(n.get("text") == label for n in tree().iter("node")), f"missing {label}")
+    return wait_for(
+        lambda: any(n.get("text") == label or n.get("content-desc") == label for n in tree().iter("node")),
+        f"missing {label}",
+    )
 
 
 def tap_element(element):

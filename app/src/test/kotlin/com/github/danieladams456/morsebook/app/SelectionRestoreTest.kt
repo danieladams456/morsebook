@@ -126,7 +126,7 @@ class SelectionRestoreTest {
         val controls = restoredControls(history)
         ui.setContent { LibraryBrowser(listOf(book), controls) }
         ui.onNodeWithText("Two").assertIsDisplayed()
-        ui.onNodeWithText("Play").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Play").assertIsDisplayed()
         ui.onNodeWithContentDescription("Back").performClick()
         ui.onNode(hasText("One") and hasContentDescription("Read")).assertExists()
         ui.onNode(hasText("Two") and hasContentDescription("Last played")).assertExists()
@@ -292,7 +292,7 @@ class SelectionRestoreTest {
 
         ui.onNodeWithText(phrase, substring = true).assertIsDisplayed()
         ui.onNodeWithText("sync to audio").assertExists()
-        ui.onNodeWithText("Play").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Play").assertIsDisplayed()
     }
 
     @Test
@@ -330,8 +330,8 @@ class SelectionRestoreTest {
         val target = linePixels(1)
         pane.performTouchInput { click(Offset(8f, height * 0.75f)) }
         ui.onNodeWithText("Some reading progress couldn’t be saved.").assertIsDisplayed()
-        ui.onNodeWithText("Play").assertIsDisplayed()
-        ui.onNodeWithText("Pause").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Play").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Pause").assertDoesNotExist()
         assertNotEquals(first, linePixels(0))
         assertNotEquals(target, linePixels(1))
         assertEquals(WordRange(6, 12), state.value.passage?.word)
@@ -369,8 +369,8 @@ class SelectionRestoreTest {
                 LibraryBrowser(listOf(book), controls)
             }
         }
-        ui.onNodeWithText("Play").performScrollTo().assertIsDisplayed().performClick()
-        ui.onNodeWithText("Pause").performScrollTo().assertIsDisplayed().performClick()
+        ui.onNodeWithContentDescription("Play").performScrollTo().assertIsDisplayed().performClick()
+        ui.onNodeWithContentDescription("Pause").performScrollTo().assertIsDisplayed().performClick()
         ui.onNodeWithText("Restart").performScrollTo().assertIsDisplayed().performClick()
         ui.onNodeWithText("Next").performScrollTo().assertIsDisplayed().performClick()
         ui.onNodeWithContentDescription("Increase CW speed").performScrollTo().assertIsDisplayed().performClick()
@@ -566,7 +566,7 @@ class SelectionRestoreTest {
         two.performTouchInput { longClick() }
         ui.onNodeWithText("Mark as read").assertIsDisplayed().performClick()
         two.assert(readIndicator)
-        ui.onNodeWithText("Now Playing").assertDoesNotExist()
+        ui.onNodeWithTag(NOW_PLAYING_SCREEN_TEST_TAG).assertDoesNotExist()
         assertEquals(listOf(partial to true, partial to false, unread to true), edits)
     }
 
@@ -599,7 +599,7 @@ class SelectionRestoreTest {
         assertEquals(listOf("select 5"), commands)
         restoration.emulateSavedInstanceStateRestore()
         ui.onNodeWithText("Five").assertIsDisplayed()
-        ui.onNodeWithText("Play").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Play").assertIsDisplayed()
         assertEquals(listOf("select 5"), commands)
         ui.onNodeWithText("CW speed 20 WPM").assertIsDisplayed()
         ui.onNodeWithText("Tone 500 Hz").assertIsDisplayed()

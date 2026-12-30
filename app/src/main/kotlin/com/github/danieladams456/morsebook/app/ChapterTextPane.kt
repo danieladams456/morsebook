@@ -9,16 +9,21 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.gestures.stopScroll
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
@@ -67,7 +72,8 @@ internal fun ChapterTextPane(
     chapter: ChapterKey,
     state: PlaybackState,
     playback: PlaybackControls,
-    retainedAnchor: MutableState<Int?>? = null
+    retainedAnchor: MutableState<Int?>? = null,
+    fillAvailableHeight: Boolean = false,
 ) {
     val offset = state.bookmarks[chapter] ?: 0
     val live = state.passage?.takeIf { it.chapter == chapter }
@@ -87,7 +93,14 @@ internal fun ChapterTextPane(
     }
     val passage = live ?: preview
     if (passage != null) {
-        key(chapter) { PassageWindow(passage, state.completedSeekId, manualAnchor) { playback.seek(chapter, it) } }
+        key(chapter) {
+            PassageWindow(
+                passage = passage,
+                completedSeekId = state.completedSeekId,
+                viewportAnchor = manualAnchor,
+                fillAvailableHeight = fillAvailableHeight,
+            ) { playback.seek(chapter, it) }
+        }
     } else if (failed) {
         Text(
             "Couldn’t load chapter text.",
@@ -102,7 +115,8 @@ internal fun PassageWindow(
     passage: ChapterPassage,
     completedSeekId: Long,
     viewportAnchor: MutableState<Int?>,
-    seek: (Int) -> Long
+    fillAvailableHeight: Boolean = false,
+    seek: (Int) -> Long,
 ) {
     val onSeek by rememberUpdatedState(seek)
     var manualAnchor by viewportAnchor
@@ -113,19 +127,36 @@ internal fun PassageWindow(
     val typography = MaterialTheme.typography.bodyLarge
     val foreground = MaterialTheme.colorScheme.onSurface
     val highlight = MaterialTheme.colorScheme.primaryContainer
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    BoxWithConstraints(if (fillAvailableHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
         val width = constraints.maxWidth
         val layout = remember(measurer, passage.text, width, typography) {
             measurer.measure(AnnotatedString(passage.text), style = typography, constraints = Constraints.fixedWidth(width))
+        }
+        val density = LocalDensity.current
+        val visibleLines = if (fillAvailableHeight && constraints.hasBoundedHeight && layout.lineCount > 0) {
+            val syncStripReserve = with(density) { 48.dp.toPx() }
+            val proseBudget = (constraints.maxHeight.toFloat() - syncStripReserve).coerceAtLeast(1f)
+            var count = layout.getLineForVerticalPosition(proseBudget) + 1
+            while (count > 1 && layout.getLineBottom(count - 1) > proseBudget) {
+                count--
+            }
+            count.coerceIn(1, layout.lineCount)
+        } else {
+            VisibleLines
+        }
+        val followLine = if (fillAvailableHeight && constraints.hasBoundedHeight) {
+            (visibleLines / 2).coerceAtLeast(0)
+        } else {
+            FollowLine
         }
         val word = passage.word
         val path = remember(layout, word) {
             word?.let { layout.getPathForRange(it.start, it.endExclusive) }
         }
         val activeLine = word?.let { layout.getLineForOffset(it.start) } ?: 0
-        val lastFirst = maxOf(0, layout.lineCount - VisibleLines)
-        val first = (activeLine - FollowLine).coerceIn(0, lastFirst)
-        val viewportHeight = layout.getLineBottom(minOf(VisibleLines, layout.lineCount) - 1)
+        val lastFirst = maxOf(0, layout.lineCount - visibleLines)
+        val first = (activeLine - followLine).coerceIn(0, lastFirst)
+        val viewportHeight = layout.getLineBottom(minOf(visibleLines, layout.lineCount) - 1)
         val maxOffset = layout.getLineBottom(layout.lineCount - 1) - viewportHeight
         fun topForFirstLine(line: Int) = if (line == lastFirst) maxOffset else layout.getLineTop(line)
         val target = topForFirstLine(first)
@@ -135,19 +166,19 @@ internal fun PassageWindow(
         val tappedOffset = syncing?.tappedOffset
         val syncTarget = if (tappedOffset != null && seekPending) {
             val wordStart = word?.takeIf { tappedOffset in it.start until it.endExclusive }?.start ?: tappedOffset
-            val tappedFirst = (layout.getLineForOffset(wordStart) - FollowLine).coerceIn(0, lastFirst)
+            val tappedFirst = (layout.getLineForOffset(wordStart) - followLine).coerceIn(0, lastFirst)
             topForFirstLine(tappedFirst)
         } else target
         val liveTarget by rememberUpdatedState(syncTarget)
         val height = with(LocalDensity.current) { viewportHeight.toDp() }
-        var offset by remember(layout) {
+        var offset by remember(layout, visibleLines) {
             val initial = manualAnchor?.let {
                 layout.getLineTop(layout.getLineForOffset(it.coerceIn(0, passage.text.length)))
                     .coerceIn(0f, maxOffset)
             } ?: target
             mutableFloatStateOf(initial)
         }
-        var previous by remember(layout) { mutableIntStateOf(first) }
+        var previous by remember(layout, visibleLines) { mutableIntStateOf(first) }
         val scope = rememberCoroutineScope()
         val scroll = rememberScrollableState { delta ->
             val next = (offset - delta).coerceIn(0f, maxOffset)
@@ -186,7 +217,7 @@ internal fun PassageWindow(
             if (seekPending) snapshotFlow { seekPending }.first { !it }
             if (mode == request) mode = FollowMode.Following
         }
-        Column {
+        val canvas = @Composable {
             Canvas(
                 Modifier.fillMaxWidth().height(height)
                     .semantics {
@@ -199,7 +230,7 @@ internal fun PassageWindow(
                         )
                     }
                     .testTag("chapter-passage")
-                    .pointerInput(layout) {
+                    .pointerInput(layout, visibleLines) {
                         detectPassageTaps { tap ->
                             syncToAudio(layout.getOffsetForPosition(tap + Offset(0f, offset)))
                         }
@@ -213,8 +244,23 @@ internal fun PassageWindow(
                     }
                 }
             }
-            if (mode == FollowMode.Manual) {
-                TextButton(onClick = { syncToAudio(null) }) { Text("sync to audio") }
+        }
+        if (fillAvailableHeight) {
+            Box(Modifier.fillMaxSize()) {
+                canvas()
+                if (mode == FollowMode.Manual) {
+                    TextButton(
+                        onClick = { syncToAudio(null) },
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = 4.dp),
+                    ) { Text("sync to audio") }
+                }
+            }
+        } else {
+            Column {
+                canvas()
+                if (mode == FollowMode.Manual) {
+                    TextButton(onClick = { syncToAudio(null) }) { Text("sync to audio") }
+                }
             }
         }
     }

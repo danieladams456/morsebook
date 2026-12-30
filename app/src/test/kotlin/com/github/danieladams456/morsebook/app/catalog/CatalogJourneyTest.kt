@@ -156,7 +156,7 @@ class CatalogJourneyTest {
         waitFor("Two")
         ui.onNodeWithText("Two").performClick()
         waitFor("Down the rabbit hole.")
-        ui.onNodeWithText("Play").assertExists()
+        ui.onNodeWithContentDescription("Play").assertExists()
         assertEquals("se-alice", app.library.books.value.single().id)
     }
 
@@ -572,7 +572,7 @@ class CatalogJourneyTest {
         waitFor { cleared.get() == 1 }
         ui.onNodeWithText("Chapter I").performClick()
         waitFor("Down the rabbit hole.")
-        ui.onNodeWithText("Play").assertExists()
+        ui.onNodeWithContentDescription("Play").assertExists()
         ui.onNodeWithContentDescription("Back").performClick()
         ui.onNodeWithText("Delete book").performClick()
         ui.onNodeWithText("Cancel").performClick()

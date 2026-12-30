@@ -65,7 +65,7 @@ class BackgroundMediaTest {
             }
             ui.onNodeWithText("The Call of the Wild").performClick()
             ui.onNodeWithText(title).performClick()
-            ui.onNodeWithText("Play").performClick()
+            ui.onNodeWithContentDescription("Play").performClick()
             ui.waitUntil(10000) { playback.state.value.phase == Phase.Playing }
             val initial = playback.state.value.bookmarks.getValue(key)
             shell("input keyevent KEYCODE_HOME")
@@ -97,7 +97,7 @@ class BackgroundMediaTest {
             assertFalse(hasFocus(idle))
             shell("cmd statusbar collapse")
             shell("am start -W -n ${app.packageName}/${MainActivity::class.java.name}")
-            ui.onNodeWithText("Play").assertIsDisplayed()
+            ui.onNodeWithContentDescription("Play").assertIsDisplayed()
             ui.onNodeWithText(title).assertIsDisplayed()
             shell("cmd statusbar expand-notifications")
             mediaButton("Play")
@@ -106,7 +106,7 @@ class BackgroundMediaTest {
             assertEquals(saved, playback.state.value.bookmarks.getValue(key))
             ui.waitUntil(10000) { playback.state.value.audibleWord!! > saved }
             shell("cmd statusbar collapse")
-            ui.onNodeWithText("Pause").assertIsDisplayed()
+            ui.onNodeWithContentDescription("Pause").assertIsDisplayed()
 
             val beforeLoss = playback.state.value.audibleWord!!
             assertEquals(AudioManager.AUDIOFOCUS_REQUEST_GRANTED, manager.requestAudioFocus(other))
@@ -114,7 +114,7 @@ class BackgroundMediaTest {
             val interrupted = playback.state.value
             assertEquals(interrupted.audibleWord, interrupted.bookmarks[key])
             assertTrue(interrupted.audibleWord!! >= beforeLoss)
-            ui.onNodeWithText("Play").assertIsDisplayed()
+            ui.onNodeWithContentDescription("Play").assertIsDisplayed()
             manager.abandonAudioFocusRequest(other)
             SystemClock.sleep(500)
             val afterLoss = shell("dumpsys audio")

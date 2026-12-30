@@ -85,6 +85,60 @@ fun NowPlaying() {
 }
 
 @PreviewTest
+@Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
+@Composable
+fun NowPlayingWarmCoverPaused() {
+    NowPlayingBackdropPreview(phase = Phase.Paused, bitmap = warmCoverArt())
+}
+
+@PreviewTest
+@Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
+@Composable
+fun NowPlayingCoolCoverStarting() {
+    NowPlayingBackdropPreview(phase = Phase.Starting, bitmap = coolCoverArt())
+}
+
+@PreviewTest
+@Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
+@Composable
+fun NowPlayingCoverlessPlaying() {
+    NowPlayingBackdropPreview(phase = Phase.Playing, bitmap = null)
+}
+
+@Composable
+private fun NowPlayingBackdropPreview(phase: Phase, bitmap: Bitmap?) {
+    val book = books.first()
+    val chapter = book.chapters[1]
+    val state = history.copy(selected = second, phase = phase)
+    val controls = remember(state) { previewControls(state) }
+    MorsebookTheme {
+        NowPlayingScreen(
+            book = book,
+            chapter = chapter,
+            playbackState = state,
+            playback = controls,
+            anchor = null,
+            onBack = {},
+            coverBitmapOverride = bitmap,
+        )
+    }
+}
+
+private fun warmCoverArt(): Bitmap = Bitmap.createBitmap(160, 240, Bitmap.Config.ARGB_8888).also { bmp ->
+    val canvas = Canvas(bmp)
+    val paint = Paint()
+    paint.color = AndroidColor.rgb(122, 74, 42); canvas.drawRect(0f, 0f, 160f, 140f, paint)
+    paint.color = AndroidColor.rgb(66, 44, 30); canvas.drawRect(0f, 140f, 160f, 240f, paint)
+}
+
+private fun coolCoverArt(): Bitmap = Bitmap.createBitmap(160, 240, Bitmap.Config.ARGB_8888).also { bmp ->
+    val canvas = Canvas(bmp)
+    val paint = Paint()
+    paint.color = AndroidColor.rgb(20, 74, 118); canvas.drawRect(0f, 0f, 160f, 150f, paint)
+    paint.color = AndroidColor.rgb(16, 40, 68); canvas.drawRect(0f, 150f, 160f, 240f, paint)
+}
+
+@PreviewTest
 @Preview(widthDp = 400, heightDp = 500, locale = "en-US")
 @Composable
 fun ManuallyScrolledPassage() {
@@ -185,21 +239,21 @@ private fun previewCoverSamples(): List<PreviewCoverSample> {
 
 @Composable
 private fun Screen(playback: PlaybackState) {
-    val controls = remember(playback) {
-        object : PlaybackControls {
-            override val state = MutableStateFlow(playback)
-            override suspend fun preview(chapter: ChapterKey, offset: Int) = passage
-            override fun select(chapter: ChapterKey) = Unit
-            override fun requestPlay(chapter: ChapterKey) = Unit
-            override fun pause() = Unit
-            override fun next(source: ChapterKey) = Unit
-            override fun seek(chapter: ChapterKey, sourceOffset: Int) = 0L
-            override fun seekBy(offset: Duration) = Unit
-            override fun restart() = Unit
-            override fun adjustSettings(wpmDelta: Int, toneDelta: Int) = Unit
-            override fun setTextMode(mode: PlaybackTextMode) = Unit
-            override fun setRead(chapter: ChapterKey, read: Boolean) = Unit
-        }
-    }
+    val controls = remember(playback) { previewControls(playback) }
     MorsebookTheme { LibraryBrowser(books, controls) }
+}
+
+private fun previewControls(playback: PlaybackState) = object : PlaybackControls {
+    override val state = MutableStateFlow(playback)
+    override suspend fun preview(chapter: ChapterKey, offset: Int) = passage
+    override fun select(chapter: ChapterKey) = Unit
+    override fun requestPlay(chapter: ChapterKey) = Unit
+    override fun pause() = Unit
+    override fun next(source: ChapterKey) = Unit
+    override fun seek(chapter: ChapterKey, sourceOffset: Int) = 0L
+    override fun seekBy(offset: Duration) = Unit
+    override fun restart() = Unit
+    override fun adjustSettings(wpmDelta: Int, toneDelta: Int) = Unit
+    override fun setTextMode(mode: PlaybackTextMode) = Unit
+    override fun setRead(chapter: ChapterKey, read: Boolean) = Unit
 }

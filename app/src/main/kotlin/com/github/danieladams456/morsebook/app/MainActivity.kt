@@ -35,8 +35,6 @@ import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDe
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
-import com.github.danieladams456.morsebook.TONE_HZ_RANGE
-import com.github.danieladams456.morsebook.WPM_RANGE
 import com.github.danieladams456.morsebook.app.catalog.CatalogBrowser
 import com.github.danieladams456.morsebook.app.catalog.CatalogBrowserModel
 import com.github.danieladams456.morsebook.app.catalog.PendingCleanup
@@ -55,8 +53,6 @@ import com.github.danieladams456.morsebook.app.ui.MorsebookProgressIndicator
 import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-
-private const val TONE_STEP_HZ = 10
 
 class MainActivity : ComponentActivity() {
     private companion object {
@@ -374,113 +370,38 @@ internal fun LibraryBrowser(
                     } else {
                         null
                     }
-                    LibraryScreenScaffold(
-                        title = "Now Playing",
-                        historyUnavailable = playbackState.historyStatus == HistoryStatus.Unavailable,
-                        onBack = { popIfTop(route) },
-                    ) {
-                        Column(Modifier.verticalScroll(rememberScrollState())) {
-                            Text(chapter.title, style = MaterialTheme.typography.titleLarge)
-                            val key = ChapterKey(book.id, chapter.id)
-                            val anchor = entryViewport?.let { vp ->
-                                rememberSaveable(
-                                    key.book,
-                                    key.chapter,
-                                    vp,
-                                    saver = listSaver<MutableState<Int?>, String>(
-                                        save = { state ->
-                                            val offset = state.value ?: return@listSaver emptyList()
-                                            listOf(key.book, key.chapter, offset.toString())
-                                        },
-                                        restore = { saved ->
-                                            val restored = if (
-                                                saved.size == 3 && saved[0] == key.book && saved[1] == key.chapter
-                                            ) {
-                                                saved[2].toIntOrNull()
-                                            } else {
-                                                null
-                                            }
-                                            vp.anchorFor(key, initial = restored)
-                                        },
-                                    ),
-                                ) { vp.anchorFor(key) }
-                            }
-                            val progress = when {
-                                key in playbackState.readChapters -> 1f
-                                chapter.textLengthUtf16 > 0 -> playbackState.progress(key, chapter.textLengthUtf16) ?: 0f
-                                else -> 0f
-                            }
-                            MorsebookProgressIndicator(
-                                progress = { progress },
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                            )
-                            val selected = playbackState.selected == key
-                            val active = selected && playbackState.phase != Phase.Paused
-                            var passageReset by remember(key) { mutableIntStateOf(0) }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Button(onClick = {
-                                    if (active) playback.pause() else playback.requestPlay(key)
-                                }) { Text(if (active) "Pause" else "Play") }
-                                TextButton(enabled = selected, onClick = {
-                                    anchor?.value = null
-                                    passageReset++
-                                    playback.restart()
-                                }) { Text("Restart") }
-                                TextButton(
-                                    enabled = selected && playbackState.successor(book) != null,
-                                    onClick = { playback.next(key) },
-                                ) { Text("Next") }
-                            }
-                            if (selected) when (playbackState.startupError) {
-                                StartupError.FocusDenied -> Text(
-                                    "Audio focus unavailable. Please try again.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                                StartupError.PlaybackFailed -> Text(
-                                    "Couldn’t start playback. Please try again.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                                StartupError.CompletionSaveFailed -> Text(
-                                    "Couldn’t save chapter completion.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                                null -> Unit
-                            }
-                            if (playbackState.unsavedChapters.isNotEmpty()) {
-                                Text(
-                                    "Some reading progress couldn’t be saved.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                            val settings = playbackState.settings
-                            SettingControl(
-                                "CW speed",
-                                "${settings.wpm} WPM",
-                                settings.wpm > WPM_RANGE.first,
-                                settings.wpm < WPM_RANGE.last,
-                                { playback.adjustSettings(wpmDelta = -1) },
-                                { playback.adjustSettings(wpmDelta = 1) },
-                            )
-                            SettingControl(
-                                "Tone",
-                                "${settings.toneHz} Hz",
-                                settings.toneHz > TONE_HZ_RANGE.first,
-                                settings.toneHz < TONE_HZ_RANGE.last,
-                                { playback.adjustSettings(toneDelta = -TONE_STEP_HZ) },
-                                { playback.adjustSettings(toneDelta = TONE_STEP_HZ) },
-                            )
-                            if (selected) {
-                                Spacer(Modifier.height(8.dp))
-                                key(passageReset) {
-                                    ChapterTextPane(key, playbackState, playback, anchor)
-                                }
-                            }
-                        }
+                    val key = ChapterKey(book.id, chapter.id)
+                    val anchor = entryViewport?.let { vp ->
+                        rememberSaveable(
+                            key.book,
+                            key.chapter,
+                            vp,
+                            saver = listSaver<MutableState<Int?>, String>(
+                                save = { state ->
+                                    val offset = state.value ?: return@listSaver emptyList()
+                                    listOf(key.book, key.chapter, offset.toString())
+                                },
+                                restore = { saved ->
+                                    val restored = if (
+                                        saved.size == 3 && saved[0] == key.book && saved[1] == key.chapter
+                                    ) {
+                                        saved[2].toIntOrNull()
+                                    } else {
+                                        null
+                                    }
+                                    vp.anchorFor(key, initial = restored)
+                                },
+                            ),
+                        ) { vp.anchorFor(key) }
                     }
+                    NowPlayingScreen(
+                        book = book,
+                        chapter = chapter,
+                        playbackState = playbackState,
+                        playback = playback,
+                        anchor = anchor,
+                        onBack = { popIfTop(route) },
+                    )
                 }
 
                 entry<Route.Catalog> { route ->
@@ -682,32 +603,4 @@ private fun BrowseRow(
             onLongClickLabel = "Change reading status",
         ),
     )
-}
-
-@Composable
-private fun SettingControl(
-    label: String,
-    value: String,
-    canDecrease: Boolean,
-    canIncrease: Boolean,
-    decrease: () -> Unit,
-    increase: () -> Unit,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("$label $value", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        IconButton(onClick = decrease, enabled = canDecrease) {
-            Icon(
-                MorsebookIcons.Minus,
-                contentDescription = "Decrease $label",
-                tint = if (canDecrease) MaterialTheme.colorScheme.onSurface else MorsebookTheme.colors.mutedText,
-            )
-        }
-        IconButton(onClick = increase, enabled = canIncrease) {
-            Icon(
-                MorsebookIcons.Add,
-                contentDescription = "Increase $label",
-                tint = if (canIncrease) MaterialTheme.colorScheme.onSurface else MorsebookTheme.colors.mutedText,
-            )
-        }
-    }
 }
