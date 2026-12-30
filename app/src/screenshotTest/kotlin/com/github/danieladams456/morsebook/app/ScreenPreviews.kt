@@ -1,23 +1,39 @@
 package com.github.danieladams456.morsebook.app
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color as AndroidColor
+import android.graphics.Paint
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.android.tools.screenshot.PreviewTest
 import com.github.danieladams456.morsebook.app.data.Book
-import morsebook.v1.Chapter
-import morsebook.v1.Book as Metadata
 import com.github.danieladams456.morsebook.app.playback.*
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.github.danieladams456.morsebook.app.ui.BookCoverArt
+import com.github.danieladams456.morsebook.app.ui.CoverArtSize
+import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
 import kotlin.time.Duration
+import kotlinx.coroutines.flow.MutableStateFlow
+import morsebook.v1.Book as Metadata
+import morsebook.v1.Chapter
+import morsebook.v1.Source
+import morsebook.v1.SourceType
 
 @Preview(widthDp = 400, heightDp = 400, locale = "en-US")
 @Preview(widthDp = 400, heightDp = 500, locale = "en-US")
@@ -80,6 +96,91 @@ fun ManuallyScrolledPassage() {
             }
         }
     }
+}
+
+@PreviewTest
+@Preview(device = "spec:width=400dp,height=480dp,dpi=240", locale = "en-US")
+@Composable
+fun CoverArtThumbnails() {
+    val samples = remember { previewCoverSamples() }
+    MorsebookTheme {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text("Canvas (#0F131A) · Thumbnail 32×48", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                CoverSampleRow(samples, CoverArtSize.Thumbnail)
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow, MaterialTheme.shapes.medium)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Text("Card (#151B25) · Thumbnail 32×48", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    CoverSampleRow(samples, CoverArtSize.Thumbnail)
+                    Text("Card (#151B25) · Compact 48×72", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    CoverSampleRow(samples, CoverArtSize.Compact)
+                }
+            }
+        }
+    }
+}
+
+@PreviewTest
+@Preview(device = "spec:width=400dp,height=680dp,dpi=240", locale = "en-US")
+@Composable
+fun CoverArtHeroes() {
+    val samples = remember { previewCoverSamples() }
+    MorsebookTheme {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text("Hero 160×240 · Canvas (#0F131A)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                CoverSampleRow(samples.take(2), CoverArtSize.Hero)
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow, MaterialTheme.shapes.medium)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("Hero 160×240 · Card (#151B25)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    CoverSampleRow(samples.drop(2), CoverArtSize.Hero)
+                }
+            }
+        }
+    }
+}
+
+private data class PreviewCoverSample(val label: String, val book: Metadata, val bitmap: Bitmap?)
+
+@Composable
+private fun CoverSampleRow(samples: List<PreviewCoverSample>, size: CoverArtSize) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        samples.forEach { sample ->
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                BookCoverArt(book = sample.book, bitmap = sample.bitmap, size = size)
+                Text(sample.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+// Clean, low-entropy flat-band synthetic covers for #104 screenshot baselines.
+private fun previewCoverSamples(): List<PreviewCoverSample> {
+    fun meta(id: String, type: SourceType, ext: String) = Metadata.newBuilder()
+        .setId(id).setTitle(id).setSource(Source.newBuilder().setType(type).setExternalId(ext)).build()
+    fun art(top: Int, bottom: Int, accent: Int): Bitmap = Bitmap.createBitmap(160, 240, Bitmap.Config.ARGB_8888).also { bmp ->
+        val canvas = Canvas(bmp)
+        val paint = Paint()
+        paint.color = top; canvas.drawRect(0f, 0f, 160f, 144f, paint)
+        paint.color = bottom; canvas.drawRect(0f, 144f, 160f, 240f, paint)
+        paint.color = accent; canvas.drawRect(56f, 64f, 104f, 112f, paint)
+    }
+    return listOf(
+        PreviewCoverSample("SE Painting", meta("se-1", SourceType.STANDARD_EBOOKS, "a/b"), art(AndroidColor.rgb(24, 42, 68), AndroidColor.rgb(92, 68, 46), AndroidColor.rgb(238, 210, 154))),
+        PreviewCoverSample("Near-Black", meta("se-2", SourceType.STANDARD_EBOOKS, "a/c"), art(AndroidColor.rgb(10, 13, 18), AndroidColor.rgb(8, 10, 14), AndroidColor.rgb(20, 26, 36))),
+        PreviewCoverSample("PG Jacket", meta("pg-1", SourceType.PROJECT_GUTENBERG, "1342"), art(AndroidColor.rgb(238, 228, 207), AndroidColor.rgb(228, 216, 194), AndroidColor.rgb(138, 56, 48))),
+        PreviewCoverSample("Fallback", meta("pg-2", SourceType.PROJECT_GUTENBERG, "1300"), null),
+    )
 }
 
 @Composable

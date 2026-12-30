@@ -13,6 +13,7 @@ import com.github.danieladams456.morsebook.app.catalog.NetworkCoverFetcher
 import com.github.danieladams456.morsebook.app.catalog.createHttpClient
 import com.github.danieladams456.morsebook.app.data.ReadingDatabase
 import com.github.danieladams456.morsebook.app.data.loadReading
+import com.github.danieladams456.morsebook.app.ui.CoverBitmapCache
 
 open class MorseApplication : Application() {
     internal val reading by lazy { Room.databaseBuilder(this, ReadingDatabase::class.java, "reading.db").build().reading() }
@@ -28,9 +29,26 @@ open class MorseApplication : Application() {
         CoverLoader(coverCache, if (coverFetcherDisabled) null else createCoverFetcher())
     }
     internal val covers by lazy { CoverRepository(coverLoader, { coordinator }) }
+    private val coverBitmapsLazy = lazy { CoverBitmapCache() }
+    internal val coverBitmaps: CoverBitmapCache get() = coverBitmapsLazy.value
 
     internal fun disableCoverFetcher() {
         coverFetcherDisabled = true
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (coverBitmapsLazy.isInitialized()) {
+            coverBitmaps.onTrimMemory(level)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onLowMemory() {
+        super.onLowMemory()
+        if (coverBitmapsLazy.isInitialized()) {
+            coverBitmaps.evictAll()
+        }
     }
 
     open fun createCoverFetcher(): CoverFetcher? = NetworkCoverFetcher(httpClient)
