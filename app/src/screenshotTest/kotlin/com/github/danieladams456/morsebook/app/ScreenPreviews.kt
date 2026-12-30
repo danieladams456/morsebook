@@ -106,6 +106,89 @@ fun NowPlayingCoverlessPlaying() {
 }
 
 @PreviewTest
+@Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
+@Composable
+fun NowPlayingCompletedMode() {
+    val completedText = "No unusual circumstance it was for Oldring and some of his men to visit Cottonwoods in the broad light of day. Moreover, to Venters the presence of the masked rider was unmistakable."
+    val maskedStart = completedText.indexOf("masked")
+    val completedPassage = ChapterPassage(
+        chapter = second,
+        text = completedText,
+        word = WordRange(completedText.indexOf("rider"), completedText.indexOf("rider") + 5),
+        completedWord = WordRange(maskedStart, maskedStart + 6),
+    )
+    NowPlayingModePreview(
+        phase = Phase.Playing,
+        textMode = PlaybackTextMode.CompletedWords,
+        bitmap = warmCoverArt(),
+        overridePassage = completedPassage,
+    )
+}
+
+@PreviewTest
+@Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
+@Composable
+fun NowPlayingCompletedModeEmptyPaused() {
+    NowPlayingModePreview(
+        phase = Phase.Paused,
+        textMode = PlaybackTextMode.CompletedWords,
+        bitmap = warmCoverArt(),
+        overridePassage = ChapterPassage(second, excerpt, WordRange(0, WrappedWord.length), completedWord = null),
+    )
+}
+
+@PreviewTest
+@Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
+@Composable
+fun NowPlayingHiddenModeRealCover() {
+    NowPlayingModePreview(
+        phase = Phase.Playing,
+        textMode = PlaybackTextMode.Hidden,
+        bitmap = coolCoverArt(),
+    )
+}
+
+@PreviewTest
+@Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
+@Composable
+fun NowPlayingHiddenModeProceduralCover() {
+    NowPlayingModePreview(
+        phase = Phase.Paused,
+        textMode = PlaybackTextMode.Hidden,
+        bitmap = null,
+    )
+}
+
+@Composable
+private fun NowPlayingModePreview(
+    phase: Phase,
+    textMode: PlaybackTextMode,
+    bitmap: Bitmap?,
+    overridePassage: ChapterPassage = passage,
+) {
+    val book = books.first()
+    val chapter = book.chapters[1]
+    val state = history.copy(
+        selected = second,
+        phase = phase,
+        textMode = textMode,
+        passage = overridePassage,
+    )
+    val controls = remember(state) { previewControls(state) }
+    MorsebookTheme {
+        NowPlayingScreen(
+            book = book,
+            chapter = chapter,
+            playbackState = state,
+            playback = controls,
+            anchor = null,
+            onBack = {},
+            coverBitmapOverride = bitmap,
+        )
+    }
+}
+
+@PreviewTest
 @Preview(device = "spec:width=400dp,height=320dp,dpi=240", locale = "en-US")
 @Composable
 fun PlaybackSettingsDrawer() {

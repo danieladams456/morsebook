@@ -125,6 +125,7 @@ class DesignSystemTest {
     @Test fun allCustomIconsUse24DpViewportAndNonEmptyVectors() {
         val icons = listOf(
             MorsebookIcons.Back,
+            MorsebookIcons.ArrowDown,
             MorsebookIcons.Add,
             MorsebookIcons.Minus,
             MorsebookIcons.MoreVert,

@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -49,6 +50,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,6 +60,7 @@ import com.github.danieladams456.morsebook.app.playback.HistoryStatus
 import com.github.danieladams456.morsebook.app.playback.Phase
 import com.github.danieladams456.morsebook.app.playback.PlaybackControls
 import com.github.danieladams456.morsebook.app.playback.PlaybackState
+import com.github.danieladams456.morsebook.app.playback.PlaybackTextMode
 import com.github.danieladams456.morsebook.app.playback.StartupError
 import com.github.danieladams456.morsebook.app.playback.bookProgressPercent
 import com.github.danieladams456.morsebook.app.playback.chapterProgressFraction
@@ -100,10 +103,22 @@ internal fun NowPlayingScreen(
     val selected = playbackState.selected == key
     val isPlaying = selected && playbackState.phase == Phase.Playing
     val active = selected && playbackState.phase != Phase.Paused
+    val isHiddenMode = playbackState.textMode == PlaybackTextMode.Hidden
     var showSettingsSheet by remember { mutableStateOf(false) }
 
-    val coverBitmap = coverBitmapOverride
-        ?: rememberCoverArtBitmap(book.metadata, book.coverFile, book, CoverArtSize.Compact)
+    val requestedCoverSize = if (isHiddenMode) CoverArtSize.Hero else CoverArtSize.Compact
+    val coverBitmap = if (coverBitmapOverride != null) {
+        coverBitmapOverride
+    } else {
+        val decoded = rememberCoverArtBitmap(book.metadata, book.coverFile, book, requestedCoverSize)
+        // Retain the active book's previously decoded bitmap while switching Compact <-> Hero sizes
+        // so toggling Full/Completed/Hidden never flashes a procedural fallback cover or tint.
+        var retained by remember(book.id, book.coverFile?.absolutePath, book.metadata.coverArt.thumbnailWebp) {
+            mutableStateOf(decoded)
+        }
+        if (decoded != null) retained = decoded
+        (decoded ?: retained)?.takeUnless { it.isRecycled }
+    }
     val backdropTint = rememberCoverTint(book.metadata, coverBitmap)
     val coverScale by animateFloatAsState(
         targetValue = if (isPlaying) COVER_SCALE_PLAYING else COVER_SCALE_PAUSED,
@@ -169,34 +184,48 @@ internal fun NowPlayingScreen(
                             )
                         }
 
-                        NowPlayingCompactHeader(
-                            book = book,
-                            chapter = chapter,
-                            coverBitmap = coverBitmap,
-                            coverScale = coverScale,
-                            modifier = Modifier.padding(bottom = 14.dp),
-                        )
-
-                        if (compactViewport) {
-                            if (selected) {
-                                ChapterTextPane(
-                                    chapter = key,
-                                    state = playbackState,
-                                    playback = playback,
-                                    retainedAnchor = anchor,
-                                    fillAvailableHeight = false,
-                                )
-                            }
+                        if (isHiddenMode) {
+                            NowPlayingHiddenCoverFocus(
+                                book = book,
+                                chapter = chapter,
+                                coverBitmap = coverBitmap,
+                                coverScale = coverScale,
+                                modifier = if (compactViewport) {
+                                    Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                                } else {
+                                    Modifier.weight(1f).fillMaxWidth()
+                                },
+                            )
                         } else {
-                            Box(Modifier.weight(1f).fillMaxWidth()) {
+                            NowPlayingCompactHeader(
+                                book = book,
+                                chapter = chapter,
+                                coverBitmap = coverBitmap,
+                                coverScale = coverScale,
+                                modifier = Modifier.padding(bottom = 14.dp),
+                            )
+
+                            if (compactViewport) {
                                 if (selected) {
                                     ChapterTextPane(
                                         chapter = key,
                                         state = playbackState,
                                         playback = playback,
                                         retainedAnchor = anchor,
-                                        fillAvailableHeight = true,
+                                        fillAvailableHeight = false,
                                     )
+                                }
+                            } else {
+                                Box(Modifier.weight(1f).fillMaxWidth()) {
+                                    if (selected) {
+                                        ChapterTextPane(
+                                            chapter = key,
+                                            state = playbackState,
+                                            playback = playback,
+                                            retainedAnchor = anchor,
+                                            fillAvailableHeight = true,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -295,6 +324,132 @@ internal fun NowPlayingCompactHeader(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun NowPlayingHiddenCoverFocus(
+    book: Book,
+    chapter: Chapter,
+    coverBitmap: Bitmap?,
+    coverScale: Float,
+    modifier: Modifier = Modifier,
+) {
+    val minCoverHeight = 64.dp
+    val minCoverSize = remember { CoverArtSize(width = minCoverHeight / 1.5f) }
+    val textContent: @Composable () -> Unit = {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = book.title,
+                style = MaterialTheme.typography.headlineLarge.copy(fontSize = 22.sp, lineHeight = 28.sp),
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = chapter.title,
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 21.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (book.compactAuthors.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = book.compactAuthors,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MorsebookTheme.colors.mutedText,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+    val coverContent: @Composable (CoverArtSize) -> Unit = { coverSize ->
+        BookCoverArt(
+            book = book.metadata,
+            bitmap = coverBitmap,
+            size = coverSize,
+            modifier = Modifier
+                .testTag(NOW_PLAYING_COVER_TEST_TAG)
+                .graphicsLayer {
+                    scaleX = coverScale
+                    scaleY = coverScale
+                },
+        )
+    }
+
+    val scrollState = rememberScrollState()
+    BoxWithConstraints(modifier = modifier) {
+        val viewportHeight = if (constraints.hasBoundedHeight) maxHeight else null
+        SubcomposeLayout(
+            modifier = if (viewportHeight != null) {
+                Modifier.fillMaxSize().verticalScroll(scrollState)
+            } else {
+                Modifier.fillMaxWidth()
+            },
+        ) { layoutConstraints ->
+            val looseConstraints = layoutConstraints.copy(
+                minWidth = 0,
+                minHeight = 0,
+                maxHeight = androidx.compose.ui.unit.Constraints.Infinity,
+            )
+            val textPlaceables = subcompose("text", textContent).map { it.measure(looseConstraints) }
+            val textHeightPx = textPlaceables.sumOf { it.height }
+            val viewportHeightPx = viewportHeight?.roundToPx()
+            val compactSpacing = viewportHeightPx != null && viewportHeightPx < 260.dp.roundToPx()
+            val spacerHeightPx = (if (compactSpacing) 10.dp else 20.dp).roundToPx()
+
+            val maxWidthDp = if (layoutConstraints.hasBoundedWidth) layoutConstraints.maxWidth.toDp() else CoverArtSize.Hero.width
+            val availableCoverHeightDp = if (viewportHeightPx != null) {
+                (viewportHeightPx - textHeightPx - spacerHeightPx).toDp()
+                    .coerceIn(minCoverHeight, CoverArtSize.Hero.height)
+            } else {
+                CoverArtSize.Hero.height
+            }
+            val coverWidthDp = (availableCoverHeightDp / 1.5f)
+                .coerceAtMost(CoverArtSize.Hero.width)
+                .coerceAtMost(maxWidthDp)
+                .coerceAtLeast(minCoverSize.width)
+            val coverSize = if (coverWidthDp >= CoverArtSize.Hero.width) {
+                CoverArtSize.Hero
+            } else {
+                CoverArtSize(width = coverWidthDp)
+            }
+
+            val coverPlaceables = subcompose("cover") { coverContent(coverSize) }.map { it.measure(looseConstraints) }
+            val coverHeightPx = coverPlaceables.maxOfOrNull { it.height } ?: 0
+            val totalHeightPx = coverHeightPx + spacerHeightPx + textHeightPx
+            val layoutWidth = if (layoutConstraints.hasBoundedWidth) {
+                layoutConstraints.maxWidth
+            } else {
+                maxOf(
+                    coverPlaceables.maxOfOrNull { it.width } ?: 0,
+                    textPlaceables.maxOfOrNull { it.width } ?: 0,
+                )
+            }
+            val layoutHeight = if (viewportHeightPx != null) maxOf(viewportHeightPx, totalHeightPx) else totalHeightPx
+            val startY = ((layoutHeight - totalHeightPx) / 2).coerceAtLeast(0)
+
+            layout(layoutWidth, layoutHeight) {
+                var y = startY
+                coverPlaceables.forEach { placeable ->
+                    placeable.placeRelative((layoutWidth - placeable.width) / 2, y)
+                }
+                y += coverHeightPx + spacerHeightPx
+                textPlaceables.forEach { placeable ->
+                    placeable.placeRelative((layoutWidth - placeable.width) / 2, y)
+                    y += placeable.height
+                }
             }
         }
     }
