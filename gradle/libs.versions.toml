@@ -12,6 +12,7 @@ kotlinx-coroutines = "1.11.0"
 lifecycle = "2.11.1"
 navigation3 = "1.2.2"
 okhttp = "5.5.1"
+palette = "1.1.0"
 protobuf = "4.37.1"
 jdk = "25"
 robolectric = "4.18.1"
@@ -27,6 +28,7 @@ androidx-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-
 androidx-lifecycle-viewmodel-navigation3 = { module = "androidx.lifecycle:lifecycle-viewmodel-navigation3", version.ref = "lifecycle" }
 androidx-navigation3-runtime = { module = "androidx.navigation3:navigation3-runtime", version.ref = "navigation3" }
 androidx-navigation3-ui = { module = "androidx.navigation3:navigation3-ui", version.ref = "navigation3" }
+androidx-palette = { module = "androidx.palette:palette", version.ref = "palette" }
 androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
 androidx-compose-material3 = { module = "androidx.compose.material3:material3" }
 androidx-compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
