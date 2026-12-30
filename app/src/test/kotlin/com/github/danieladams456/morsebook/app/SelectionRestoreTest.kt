@@ -11,6 +11,7 @@ import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsPropertiesAndroid
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -605,5 +606,54 @@ class SelectionRestoreTest {
         ui.onNodeWithContentDescription("Increase CW speed").performClick()
         ui.onNodeWithContentDescription("Decrease Tone").performClick()
         assertEquals(listOf("select 5", "adjust 1 0", "adjust 0 -10"), commands)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun chapterPassageExposesResourceIdAndRelativeTapsSeekWithinBounds() {
+        val chapter = ChapterKey("a", "1")
+        val source = (1..120).joinToString("\n") { "Line $it of the chapter passage." } +
+            "\n\nFrom the depths there rose a long drawn rumbling roar. The outlet to Deception Pass closed forever.\n\n"
+        val stream = MorsePcmStream.open(StreamOptions(source, 48_000))
+        val sought = mutableListOf<Int>()
+        val initial = PlaybackState(selected = chapter, phase = Phase.Paused, passage = ChapterPassage(chapter, source, WordRange(0, 4)))
+        lateinit var stateFlow: MutableStateFlow<PlaybackState>
+        val controls = restoredControls(
+            initial,
+            onSeek = { key, offset ->
+                assertEquals(chapter, key)
+                sought += offset
+                val word = checkNotNull(stream.wordAt(offset))
+                val current = stateFlow.value
+                stateFlow.value = current.copy(
+                    bookmarks = current.bookmarks + (chapter to word.start),
+                    passage = ChapterPassage(chapter, source, WordRange(word.start, word.endExclusive)),
+                    completedSeekId = current.completedSeekId + 1,
+                )
+            },
+        )
+        stateFlow = controls.state
+        ui.setContent {
+            val state = controls.state.collectAsState().value
+            ChapterTextPane(chapter, state, controls)
+        }
+        val pane = ui.onNodeWithTag("chapter-passage")
+        val node = pane.fetchSemanticsNode()
+        assertEquals(true, node.config[SemanticsPropertiesAndroid.TestTagsAsResourceId])
+
+        pane.performTouchInput { swipeUp(durationMillis = 450) }
+        ui.onNodeWithText("sync to audio").assertIsDisplayed()
+        pane.performTouchInput { click(Offset(width * 0.50f, height * 0.55f)) }
+        ui.onNodeWithText("sync to audio").assertDoesNotExist()
+        val middleWord = checkNotNull(stream.wordAt(sought.last()))
+        val middleVisible = pane.fetchSemanticsNode().config[SemanticsProperties.Text].single().text
+        assertTrue(source.substring(middleWord.start, middleWord.endExclusive) in middleVisible)
+
+        repeat(10) { pane.performTouchInput { swipeUp() } }
+        ui.onNodeWithText("sync to audio").assertIsDisplayed()
+        pane.performTouchInput { click(Offset(width * 0.90f, height * 0.95f)) }
+        ui.onNodeWithText("sync to audio").assertDoesNotExist()
+        val tailWord = checkNotNull(stream.wordAt(sought.last()))
+        assertEquals("forever", source.substring(tailWord.start, tailWord.endExclusive))
     }
 }

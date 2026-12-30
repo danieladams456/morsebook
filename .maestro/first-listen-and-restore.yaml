@@ -13,22 +13,26 @@ appId: com.github.danieladams456.morsebook
 - tapOn: Chapter II. The Law of Club and Fang
 - tapOn: Pause
 - assertVisible: Play
+- assertVisible:
+    id: chapter-passage
 - assertNotVisible: "(?s).*Thirty or forty huskies.*"
 - repeat:
-    times: 6
+    times: 12
     while:
       notVisible: "(?s).*Thirty or forty huskies.*"
     commands:
       - swipe:
-          start: 540, 1844
-          end: 540, 1019
-          duration: 450
+          from:
+            id: chapter-passage
+            point: "50%, 15%"
+          direction: UP
+          duration: 900
 - extendedWaitUntil:
     visible: "(?s).*Thirty or forty huskies.*"
     timeout: 5000
-# Tap inside "huskies" on the pinned Pixel 6 viewport.
 - tapOn:
-    point: 410, 1555
+    id: chapter-passage
+    point: "50%, 55%"
 - extendedWaitUntil:
     notVisible: sync to audio
     timeout: 5000
