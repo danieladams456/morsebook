@@ -23,7 +23,7 @@ RISKS = {
 
 
 def edition(book, translated=False):
-    identifier = book.id if book.id.startswith("pg-") else catalog.normalize_slug(book.source.external_id, allow_url=True)
+    identifier = book.id if book.id.startswith("pg-") else book.source.external_id
     title = full_title(book)
     subjects = " ".join(book.subjects)
     title_key = fold(title)
@@ -46,7 +46,7 @@ def pg_translations(csv_path):
 
 def standard_ebooks(data):
     for book in catalog.snapshot_books(data / catalog.SNAPSHOT):
-        slug = catalog.normalize_slug(book.source.external_id, allow_url=True)
+        slug = book.source.external_id
         raw = (data / "opf" / (slug.replace("/", "_") + ".opf")).read_bytes()
         if catalog.parse_book(slug, raw) != book:
             raise ValueError(f"OPF disagrees with snapshot for {slug}")

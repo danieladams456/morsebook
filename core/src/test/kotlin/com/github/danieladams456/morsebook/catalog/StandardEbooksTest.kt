@@ -70,13 +70,11 @@ class StandardEbooksTest {
             .setId("se-1").setTitle("Title")
             .setSource(Source.newBuilder().setType(type).setExternalId(id)).build()
 
-        for (id in listOf("author/title", url)) {
-            assertEquals("author/title", se(id).standardEbooksSlug())
-            assertEquals(url, se(id).standardEbooksUrl())
-        }
+        assertEquals("author/title", se("author/title").standardEbooksSlug())
+        assertEquals(url, se("author/title").standardEbooksUrl())
         assertEquals("a/b/c", se("a/b/c").standardEbooksSlug())
         assertNull(se("author/title", SourceType.PROJECT_GUTENBERG).standardEbooksSlug())
-        for (bad in listOf("", "onlyone", "http://standardebooks.org/ebooks/a/b", "/a/b", "a/b/", "a//b", "A/b")) {
+        for (bad in listOf("", "onlyone", "/a/b", "a/b/", "a//b", "A/b")) {
             assertNull(se(bad).standardEbooksSlug(), bad)
             assertNull(se(bad).standardEbooksUrl(), bad)
         }

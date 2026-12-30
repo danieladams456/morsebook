@@ -32,13 +32,6 @@ DATA = Path(__file__).resolve().parent / "data"
 SNAPSHOT = "standardebooks.pb"
 
 
-def normalize_slug(value, *, allow_url=False):
-    slug = value.removeprefix(BASE) if allow_url else value
-    if not SLUG.fullmatch(slug):
-        raise ValueError(f"Invalid Standard Ebooks slug: {value}")
-    return slug
-
-
 def listing(xml):
     locations = [node.text for node in ET.fromstring(xml).findall("{*}url/{*}loc")]
     urls = set(locations)
@@ -65,7 +58,8 @@ def edition_id(url):
 
 
 def parse_book(slug, xml):
-    slug = normalize_slug(slug)
+    if not SLUG.fullmatch(slug):
+        raise ValueError(f"Invalid Standard Ebooks slug: {slug}")
     package = ET.fromstring(xml)
     metadata = package.find("{http://www.idpf.org/2007/opf}metadata")
     if metadata is None:
@@ -157,10 +151,10 @@ def snapshot_books(path):
         book.DiscardUnknownFields()
         if book.ByteSize() != size or not book.HasField("has_cover"):
             raise ValueError(f"Invalid source fields or missing cover flag: {book.id}")
-        slug = book.source.external_id.removeprefix(BASE)
+        slug = book.source.external_id
         if (book.source.type != STANDARD_EBOOKS or not SLUG.fullmatch(slug)
                 or not book.title.strip() or book.id != edition_id(BASE + slug) or book.id in seen):
-            raise ValueError(f"Invalid or duplicate Standard Ebooks record: {book.source.external_id}")
+            raise ValueError(f"Invalid or duplicate Standard Ebooks record: {slug}")
         seen.add(book.id)
         yield book
     if not seen:
@@ -180,9 +174,9 @@ def refresh(data, offline=False, force=False, allow_removals=False, batch_size=2
     slugs = listing(xml)
     previous = {}
     if output.exists() and reuse_snapshot:
-        previous = {normalize_slug(b.source.external_id, allow_url=True): b for b in snapshot_books(output)}
+        previous = {b.source.external_id: b for b in snapshot_books(output)}
     elif output.exists():
-        previous = {normalize_slug(b.source.external_id, allow_url=True): b
+        previous = {b.source.external_id: b
                     for b in read_records(output) if b.source.type == STANDARD_EBOOKS}
     removed = previous.keys() - set(slugs)
     if removed:
@@ -211,12 +205,7 @@ def refresh(data, offline=False, force=False, allow_removals=False, batch_size=2
     books = []
     for slug in slugs:
         try:
-            book = retained.get(slug)
-            if book is not None:
-                book.source.external_id = slug
-            else:
-                book = parse_book(slug, cache(slug).read_bytes())
-            books.append(book)
+            books.append(retained.get(slug) or parse_book(slug, cache(slug).read_bytes()))
         except (ValueError, ET.ParseError) as exc:
             raise ValueError(f"Invalid cache file {cache(slug)}: {exc}") from exc
     if len({b.id for b in books}) != len(slugs):

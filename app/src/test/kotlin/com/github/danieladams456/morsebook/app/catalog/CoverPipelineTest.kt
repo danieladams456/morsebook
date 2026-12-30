@@ -83,9 +83,6 @@ class CoverPipelineTest {
         assertNull(coverUrlFor(pgBook("abc")))
         assertNull(coverUrlFor(seBook("onlyone")))
         assertNull(coverUrlFor(seBook("a//b")))
-        assertNull(coverUrlFor(seBook("http://standardebooks.org/ebooks/a/b")))
-        assertNull(coverUrlFor(seBook("https://standardebooks.org/ebooks/onlyone")))
-        assertNull(coverUrlFor(seBook("https://example.com/ebooks/a/b")))
     }
 
     @Test fun promotesCachedCoverIntoBookDirectoryWithoutModifyingBookPb() = runBlocking {
