@@ -14,6 +14,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -21,6 +23,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -190,10 +193,14 @@ class DesignSystemTest {
         ui.onNodeWithContentDescription("Back").assertIsDisplayed()
         ui.onNodeWithText("Chapter I. Into the Primitive").performClick()
         ui.onNodeWithTag(NOW_PLAYING_SCREEN_TEST_TAG).assertIsDisplayed()
+        ui.onNodeWithContentDescription("Back 15 seconds").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Play").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Playback settings").assertIsDisplayed().performClick()
         ui.onNodeWithContentDescription("Decrease CW speed").assertIsDisplayed()
         ui.onNodeWithContentDescription("Increase CW speed").assertIsDisplayed()
-        ui.onNodeWithContentDescription("Decrease Tone").assertIsDisplayed()
-        ui.onNodeWithContentDescription("Increase Tone").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Decrease Sidetone").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Increase Sidetone").assertIsDisplayed()
+        ui.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.Dismiss)).performSemanticsAction(SemanticsActions.Dismiss)
         ui.onNodeWithContentDescription("Back").performClick()
         ui.onNodeWithContentDescription("Back").performClick()
         ui.onNodeWithText("Library").assertIsDisplayed()

@@ -8,7 +8,7 @@ appId: com.github.danieladams456.morsebook
     timeout: 15000
 - tapOn: Chapter XXIII. The Fall of Balancing Rock
 - assertVisible: Play
-- assertVisible: CW speed 20 WPM
+- assertVisible: ".*20 WPM.*"
 - extendedWaitUntil:
     visible: "(?s).*Through tear blurred sight Jane Withersteen.*"
     timeout: 10000

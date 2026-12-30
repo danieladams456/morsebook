@@ -3,8 +3,8 @@ appId: com.github.danieladams456.morsebook
 - runFlow: subflows/open-fresh-library.yaml
 - tapOn: The Call of the Wild
 - tapOn: Chapter II. The Law of Club and Fang
-- assertVisible: CW speed 20 WPM
-- assertVisible: Tone 500 Hz
+- assertVisible: ".*20 WPM.*"
+- assertVisible: ".*500 Hz.*"
 - tapOn: Play
 - tapOn: Back
 - extendedWaitUntil:
@@ -14,24 +14,32 @@ appId: com.github.danieladams456.morsebook
     timeout: 10000
 - tapOn: Chapter II. The Law of Club and Fang
 - assertVisible: Pause
+- tapOn: Playback settings
+- assertVisible: Playback settings
 - tapOn: Increase CW speed
-- tapOn: Increase Tone
-- assertVisible: CW speed 21 WPM
-- assertVisible: Tone 510 Hz
+- tapOn: Increase Sidetone
+- assertVisible: 21 WPM
+- assertVisible: 510 Hz
+- back
+- assertVisible: ".*21 WPM.*"
+- assertVisible: ".*510 Hz.*"
 - assertVisible: Pause
 - tapOn: Pause
+- tapOn: Playback settings
 - tapOn: Increase CW speed
+- assertVisible: 22 WPM
+- back
 - assertVisible: Play
 - tapOn: Back
 - tapOn: Chapter V. The Toil of Trace and Trail
-- assertVisible: CW speed 22 WPM
-- assertVisible: Tone 510 Hz
+- assertVisible: ".*22 WPM.*"
+- assertVisible: ".*510 Hz.*"
 - assertVisible: Play
 - stopApp
 - launchApp
 - extendedWaitUntil:
     visible: Chapter II. The Law of Club and Fang
     timeout: 20000
-- assertVisible: CW speed 22 WPM
-- assertVisible: Tone 510 Hz
+- assertVisible: ".*22 WPM.*"
+- assertVisible: ".*510 Hz.*"
 - assertVisible: Play
