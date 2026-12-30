@@ -7,8 +7,8 @@ appId: com.github.danieladams456.morsebook
 - extendedWaitUntil:
     visible:
       text: Read
-      below: Chapter III. The Dominant Primordial Beast
-      above: Chapter IV. Who Has Won to Mastership
+      childOf:
+        id: chapter-row-03
     timeout: 10000
 - tapOn: Chapter II. The Law of Club and Fang
 - tapOn: Play
@@ -16,7 +16,8 @@ appId: com.github.danieladams456.morsebook
 - extendedWaitUntil:
     visible:
       text: Last played
-      rightOf: Chapter II. The Law of Club and Fang
+      childOf:
+        id: chapter-row-02
     timeout: 10000
 - tapOn: Chapter IV. Who Has Won to Mastership
 - assertVisible: Chapter IV. Who Has Won to Mastership
@@ -24,12 +25,13 @@ appId: com.github.danieladams456.morsebook
 - tapOn: Back
 - assertVisible:
     text: Last played
-    rightOf: Chapter II. The Law of Club and Fang
+    childOf:
+      id: chapter-row-02
 - longPressOn: Chapter III. The Dominant Primordial Beast
 - tapOn: Mark as unread
 - assertNotVisible:
     text: Read
-    below: Chapter III. The Dominant Primordial Beast
-    above: Chapter IV. Who Has Won to Mastership
+    childOf:
+      id: chapter-row-03
 - longPressOn: Chapter III. The Dominant Primordial Beast
 - assertVisible: Mark as read

@@ -24,6 +24,7 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -220,7 +221,8 @@ internal fun LibraryBrowser(
         LocalCoverBitmaps provides resolvedCoverBitmaps,
         LocalCoverFileResolver provides resolvedCoverFileResolver,
     ) {
-        NavDisplay(
+        Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
+            NavDisplay(
             backStack = backStack,
             onBack = handleBack,
             entryDecorators = entryDecorators,
@@ -280,17 +282,19 @@ internal fun LibraryBrowser(
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             }
                             items(books, key = { it.id }) { item ->
-                                BrowseRow(
-                                    item.title,
-                                    playbackState.lastPlayed?.book == item.id,
-                                    supportingText = item.compactAuthors.takeIf { it.isNotBlank() },
-                                    leadingContent = {
-                                        BookCoverArt(
-                                            book = item,
-                                            size = CoverArtSize.Thumbnail,
-                                        )
-                                    },
-                                ) { pushIfTop(Route.Library, Route.Book(item.id)) }
+                                Box(Modifier.testTag("book-row-${item.id}")) {
+                                    BrowseRow(
+                                        item.title,
+                                        playbackState.lastPlayed?.book == item.id,
+                                        supportingText = item.compactAuthors.takeIf { it.isNotBlank() },
+                                        leadingContent = {
+                                            BookCoverArt(
+                                                book = item,
+                                                size = CoverArtSize.Thumbnail,
+                                            )
+                                        },
+                                    ) { pushIfTop(Route.Library, Route.Book(item.id)) }
+                                }
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             }
                         }
@@ -329,7 +333,7 @@ internal fun LibraryBrowser(
                                 val id = ChapterKey(book.id, item.id)
                                 val read = id in playbackState.readChapters
                                 var menuOpen by remember(id) { mutableStateOf(false) }
-                                Box {
+                                Box(Modifier.testTag("chapter-row-${item.id}")) {
                                     BrowseRow(
                                         item.title,
                                         playbackState.lastPlayed == id,
@@ -434,6 +438,7 @@ internal fun LibraryBrowser(
                 }
             },
         )
+        }
     }
 }
 
@@ -447,7 +452,7 @@ private fun LibraryScreenScaffold(
     titleAction: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Scaffold(Modifier.semantics { testTagsAsResourceId = true }) { insets ->
+    Scaffold { insets ->
         Column(Modifier.padding(insets).fillMaxSize().padding(horizontal = 20.dp)) {
             if (onBack != null) Row(
                 Modifier.fillMaxWidth(),

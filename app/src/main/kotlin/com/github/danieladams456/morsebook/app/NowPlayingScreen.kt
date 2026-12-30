@@ -48,7 +48,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -134,7 +133,6 @@ internal fun NowPlayingScreen(
             .fillMaxSize()
             .testTag(NOW_PLAYING_SCREEN_TEST_TAG)
             .semantics {
-                testTagsAsResourceId = true
                 paneTitle = "Now Playing"
             },
     ) {

@@ -57,7 +57,8 @@ appId: com.github.danieladams456.morsebook
 - extendedWaitUntil:
     visible:
       text: Read
-      below: Chapter XXIII. The Fall of Balancing Rock
+      childOf:
+        id: chapter-row-23
     timeout: 10000
 - tapOn: Chapter XXIII. The Fall of Balancing Rock
 - extendedWaitUntil:
@@ -68,8 +69,10 @@ appId: com.github.danieladams456.morsebook
 - extendedWaitUntil:
     visible:
       text: Partially read
-      below: Chapter XXIII. The Fall of Balancing Rock
+      childOf:
+        id: chapter-row-23
     timeout: 10000
 - assertNotVisible:
     text: Read
-    below: Chapter XXIII. The Fall of Balancing Rock
+    childOf:
+      id: chapter-row-23
