@@ -368,7 +368,7 @@ class LocalLibraryTest {
         val first = library.addGutenberg(catalogBook(21, "First", "", "")) { "First." }
         val second = library.addGutenberg(catalogBook(22, "Second", "", "")) { "Second." }
         val downloading = CompletableDeferred<Unit>()
-        val releaseDownload = CountDownLatch(1)
+        val releaseDownload = CompletableDeferred<Unit>()
         val clearing = CompletableDeferred<Unit>()
         val releaseClear = CountDownLatch(1)
         val coordinator = LibraryCoordinator({ library }, { id ->
@@ -380,7 +380,7 @@ class LocalLibraryTest {
         val addition = async(Dispatchers.IO) {
             coordinator.addFirstAvailable(entry, GutenbergImporter {
                 downloading.complete(Unit)
-                check(releaseDownload.await(10, TimeUnit.SECONDS))
+                releaseDownload.await()
                 "New."
             })
         }
@@ -397,9 +397,38 @@ class LocalLibraryTest {
             assertTrue(library.books.value.isEmpty())
         } finally {
             releaseClear.countDown()
-            releaseDownload.countDown()
+            releaseDownload.complete(Unit)
         }
         assertEquals(entry.id, addition.await().id)
+    }
+
+    @Test fun cancellingCoordinatorAddCancelsInFlightImportAndLeavesLibraryClean() = runTest {
+        val library = LocalLibrary(temp.newFolder())
+        val coordinator = LibraryCoordinator(library, StandardTestDispatcher(testScheduler))
+        val started = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        val attempts = mutableListOf<String>()
+        val addition = async {
+            coordinator.addFirstAvailable(
+                standardEntry(),
+                BookImporter { book ->
+                    attempts += book.id
+                    started.complete(Unit)
+                    try {
+                        CompletableDeferred<ImportedBook>().await()
+                    } catch (e: CancellationException) {
+                        cancelled.complete(Unit)
+                        throw e
+                    }
+                },
+            )
+        }
+        started.await()
+        addition.cancel()
+        cancelled.await()
+        assertFailsWith<CancellationException> { addition.await() }
+        assertEquals(listOf("se-alice"), attempts)
+        assertTrue(library.books.value.isEmpty())
     }
 
     @Test fun downloadAllowsConcurrentDeletionAndRechecksInstallation() {
@@ -423,7 +452,7 @@ class LocalLibraryTest {
 }
 
 internal fun LocalLibrary.addGutenberg(entry: CatalogBook, download: (Int) -> String) =
-    add(entry, ProviderImporter(GutenbergImporter(download)))
+    add(entry, ProviderImporter(gutenberg = GutenbergImporter { download(it) }))
 
 internal fun LocalLibrary.add(
     entry: CatalogBook,
@@ -431,5 +460,6 @@ internal fun LocalLibrary.add(
     resetApproved: Boolean = false
 ): com.github.danieladams456.morsebook.app.data.Book {
     val repairing = prepare(entry.preferred) ?: return books.value.single { it.id == entry.id }
-    return commit(entry.preferred, importer.importBook(entry.metadata), repairing, resetApproved)
+    val imported = kotlinx.coroutines.runBlocking { importer.importBook(entry.metadata) }
+    return commit(entry.preferred, imported, repairing, resetApproved)
 }

@@ -1,32 +1,44 @@
 package com.github.danieladams456.morsebook.app.catalog
 
 import com.github.danieladams456.morsebook.catalog.InvalidEpub
-import org.xml.sax.SAXException
 import com.github.danieladams456.morsebook.catalog.readStandardEbook
 import com.github.danieladams456.morsebook.catalog.standardEbooksUrl
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
 import morsebook.v1.Book
+import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import org.xml.sax.SAXException
+
+internal const val MAX_STANDARD_EBOOKS_PAGE_BYTES = 1024 * 1024
+internal const val MAX_STANDARD_EBOOKS_EPUB_BYTES = 64 * 1024 * 1024
 
 internal class StandardEbooksImporter(
-    private val connect: (String) -> HttpURLConnection = { URL(it).openConnection() as HttpURLConnection }
+    internal val callFactory: Call.Factory,
 ) : BookImporter {
-    override fun importBook(book: Book): ImportedBook {
+    constructor(client: OkHttpClient) : this(
+        callFactory = client.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build(),
+    )
+
+    override suspend fun importBook(book: Book): ImportedBook {
         val url = requireNotNull(book.standardEbooksUrl())
-        val page = download(connection(url), 1024 * 1024) { it.readBytes().decodeToString() }
-        val prefix = URL(url).path + "/downloads/"
+        val parsed = requireNotNull(url.toHttpUrlOrNull())
+        val page = download(callFactory, url, MAX_STANDARD_EBOOKS_PAGE_BYTES) {
+            it.readBytes().decodeToString()
+        }
+        val prefix = parsed.encodedPath + "/downloads/"
         val path = Regex("""href="(${Regex.escape(prefix)}[a-z0-9_-]+[.]epub)"""")
             .find(page)?.groupValues?.get(1) ?: throw IOException("Compatible EPUB unavailable")
-        return fetch(url, path, true)
+        return fetch(url, path, allowRefresh = true)
     }
 
-    private fun connection(url: String) = connect(url).apply { instanceFollowRedirects = false }
-
-    private fun fetch(url: String, path: String, allowRefresh: Boolean): ImportedBook {
+    private suspend fun fetch(url: String, path: String, allowRefresh: Boolean): ImportedBook {
         // The site may return a short-lived meta refresh. Only follow it once on the same path.
         var refresh: String? = null
-        val edition = download(connection("https://standardebooks.org$path"), 64 * 1024 * 1024) {
+        val edition = download(callFactory, "https://standardebooks.org$path", MAX_STANDARD_EBOOKS_EPUB_BYTES) {
             val stream = it.buffered()
             stream.mark(2)
             val zip = stream.read() == 80 && stream.read() == 75
@@ -54,6 +66,6 @@ internal class StandardEbooksImporter(
             }
         }
         if (edition != null) return ImportedBook(edition.chapters, edition.revision)
-        return fetch(url, refresh ?: throw IOException("Missing EPUB"), false)
+        return fetch(url, refresh ?: throw IOException("Missing EPUB"), allowRefresh = false)
     }
 }

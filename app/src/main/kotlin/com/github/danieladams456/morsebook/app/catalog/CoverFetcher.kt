@@ -5,28 +5,20 @@ import android.graphics.BitmapFactory
 import android.os.Build
 import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URI
-import java.net.URL
-import java.util.Locale
-import java.util.Timer
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
-import kotlin.concurrent.schedule
+import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.ResponseBody
 
 internal const val MAX_COVER_WIRE_BYTES = 4 * 1024 * 1024
 internal const val COVER_CONNECT_TIMEOUT_MILLIS = 15_000
 internal const val COVER_READ_TIMEOUT_MILLIS = 30_000
 internal const val COVER_DEADLINE_MILLIS = 60_000L
-private const val MAX_COVER_REDIRECTS = 5
 
 internal const val MIN_COVER_WIDTH = 240
 internal const val MAX_COVER_WIDTH = 600
@@ -39,7 +31,6 @@ internal const val COVER_WEBP_QUALITY = 82
 
 private val ALLOWED_COVER_MIMES = setOf("image/jpeg", "image/png", "image/webp")
 private val ALLOWED_RESPONSE_CONTENT_TYPES = ALLOWED_COVER_MIMES + setOf("image/jpg", "application/octet-stream")
-private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
 
 sealed interface CoverFetchResult {
     class Bytes(val data: ByteArray) : CoverFetchResult
@@ -51,155 +42,84 @@ fun interface CoverFetcher {
     suspend fun fetch(url: String): CoverFetchResult
 }
 
-internal class NetworkCoverFetcher(
-    private val connect: (String) -> HttpURLConnection = { URL(it).openConnection() as HttpURLConnection },
+internal class NetworkCoverFetcher internal constructor(
+    internal val callFactory: Call.Factory,
     private val maxBytes: Int = MAX_COVER_WIRE_BYTES,
-    private val deadlineMillis: Long = COVER_DEADLINE_MILLIS,
-    private val connectTimeoutMillis: Int = COVER_CONNECT_TIMEOUT_MILLIS,
-    private val readTimeoutMillis: Int = COVER_READ_TIMEOUT_MILLIS,
 ) : CoverFetcher {
+    constructor(
+        client: OkHttpClient,
+        maxBytes: Int = MAX_COVER_WIRE_BYTES,
+        deadlineMillis: Long = COVER_DEADLINE_MILLIS,
+        connectTimeoutMillis: Int = COVER_CONNECT_TIMEOUT_MILLIS,
+        readTimeoutMillis: Int = COVER_READ_TIMEOUT_MILLIS,
+    ) : this(
+        callFactory = client.newBuilder()
+            .connectTimeout(connectTimeoutMillis.toLong(), TimeUnit.MILLISECONDS)
+            .readTimeout(readTimeoutMillis.toLong(), TimeUnit.MILLISECONDS)
+            .callTimeout(deadlineMillis, TimeUnit.MILLISECONDS)
+            .followRedirects(true)
+            .followSslRedirects(false)
+            .build(),
+        maxBytes = maxBytes,
+    )
+
     init {
         require(maxBytes > 0) { "maxBytes must be positive" }
     }
 
-    override suspend fun fetch(url: String): CoverFetchResult = withContext(Dispatchers.IO) {
-        var currentUrl = parseHttpsUrl(url) ?: return@withContext CoverFetchResult.Failed
-        val activeConnection = AtomicReference<HttpURLConnection?>(null)
-        val expired = AtomicBoolean(false)
-        val cancelled = AtomicBoolean(false)
-        val finished = AtomicBoolean(false)
-        // A read timeout alone never expires on a connection that keeps trickling data.
-        val timer = Timer("Cover download deadline", true)
-        timer.schedule(deadlineMillis) {
-            expired.set(true)
-            activeConnection.get()?.disconnect()
-        }
-        fun checkCancelled() {
-            if (cancelled.get()) throw CancellationException("Cover download cancelled")
-        }
-        coroutineScope {
-            // Armed synchronously on the current IO thread; on cancellation, the finally block
-            // resumes on Dispatchers.IO so disconnect() never runs on the cancelling (e.g. Main) thread.
-            val cancelWatcher = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
-                try {
-                    suspendCancellableCoroutine<Nothing> { cont ->
-                        cont.invokeOnCancellation {
-                            if (!finished.get()) {
-                                cancelled.set(true)
-                            }
-                        }
+    override suspend fun fetch(url: String): CoverFetchResult {
+        val parsed = url.toHttpUrlOrNull()?.takeIf { it.isHttps } ?: return CoverFetchResult.Failed
+        val request = Request.Builder().url(parsed).build()
+        return try {
+            callFactory.newCall(request).awaitAndUse { response ->
+                when (response.code) {
+                    404, 410 -> CoverFetchResult.Unavailable
+                    200 -> {
+                        classifyContentType(response.header("Content-Type"))?.let { return@awaitAndUse it }
+                        val body = response.body
+                        val expectedLength = body.contentLength()
+                        if (expectedLength > maxBytes.toLong()) return@awaitAndUse CoverFetchResult.Unavailable
+                        readCoverBytes(body, maxBytes, expectedLength)
                     }
-                } finally {
-                    if (!finished.get()) {
-                        cancelled.set(true)
-                        activeConnection.get()?.disconnect()
-                    }
+                    else -> CoverFetchResult.Failed
                 }
             }
-            try {
-                var hops = 0
-                while (true) {
-                    checkCancelled()
-                    if (expired.get()) return@coroutineScope CoverFetchResult.Failed
-                    val connection = connect(currentUrl.toString())
-                    activeConnection.set(connection)
-                    try {
-                        if (cancelled.get() || expired.get()) {
-                            connection.disconnect()
-                            checkCancelled()
-                            return@coroutineScope CoverFetchResult.Failed
-                        }
-                        connection.instanceFollowRedirects = false
-                        connection.connectTimeout = connectTimeoutMillis
-                        connection.readTimeout = readTimeoutMillis
-                        val code = connection.responseCode
-                        checkCancelled()
-                        if (expired.get()) return@coroutineScope CoverFetchResult.Failed
-                        when (code) {
-                            in REDIRECT_CODES -> {
-                                if (hops >= MAX_COVER_REDIRECTS) return@coroutineScope CoverFetchResult.Failed
-                                val location = connection.getHeaderField("Location")?.trim()
-                                    ?.takeIf { it.isNotEmpty() }
-                                    ?: return@coroutineScope CoverFetchResult.Failed
-                                currentUrl = resolveHttpsRedirect(currentUrl, location)
-                                    ?: return@coroutineScope CoverFetchResult.Failed
-                                hops++
-                            }
-                            404, 410 -> return@coroutineScope CoverFetchResult.Unavailable
-                            200 -> {
-                                classifyContentType(connection.getHeaderField("Content-Type"))?.let {
-                                    return@coroutineScope it
-                                }
-                                val expectedLength = connection.contentLengthLong
-                                if (expectedLength > maxBytes) return@coroutineScope CoverFetchResult.Unavailable
-                                val output = ByteArrayOutputStream()
-                                val buffer = ByteArray(8192)
-                                var total = 0
-                                connection.inputStream.use { stream ->
-                                    while (true) {
-                                        checkCancelled()
-                                        if (expired.get()) return@coroutineScope CoverFetchResult.Failed
-                                        val toRead = minOf(buffer.size.toLong(), maxBytes.toLong() - total.toLong() + 1L).toInt()
-                                        val n = stream.read(buffer, 0, toRead)
-                                        checkCancelled()
-                                        if (expired.get()) return@coroutineScope CoverFetchResult.Failed
-                                        if (n < 0) break
-                                        total += n
-                                        if (total > maxBytes) return@coroutineScope CoverFetchResult.Unavailable
-                                        output.write(buffer, 0, n)
-                                    }
-                                }
-                                checkCancelled()
-                                if (expired.get()) return@coroutineScope CoverFetchResult.Failed
-                                if (expectedLength >= 0 && total.toLong() < expectedLength) {
-                                    return@coroutineScope CoverFetchResult.Failed
-                                }
-                                return@coroutineScope CoverFetchResult.Bytes(output.toByteArray())
-                            }
-                            else -> return@coroutineScope CoverFetchResult.Failed
-                        }
-                    } finally {
-                        activeConnection.compareAndSet(connection, null)
-                        connection.disconnect()
-                    }
-                }
-                @Suppress("UNREACHABLE_CODE")
-                CoverFetchResult.Failed
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: IOException) {
-                checkCancelled()
-                CoverFetchResult.Failed
-            } finally {
-                finished.set(true)
-                cancelWatcher.cancel()
-                timer.cancel()
-                activeConnection.getAndSet(null)?.disconnect()
-            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: IOException) {
+            CoverFetchResult.Failed
         }
     }
 }
 
+private fun readCoverBytes(body: ResponseBody, maxBytes: Int, expectedLength: Long): CoverFetchResult {
+    val output = ByteArrayOutputStream()
+    val buffer = ByteArray(8192)
+    var total = 0L
+    body.byteStream().use { stream ->
+        while (true) {
+            val toRead = minOf(buffer.size.toLong(), maxBytes.toLong() - total + 1L).toInt()
+            val n = stream.read(buffer, 0, toRead)
+            if (n < 0) break
+            total += n.toLong()
+            if (total > maxBytes.toLong()) return CoverFetchResult.Unavailable
+            output.write(buffer, 0, n)
+        }
+    }
+    if (expectedLength >= 0L && total < expectedLength) {
+        return CoverFetchResult.Failed
+    }
+    return CoverFetchResult.Bytes(output.toByteArray())
+}
+
 private fun classifyContentType(rawHeader: String?): CoverFetchResult? {
-    val mediaType = rawHeader?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)
-        ?.takeIf { it.isNotEmpty() } ?: return null
-    if (mediaType in ALLOWED_RESPONSE_CONTENT_TYPES) return null
-    if (mediaType.startsWith("image/")) return CoverFetchResult.Unavailable
+    val trimmed = rawHeader?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val essenceToken = trimmed.substringBefore(';').trim()
+    val mediaType = essenceToken.toMediaTypeOrNull() ?: return CoverFetchResult.Failed
+    val essence = "${mediaType.type}/${mediaType.subtype}"
+    if (essence in ALLOWED_RESPONSE_CONTENT_TYPES) return null
+    if (mediaType.type == "image") return CoverFetchResult.Unavailable
     return CoverFetchResult.Failed
-}
-
-private fun parseHttpsUrl(raw: String): URL? = try {
-    val parsed = URI(raw).toURL()
-    parsed.takeIf { it.protocol.equals("https", ignoreCase = true) && !it.host.isNullOrBlank() }
-} catch (_: Exception) {
-    null
-}
-
-private fun resolveHttpsRedirect(base: URL, location: String): URL? = try {
-    val resolved = base.toURI().resolve(location).toURL()
-    resolved.takeIf { it.protocol.equals("https", ignoreCase = true) && !it.host.isNullOrBlank() }
-} catch (_: Exception) {
-    null
 }
 
 internal fun computeCoverSampleSize(srcWidth: Int, srcHeight: Int, targetWidth: Int, targetHeight: Int): Int {
