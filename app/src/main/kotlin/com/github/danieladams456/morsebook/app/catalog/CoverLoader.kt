@@ -3,6 +3,7 @@ package com.github.danieladams456.morsebook.app.catalog
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -34,7 +35,8 @@ internal class CoverLoader(
     private val maxConcurrentFetches: Int = DEFAULT_MAX_CONCURRENT_COVER_FETCHES,
     private val clock: () -> Long = System::currentTimeMillis,
     private val transcode: (ByteArray) -> ByteArray? = ::transcodeCoverImage,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
 ) {
     init {
         require(failureCooldownMillis >= 0L) { "failureCooldownMillis must be non-negative" }
@@ -75,7 +77,7 @@ internal class CoverLoader(
             return awaitInFlight(url, joined)
         }
 
-        withContext(Dispatchers.IO) { cache.peek(url) }?.let { return CoverLoadResult.Ready(it) }
+        withContext(ioDispatcher) { cache.peek(url) }?.let { return CoverLoadResult.Ready(it) }
         val activeFetcher = fetcher ?: return CoverLoadResult.Disabled
 
         val entry: InFlight = synchronized(stateLock) {
@@ -180,13 +182,13 @@ internal class CoverLoader(
     }
 
     private suspend fun fetchAndStore(url: String, activeFetcher: CoverFetcher): CoverLoadResult {
-        withContext(Dispatchers.IO) { cache.peek(url) }?.let { return CoverLoadResult.Ready(it) }
+        withContext(ioDispatcher) { cache.peek(url) }?.let { return CoverLoadResult.Ready(it) }
         return fetchPermits.withPermit {
-            withContext(Dispatchers.IO) { cache.peek(url) }?.let { return@withPermit CoverLoadResult.Ready(it) }
+            withContext(ioDispatcher) { cache.peek(url) }?.let { return@withPermit CoverLoadResult.Ready(it) }
             when (val fetched = activeFetcher.fetch(url)) {
                 CoverFetchResult.Unavailable -> CoverLoadResult.Unavailable
                 CoverFetchResult.Failed -> CoverLoadResult.Failed
-                is CoverFetchResult.Bytes -> withContext(Dispatchers.IO) {
+                is CoverFetchResult.Bytes -> withContext(ioDispatcher) {
                     val encoded = transcode(fetched.data) ?: return@withContext CoverLoadResult.Unavailable
                     val file = cache.put(url, encoded) ?: return@withContext CoverLoadResult.Failed
                     CoverLoadResult.Ready(file)
