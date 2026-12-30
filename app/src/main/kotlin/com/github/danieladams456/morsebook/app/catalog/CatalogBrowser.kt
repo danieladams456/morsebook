@@ -10,9 +10,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import com.github.danieladams456.morsebook.app.coverThumbnail
+import com.github.danieladams456.morsebook.app.ui.BookCoverArt
+import com.github.danieladams456.morsebook.app.ui.CoverArtSize
 import com.github.danieladams456.morsebook.app.ui.MorsebookIcons
 import com.github.danieladams456.morsebook.app.ui.MorsebookProgressIndicator
 import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
@@ -177,6 +179,7 @@ internal fun CatalogBrowser(
     fetchCoverPreview: (suspend (morsebook.v1.Book) -> Unit)? = null,
 ) {
     val books by model.books.collectAsStateWithLifecycle()
+    val installedById = remember(books) { books.associateBy { it.id } }
     val entry = model.selected
     val previewId = entry?.id
     LaunchedEffect(previewId) {
@@ -276,7 +279,13 @@ internal fun CatalogBrowser(
                         items(model.results.take(100), key = { it.id }) { book ->
                             ListItem(
                                 headlineContent = { Text(book.title, style = MaterialTheme.typography.titleMedium) },
-                                leadingContent = coverThumbnail(book.metadata.coverArt),
+                                leadingContent = {
+                                    BookCoverArt(
+                                        book = book.metadata,
+                                        installed = installedById[book.id],
+                                        size = CoverArtSize.Thumbnail,
+                                    )
+                                },
                                 supportingContent = {
                                     Text(
                                         book.compactAuthors.ifBlank { "Unknown author" },
@@ -285,7 +294,9 @@ internal fun CatalogBrowser(
                                     )
                                 },
                                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
-                                modifier = Modifier.clickable { model.select(book) },
+                                modifier = Modifier
+                                    .testTag("catalog-row-${book.id}")
+                                    .clickable { model.select(book) },
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         }

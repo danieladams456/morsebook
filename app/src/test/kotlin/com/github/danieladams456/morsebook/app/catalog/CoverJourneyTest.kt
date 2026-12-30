@@ -4,15 +4,24 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import androidx.activity.ComponentActivity
-import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.danieladams456.morsebook.app.LibraryBrowser
 import com.github.danieladams456.morsebook.app.playback.MorseApplication
+import com.github.danieladams456.morsebook.app.ui.COVER_FALLBACK_TEST_TAG
+import com.github.danieladams456.morsebook.app.ui.COVER_THUMBNAIL_TEST_TAG
+import com.github.danieladams456.morsebook.app.ui.CoverFileResolver
 import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
 import com.github.danieladams456.morsebook.catalog.CatalogBook
 import com.github.danieladams456.morsebook.catalog.ContentSearch
@@ -97,7 +106,7 @@ class CoverJourneyTest {
         ui.setContent {
             MorsebookTheme {
                 LibraryBrowser(
-                    books = app.library.books.collectAsState().value,
+                    books = app.library.books.collectAsStateWithLifecycle().value,
                     playback = app.playback,
                     catalogFactory = {
                         CatalogBrowserModel(
@@ -172,7 +181,7 @@ class CoverJourneyTest {
         ui.setContent {
             MorsebookTheme {
                 LibraryBrowser(
-                    books = app.library.books.collectAsState().value,
+                    books = app.library.books.collectAsStateWithLifecycle().value,
                     playback = app.playback,
                     catalogFactory = {
                         CatalogBrowserModel(
@@ -222,7 +231,7 @@ class CoverJourneyTest {
         ui.setContent {
             MorsebookTheme {
                 LibraryBrowser(
-                    books = app.library.books.collectAsState().value,
+                    books = app.library.books.collectAsStateWithLifecycle().value,
                     playback = app.playback,
                     ensureInstalledCover = { book ->
                         covers.ensureInstalledCover(book)
@@ -260,6 +269,62 @@ class CoverJourneyTest {
         waitFor("Chapter I")
         ui.waitForIdle()
         assertEquals(2, fetches.get())
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun libraryGutenbergRowShowsFallbackInitiallyAndSwitchesToCoverWhenPromotedOffline() = runTest {
+        val app = RuntimeEnvironment.getApplication() as MorseApplication
+        val pg = catalogBook(11, "Alice in Wonderland", "Lewis Carroll", "")
+        assertTrue(pg.metadata.coverArt.thumbnailWebp.isEmpty)
+        app.library.addGutenberg(pg) { "Chapter I\n\nDown the rabbit hole." }
+
+        val fetches = AtomicInteger()
+        val loader = CoverLoader(
+            cache = CoverCache(temp.newFolder("covers")),
+            fetcher = {
+                fetches.incrementAndGet()
+                CoverFetchResult.Bytes(portraitJpeg(400, 600))
+            },
+        )
+        val covers = CoverRepository(loader, { app.coordinator })
+        val resolver = CoverFileResolver(covers::resolveCoverFile)
+
+        ui.setContent {
+            MorsebookTheme {
+                LibraryBrowser(
+                    books = app.library.books.collectAsStateWithLifecycle().value,
+                    playback = app.playback,
+                    coverBitmaps = app.coverBitmaps,
+                    coverFileResolver = resolver,
+                )
+            }
+        }
+
+        // Library renders 2:3 fallback slot with zero network fetches
+        waitFor("Library")
+        ui.onNodeWithTag(COVER_FALLBACK_TEST_TAG, useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertWidthIsEqualTo(32.dp)
+            .assertHeightIsEqualTo(48.dp)
+        ui.onNodeWithTag(COVER_THUMBNAIL_TEST_TAG, useUnmergedTree = true).assertDoesNotExist()
+        assertEquals(0, fetches.get())
+
+        // Promoting/saving durable books/<id>/cover.img reactively upgrades the Library row in place
+        val stagedCover = temp.newFile("promoted.webp").apply {
+            writeBytes(assertNotNull(transcodeCoverImage(portraitJpeg(400, 600))))
+        }
+        assertTrue(app.coordinator.saveCover(pg.id, stagedCover))
+        ui.waitUntil(10_000) {
+            ui.onAllNodesWithTag(COVER_THUMBNAIL_TEST_TAG, useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        ui.onNodeWithTag(COVER_THUMBNAIL_TEST_TAG, useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertWidthIsEqualTo(32.dp)
+            .assertHeightIsEqualTo(48.dp)
+        ui.onNodeWithTag(COVER_FALLBACK_TEST_TAG, useUnmergedTree = true).assertDoesNotExist()
+        assertEquals(0, fetches.get())
     }
 
     @Test fun disableCoverFetcherHookDisablesApplicationCoverLoaderBeforeInit() = runTest {

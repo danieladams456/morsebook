@@ -29,7 +29,7 @@ internal const val MAX_COVER_SOURCE_DIMENSION = 10_000
 internal const val MAX_COVER_SOURCE_PIXELS = 50_000_000L
 internal const val COVER_WEBP_QUALITY = 82
 
-private val ALLOWED_COVER_MIMES = setOf("image/jpeg", "image/png", "image/webp")
+internal val ALLOWED_COVER_MIMES = setOf("image/jpeg", "image/png", "image/webp")
 private val ALLOWED_RESPONSE_CONTENT_TYPES = ALLOWED_COVER_MIMES + setOf("image/jpg", "application/octet-stream")
 
 sealed interface CoverFetchResult {

@@ -4,11 +4,14 @@ import android.graphics.Bitmap
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import com.github.danieladams456.morsebook.app.ui.COVER_FALLBACK_TEST_TAG
+import com.github.danieladams456.morsebook.app.ui.COVER_THUMBNAIL_TEST_TAG
 import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.google.protobuf.ByteString
 import morsebook.v1.CoverArt
@@ -81,7 +84,7 @@ class CatalogJourneyTest {
         }
         ui.setContent {
             MorsebookTheme {
-                LibraryBrowser(app.library.books.collectAsState().value, app.playback, catalogFactory = {
+                LibraryBrowser(app.library.books.collectAsStateWithLifecycle().value, app.playback, catalogFactory = {
                     CatalogBrowserModel(app.coordinator, { ContentSearch.open(index.inputStream()) }, fixtureImporter())
                 })
             }
@@ -90,13 +93,31 @@ class CatalogJourneyTest {
         ui.onNodeWithContentDescription("Find Books").performClick()
         ui.onNodeWithText("Search by title or author").performTextInput("author")
         waitFor("Alice")
+        ui.waitUntil(10_000) {
+            ui.onAllNodesWithTag("cover-thumbnail", useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         val cover = ui.onNodeWithTag("cover-thumbnail", useUnmergedTree = true)
         cover.assertWidthIsEqualTo(32.dp).assertHeightIsEqualTo(48.dp)
         ui.onNodeWithText("Alice").assertHeightIsEqualTo(72.dp)
         ui.onNodeWithText("Broken").assertIsDisplayed()
+        ui.onNode(
+            hasTestTag(COVER_FALLBACK_TEST_TAG) and hasAnyAncestor(hasTestTag("catalog-row-se-broken")),
+            useUnmergedTree = true,
+        ).assertIsDisplayed()
+            .assertWidthIsEqualTo(32.dp)
+            .assertHeightIsEqualTo(48.dp)
+        ui.onNode(
+            hasTestTag(COVER_THUMBNAIL_TEST_TAG) and hasAnyAncestor(hasTestTag("catalog-row-se-broken")),
+            useUnmergedTree = true,
+        ).assertDoesNotExist()
         ui.onNode(hasScrollToIndexAction()).performScrollToIndex(10)
         cover.assertDoesNotExist()
         ui.onNode(hasScrollToIndexAction()).performScrollToIndex(22)
+        ui.waitUntil(10_000) {
+            ui.onAllNodesWithTag("cover-thumbnail", useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         cover.assertIsDisplayed()
         ui.onNodeWithText("Long title ", substring = true).assertHeightIsAtLeast(73.dp)
         ui.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
@@ -106,6 +127,10 @@ class CatalogJourneyTest {
         cover.assertDoesNotExist()
         ui.onNodeWithContentDescription("Back").performClick()
         waitFor("Library")
+        ui.waitUntil(10_000) {
+            ui.onAllNodesWithTag("cover-thumbnail", useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         cover.assertIsDisplayed()
         assertEquals(bytes, app.library.books.value.single().metadata.coverArt.thumbnailWebp)
     }
