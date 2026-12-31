@@ -42,6 +42,16 @@ import org.robolectric.shadows.ShadowMediaSession
 @Implements(MediaSession::class)
 class RecordingMediaSessionShadow : ShadowMediaSession() {
     @Implementation
+    protected fun setCallback(callback: MediaSession.Callback?) {
+        latestCallback = callback
+    }
+
+    @Implementation
+    protected fun setCallback(callback: MediaSession.Callback?, handler: android.os.Handler?) {
+        latestCallback = callback
+    }
+
+    @Implementation
     protected fun setMetadata(metadata: MediaMetadata?) {
         latestMetadata = metadata
         metadataUpdates++
@@ -54,6 +64,8 @@ class RecordingMediaSessionShadow : ShadowMediaSession() {
     }
 
     companion object {
+        var latestCallback: MediaSession.Callback? = null
+            private set
         var latestMetadata: MediaMetadata? = null
             private set
         var latestPlaybackState: SystemState? = null
@@ -64,6 +76,7 @@ class RecordingMediaSessionShadow : ShadowMediaSession() {
             private set
 
         fun resetRecording() {
+            latestCallback = null
             latestMetadata = null
             latestPlaybackState = null
             metadataUpdates = 0
@@ -516,5 +529,40 @@ class PlaybackMediaSyncTest {
             awaitServiceStop(service)
             customApp.worker.shutdownNow()
         }
+    }
+
+    @Test fun mediaSessionOnPlayPrefersActiveChapterDuringStartupAndFallsBackToLastPlayed() {
+        val book = seedTwoChapterBook()
+        val stateFlow = MutableStateFlow(
+            PlaybackState(
+                activeChapter = chapter2,
+                phase = Phase.Starting,
+                lastPlayed = chapter1,
+                historyStatus = HistoryStatus.Loaded,
+            ),
+        )
+        val requested = mutableListOf<ChapterKey>()
+        val controls = object : PlaybackControls {
+            override val state: StateFlow<PlaybackState> = stateFlow
+            override suspend fun preview(chapter: ChapterKey, offset: Int) = error("Unused")
+            override fun setRead(chapter: ChapterKey, read: Boolean) = Unit
+            override fun requestPlay(chapter: ChapterKey) { requested += chapter }
+            override fun pause() = Unit
+            override fun seek(chapter: ChapterKey, sourceOffset: Int) = 0L
+            override fun seekBy(chapter: ChapterKey, offset: Duration) = Unit
+            override fun adjustSettings(wpmDelta: Int, toneDelta: Int) = Unit
+            override fun setTextMode(mode: PlaybackTextMode) = Unit
+        }
+        PlaybackMedia(app, controls) { id -> book.takeIf { it.id == id } }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val callback = assertNotNull(RecordingMediaSessionShadow.latestCallback)
+        callback.onPlay()
+        assertEquals(listOf(chapter2), requested)
+
+        stateFlow.value = stateFlow.value.copy(activeChapter = null, phase = Phase.Paused)
+        shadowOf(Looper.getMainLooper()).idle()
+        callback.onPlay()
+        assertEquals(listOf(chapter2, chapter1), requested)
     }
 }

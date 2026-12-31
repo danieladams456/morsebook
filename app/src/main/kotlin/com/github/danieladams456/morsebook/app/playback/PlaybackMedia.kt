@@ -30,7 +30,9 @@ internal class PlaybackMedia(
     private val session = MediaSession(context, "MorseBook").apply {
         setSessionActivity(activity)
         setCallback(object : MediaSession.Callback() {
-            override fun onPlay() { controls.state.value.lastPlayed?.let(controls::requestPlay) }
+            override fun onPlay() {
+                controls.state.value.let { (it.activeChapter ?: it.lastPlayed)?.let(controls::requestPlay) }
+            }
             override fun onPause() = controls.pause()
         })
         isActive = true

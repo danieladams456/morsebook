@@ -404,9 +404,7 @@ internal fun LibraryBrowser(
                                                     ),
                                                 )
                                             ) {
-                                                if (playbackState.phase != Phase.Paused && playbackState.activeChapter != id) {
-                                                    playback.pause()
-                                                }
+                                                playback.pauseIfNot(id)
                                             }
                                         }
                                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {

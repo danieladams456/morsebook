@@ -257,7 +257,7 @@ class PlaybackController(
             if (track != null) {
                 track.pause()
                 if (!observe(track.playedFrames())) {
-                    release(chapter, StartupError.PlaybackFailed)
+                    release(chapter, StartupError.PlaybackFailed, autoContinuing)
                     return generation
                 }
             }
@@ -274,13 +274,13 @@ class PlaybackController(
             if (track == null) {
                 state = state.copy(startupError = ScopedStartupError(chapter, StartupError.PlaybackFailed, ++errorId))
             } else {
-                release(chapter, StartupError.PlaybackFailed)
+                release(chapter, StartupError.PlaybackFailed, autoContinuing)
             }
         } catch (_: RuntimeException) {
             if (track == null) {
                 state = state.copy(startupError = ScopedStartupError(chapter, StartupError.PlaybackFailed, ++errorId))
             } else {
-                release(chapter, StartupError.PlaybackFailed)
+                release(chapter, StartupError.PlaybackFailed, autoContinuing)
             }
         } finally {
             completeSeek(requestId)
@@ -300,7 +300,7 @@ class PlaybackController(
             if (track != null) {
                 track.pause()
                 if (!observe(track.playedFrames())) {
-                    release(chapter, StartupError.PlaybackFailed)
+                    release(chapter, StartupError.PlaybackFailed, autoContinuing)
                     return generation
                 }
             }
@@ -340,13 +340,13 @@ class PlaybackController(
             if (track == null) {
                 state = state.copy(startupError = ScopedStartupError(chapter, StartupError.PlaybackFailed, ++errorId))
             } else {
-                release(chapter, StartupError.PlaybackFailed)
+                release(chapter, StartupError.PlaybackFailed, autoContinuing)
             }
         } catch (_: RuntimeException) {
             if (track == null) {
                 state = state.copy(startupError = ScopedStartupError(chapter, StartupError.PlaybackFailed, ++errorId))
             } else {
-                release(chapter, StartupError.PlaybackFailed)
+                release(chapter, StartupError.PlaybackFailed, autoContinuing)
             }
         }
         return generation

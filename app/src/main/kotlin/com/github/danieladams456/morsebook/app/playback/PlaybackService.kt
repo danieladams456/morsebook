@@ -37,6 +37,9 @@ interface PlaybackControls {
     val state: StateFlow<PlaybackState>
     fun requestPlay(chapter: ChapterKey)
     fun pause()
+    fun pauseIfNot(chapter: ChapterKey) {
+        if (state.value.phase != Phase.Paused && state.value.activeChapter != chapter) pause()
+    }
     fun seek(chapter: ChapterKey, sourceOffset: Int): Long
     fun seekBy(chapter: ChapterKey, offset: Duration)
     fun adjustSettings(wpmDelta: Int = 0, toneDelta: Int = 0)
@@ -78,8 +81,13 @@ class PlaybackRuntime internal constructor(
     private var ticks: ScheduledFuture<*>? = null
     private var activeOwner: PlaybackService? = null
     private var stopActiveService: (() -> Unit)? = null
+    private sealed interface PendingPlay {
+        data class Chapter(val key: ChapterKey) : PendingPlay
+        data object Chapterless : PendingPlay
+    }
+
     private val request = AtomicLong()
-    private var pendingPlayChapter: ChapterKey? = null
+    private var pendingPlay: PendingPlay? = null
     private var nextSeekId = 0L
 
     init {
@@ -132,12 +140,17 @@ class PlaybackRuntime internal constructor(
     private val libraryPlayback = object : LibraryPlayback {
         override suspend fun reserve(id: String) = withContext(playbackDispatcher) {
             val active = controller.state.activeChapter?.book == id
-            val affectsLastPlayed = controller.state.lastPlayed?.book == id
+            val fallbackBook = (controller.state.activeChapter ?: controller.state.lastPlayed)?.book
             synchronized(request) {
                 reserved = id
-                if (active || affectsLastPlayed || pendingPlayChapter?.book == id) {
+                val invalidatesPending = when (val pending = pendingPlay) {
+                    is PendingPlay.Chapter -> pending.key.book == id
+                    PendingPlay.Chapterless -> fallbackBook == id
+                    null -> false
+                }
+                if (invalidatesPending) {
                     request.incrementAndGet()
-                    pendingPlayChapter = null
+                    pendingPlay = null
                 }
             }
             // Leave the paused lastPlayed and audible bookmark intact until deletion commits.
@@ -193,12 +206,16 @@ class PlaybackRuntime internal constructor(
                 reportStatusFailure("Chapter status unchanged. Try again when the book is available.")
                 return@execute
             }
+            val fallback = controller.state.activeChapter ?: controller.state.lastPlayed
             synchronized(request) {
-                if (controller.state.activeChapter == chapter || pendingPlayChapter == chapter) {
+                val targetsChapter = when (val pending = pendingPlay) {
+                    is PendingPlay.Chapter -> pending.key == chapter
+                    PendingPlay.Chapterless -> fallback == chapter
+                    null -> false
+                }
+                if (targetsChapter && request.compareAndSet(ticket, ticket + 1)) {
                     // Cancel a pending Play for this chapter while preserving a later explicit Play.
-                    if (request.compareAndSet(ticket, ticket + 1)) {
-                        pendingPlayChapter = null
-                    }
+                    pendingPlay = null
                 }
             }
             try {
@@ -218,17 +235,20 @@ class PlaybackRuntime internal constructor(
 
     // Ticket issuance and invalidation must be atomic even when service delivery is delayed.
     fun nextRequest(book: String? = state.value.activeChapter?.book ?: state.value.lastPlayed?.book): Long =
-        nextRequestFor(book, chapter = null)
+        nextRequestFor(book, PendingPlay.Chapterless)
 
-    private fun nextRequestFor(book: String?, chapter: ChapterKey?): Long = synchronized(request) {
+    internal fun nextRequestFor(chapter: ChapterKey?): Long =
+        nextRequestFor(chapter?.book, if (chapter != null) PendingPlay.Chapter(chapter) else PendingPlay.Chapterless)
+
+    private fun nextRequestFor(book: String?, pending: PendingPlay): Long = synchronized(request) {
         if (book != null && book == reserved) -1L else {
-            pendingPlayChapter = chapter
+            pendingPlay = pending
             request.incrementAndGet()
         }
     }
 
     override fun requestPlay(chapter: ChapterKey) {
-        val ticket = nextRequestFor(chapter.book, chapter)
+        val ticket = nextRequestFor(chapter.book, PendingPlay.Chapter(chapter))
         if (ticket < 0) return
         context.startForegroundService(Intent(context, PlaybackService::class.java)
             .putExtra("request", ticket)
@@ -258,10 +278,38 @@ class PlaybackRuntime internal constructor(
 
     override fun pause() {
         synchronized(request) {
-            pendingPlayChapter = null
+            pendingPlay = null
             request.incrementAndGet()
         }
         execute { controller.pause() }
+    }
+
+    override fun pauseIfNot(chapter: ChapterKey) {
+        val ticket = synchronized(request) {
+            val cancelsPending = when (val pending = pendingPlay) {
+                is PendingPlay.Chapter -> pending.key != chapter
+                PendingPlay.Chapterless -> (state.value.activeChapter ?: state.value.lastPlayed) != chapter
+                null -> false
+            }
+            if (cancelsPending) {
+                pendingPlay = null
+                request.incrementAndGet()
+            } else {
+                request.get()
+            }
+        }
+        execute {
+            val fallback = controller.state.activeChapter ?: controller.state.lastPlayed
+            synchronized(request) {
+                if (pendingPlay == PendingPlay.Chapterless && fallback != chapter &&
+                    request.compareAndSet(ticket, ticket + 1)) {
+                    pendingPlay = null
+                }
+            }
+            if (controller.state.phase != Phase.Paused && controller.state.activeChapter != chapter) {
+                controller.pause()
+            }
+        }
     }
 
     @Synchronized
@@ -291,6 +339,9 @@ class PlaybackRuntime internal constructor(
             // A notification Play has no chapter. Restoration runs first on this worker.
             val target = chapter ?: controller.state.activeChapter ?: controller.state.lastPlayed
             if (request.get() != ticket || target == null || !available(target.book)) {
+                synchronized(request) {
+                    if (request.get() == ticket) pendingPlay = null
+                }
                 // stopSelf must use the latest start ID when this session eventually finishes.
                 if (activeOwner === owner) {
                     stopActiveService = stopped
@@ -301,7 +352,7 @@ class PlaybackRuntime internal constructor(
                 return@execute
             }
             synchronized(request) {
-                if (request.get() == ticket) pendingPlayChapter = null
+                if (request.get() == ticket) pendingPlay = null
             }
             ticks?.cancel(false)
             tickSession = controller.play(target)
@@ -363,7 +414,7 @@ class PlaybackService : Service() {
             playback.pause()
             finishStart(startId)
         } else {
-            val ticket = if (intent?.action == PlaybackMedia.PLAY) playback.nextRequest(key?.book)
+            val ticket = if (intent?.action == PlaybackMedia.PLAY) playback.nextRequestFor(key)
                 else intent?.getLongExtra("request", -1) ?: -1
             playback.start(
                 ticket = ticket,

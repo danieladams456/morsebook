@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.test.core.app.ApplicationProvider
 import com.github.danieladams456.morsebook.*
 import com.github.danieladams456.morsebook.app.catalog.*
+import com.github.danieladams456.morsebook.catalog.NormalizedChapter
 import com.github.danieladams456.morsebook.app.data.PlaybackSettings
 import com.github.danieladams456.morsebook.app.data.playbackSettingsStore
 import java.util.concurrent.CountDownLatch
@@ -377,5 +378,135 @@ class RepairPlaybackTest {
         assertNull(runtime.state.value.activeChapter)
         assertTrue(worker.submit<Boolean> { app.reading.chapters().isEmpty() }.get(5, TimeUnit.SECONDS))
         assertFalse(pending.exists())
+    }
+
+    private fun simpleAudio(head: Long = 1L): AudioDevice = object : AudioDevice {
+        override fun acquireFocus() = true
+        override fun abandonFocus() = Unit
+        override fun open() = object : PcmOutput {
+            override val bufferSizeFrames = 4096
+            override fun start() = Unit
+            override fun write(samples: ShortArray, offset: Int, length: Int) = length
+            override fun playedFrames() = head
+            override fun pause() = Unit
+            override fun flush() = Unit
+            override fun close() = Unit
+        }
+    }
+
+    @Test fun pauseIfNotCancelsOtherPendingPlayAndPreservesSameChapterPendingPlay() = runTest {
+        LocalLibrary(books).commit(
+            entry.preferred,
+            ImportedBook(
+                listOf(
+                    NormalizedChapter("One", "Hello world."),
+                    NormalizedChapter("Two", "Goodbye world."),
+                ),
+            ),
+            repairing = false,
+        )
+        val chapter1 = ChapterKey(entry.id, "1")
+        val chapter2 = ChapterKey(entry.id, "2")
+        val runtime = PlaybackRuntime(app, worker, PlaybackSettings(app.store), simpleAudio())
+        runtime.ready.await()
+        val owner = PlaybackService()
+
+        // Pending Play for chapter1 is cancelled when opening chapter2 even while phase is still Paused.
+        runtime.requestPlay(chapter1)
+        val intent1 = assertNotNull(shadowOf(app).nextStartedService)
+        assertEquals(Phase.Paused, runtime.state.value.phase)
+        runtime.pauseIfNot(chapter2)
+        val rejected = CompletableDeferred<Unit>()
+        runtime.start(intent1.getLongExtra("request", -1), chapter1, owner) { rejected.complete(Unit) }
+        rejected.await()
+        drain()
+        assertEquals(Phase.Paused, runtime.state.value.phase)
+        assertNull(runtime.state.value.activeChapter)
+
+        // Pending Play for chapter2 is preserved when opening chapter2.
+        runtime.requestPlay(chapter2)
+        val intent2 = assertNotNull(shadowOf(app).nextStartedService)
+        runtime.pauseIfNot(chapter2)
+        runtime.start(intent2.getLongExtra("request", -1), chapter2, owner) {}
+        drain()
+        assertEquals(chapter2, runtime.state.value.activeChapter)
+        assertNotEquals(Phase.Paused, runtime.state.value.phase)
+
+        runtime.destroyed(owner)
+        drain()
+    }
+
+    @Test fun reservePreservesPendingPlayForAnotherBookWhilePausingActiveBook() = runTest {
+        seed()
+        val other = catalogBook(22, "Other", "Author", "")
+        LocalLibrary(books).addGutenberg(other) { "Another story." }
+        val otherKey = ChapterKey(other.id, "1")
+        val runtime = PlaybackRuntime(app, worker, PlaybackSettings(app.store), simpleAudio())
+        runtime.ready.await()
+        val owner = PlaybackService()
+
+        // Start playing book A (which is also lastPlayed), then issue a pending Play for book B.
+        runtime.requestPlay(key)
+        val intentA = assertNotNull(shadowOf(app).nextStartedService)
+        runtime.start(intentA.getLongExtra("request", -1), key, owner) {}
+        drain()
+        assertEquals(key, runtime.state.value.activeChapter)
+
+        runtime.requestPlay(otherKey)
+        val intentB = assertNotNull(shadowOf(app).nextStartedService)
+
+        // Deleting book A must pause A without invalidating book B's pending ticket.
+        runtime.coordinator.deleteBook(entry.id)
+        drain()
+        assertEquals(Phase.Paused, runtime.state.value.phase)
+
+        runtime.start(intentB.getLongExtra("request", -1), otherKey, owner) {}
+        drain()
+        assertEquals(otherKey, runtime.state.value.activeChapter)
+        assertNotEquals(Phase.Paused, runtime.state.value.phase)
+
+        runtime.destroyed(owner)
+        drain()
+    }
+
+    @Test fun setReadOnActiveChapterPreservesPendingPlayForAnotherChapter() = runTest {
+        LocalLibrary(books).commit(
+            entry.preferred,
+            ImportedBook(
+                listOf(
+                    NormalizedChapter("One", "Hello world."),
+                    NormalizedChapter("Two", "Goodbye world."),
+                ),
+            ),
+            repairing = false,
+        )
+        val chapter1 = ChapterKey(entry.id, "1")
+        val chapter2 = ChapterKey(entry.id, "2")
+        val runtime = PlaybackRuntime(app, worker, PlaybackSettings(app.store), simpleAudio(head = 0L))
+        runtime.ready.await()
+        val owner = PlaybackService()
+
+        // Chapter 1 is active; user requests chapter 2 and marks chapter 1 read before service delivery.
+        runtime.requestPlay(chapter1)
+        val intent1 = assertNotNull(shadowOf(app).nextStartedService)
+        runtime.start(intent1.getLongExtra("request", -1), chapter1, owner) {}
+        drain()
+        assertEquals(chapter1, runtime.state.value.activeChapter)
+
+        runtime.requestPlay(chapter2)
+        val intent2 = assertNotNull(shadowOf(app).nextStartedService)
+        runtime.setRead(chapter1, true)
+        drain()
+        assertTrue(chapter1 in runtime.state.value.readChapters)
+        assertEquals(Phase.Paused, runtime.state.value.phase)
+
+        // Chapter 2's pending ticket must remain valid.
+        runtime.start(intent2.getLongExtra("request", -1), chapter2, owner) {}
+        drain()
+        assertEquals(chapter2, runtime.state.value.activeChapter)
+        assertNotEquals(Phase.Paused, runtime.state.value.phase)
+
+        runtime.destroyed(owner)
+        drain()
     }
 }

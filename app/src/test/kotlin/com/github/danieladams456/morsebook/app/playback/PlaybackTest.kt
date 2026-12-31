@@ -1505,6 +1505,79 @@ class PlaybackTest {
         assertEquals(true, player.state.startupError?.fromAutoContinue)
     }
 
+    @Test fun seekAndSeekByPreserveAutoContinueFlagOnStartupFailure() {
+        book = Book("book", "Title", listOf(Chapter("one", "One", text.length), Chapter("two", "Two", text.length)))
+        val totalFrames = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
+            .read(settings, ShortArray(100000)).framesWritten
+        player.changeSettings(settings)
+
+        fun startAutoContinueToSkipped() {
+            rejectStart = false
+            track.failStart = false
+            player.restore(PlaybackState(settings = settings))
+            val session = player.play(key)
+            repeat(100) { player.tick(session) }
+            track.head = 1
+            player.tick(session)
+            track.head = totalFrames
+            val auto = player.tick(session)
+            assertEquals(skipped, player.state.activeChapter)
+            assertEquals(Phase.Starting, player.state.phase)
+            assertEquals(key, player.state.lastPlayed)
+            // Feed first word without advancing head so observe() can run on seek/seekBy.
+            player.tick(auto)
+            assertEquals(Phase.Starting, player.state.phase)
+        }
+
+        // 1. seek() observation failure during auto-continue preserves fromAutoContinue = true.
+        startAutoContinueToSkipped()
+        rejectStart = true
+        track.head = 1
+        player.seek(skipped, 0)
+        assertEquals(Phase.Paused, player.state.phase)
+        assertEquals(key, player.state.lastPlayed)
+        assertEquals(StartupError.PlaybackFailed, player.state.startupErrorFor(skipped))
+        assertEquals(true, player.state.startupError?.fromAutoContinue)
+
+        // 2. seek() active-track exception during auto-continue preserves fromAutoContinue = true.
+        startAutoContinueToSkipped()
+        track.failStart = true
+        player.seek(skipped, 0)
+        assertEquals(Phase.Paused, player.state.phase)
+        assertEquals(key, player.state.lastPlayed)
+        assertEquals(StartupError.PlaybackFailed, player.state.startupErrorFor(skipped))
+        assertEquals(true, player.state.startupError?.fromAutoContinue)
+
+        // 3. seekBy() observation failure during auto-continue preserves fromAutoContinue = true.
+        startAutoContinueToSkipped()
+        rejectStart = true
+        track.head = 1
+        player.seekBy(skipped, (-15).seconds)
+        assertEquals(Phase.Paused, player.state.phase)
+        assertEquals(key, player.state.lastPlayed)
+        assertEquals(StartupError.PlaybackFailed, player.state.startupErrorFor(skipped))
+        assertEquals(true, player.state.startupError?.fromAutoContinue)
+
+        // 4. seekBy() active-track exception during auto-continue preserves fromAutoContinue = true.
+        startAutoContinueToSkipped()
+        track.failStart = true
+        player.seekBy(skipped, (-15).seconds)
+        assertEquals(Phase.Paused, player.state.phase)
+        assertEquals(key, player.state.lastPlayed)
+        assertEquals(StartupError.PlaybackFailed, player.state.startupErrorFor(skipped))
+        assertEquals(true, player.state.startupError?.fromAutoContinue)
+
+        // 5. Established playback after auto-continue succeeds clears fromAutoContinue back to false.
+        startAutoContinueToSkipped()
+        track.head = 1
+        track.failStart = true
+        player.seek(skipped, 0)
+        assertEquals(Phase.Paused, player.state.phase)
+        assertEquals(skipped, player.state.lastPlayed)
+        assertEquals(StartupError.PlaybackFailed, player.state.startupErrorFor(skipped))
+        assertEquals(false, player.state.startupError?.fromAutoContinue)
+    }
+
     private class FakeOutput : PcmOutput {
         override var bufferSizeFrames = 24000
         var rejectWrites = false
