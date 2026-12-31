@@ -70,6 +70,61 @@ fun Library() {
 }
 
 @PreviewTest
+@Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
+@Composable
+fun LibraryPopulatedStates() {
+    val gatsby = Book(
+        Metadata.newBuilder().setId("se-gatsby").setTitle("The Great Gatsby")
+            .addAuthors("F. Scott Fitzgerald")
+            .addChapters(chapter(ChapterKey("se-gatsby", "01"), "Chapter I", 1000))
+            .addChapters(chapter(ChapterKey("se-gatsby", "02"), "Chapter II", 1000))
+            .build(),
+    )
+    val riders = Book(
+        Metadata.newBuilder().setId("pg-1300").setTitle("Riders of the Purple Sage")
+            .addAuthors("Zane Grey")
+            .addChapters(chapter(ChapterKey("pg-1300", "01"), "Chapter I", 1000))
+            .build(),
+    )
+    val state = PlaybackState(
+        lastPlayed = second,
+        readChapters = setOf(first, ChapterKey("pg-1300", "01")),
+        bookmarks = mapOf(second to 400),
+    )
+    MorsebookTheme {
+        LibraryScreen(
+            books = listOf(books.first(), gatsby, riders),
+            unavailable = mapOf("pg-84" to "Frankenstein"),
+            pending = mapOf("pg-11" to "Alice’s Adventures in Wonderland"),
+            playbackState = state,
+            onOpenBook = {},
+            onOpenCatalog = {},
+            onRepairBook = {},
+            onDeleteBook = {},
+            bottomBarClearance = MINI_PLAYER_CLEARANCE,
+        )
+    }
+}
+
+@PreviewTest
+@Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
+@Composable
+fun LibraryEmpty() {
+    MorsebookTheme {
+        LibraryScreen(
+            books = emptyList(),
+            unavailable = emptyMap(),
+            pending = emptyMap(),
+            playbackState = PlaybackState(),
+            onOpenBook = {},
+            onOpenCatalog = {},
+            onRepairBook = {},
+            onDeleteBook = {},
+        )
+    }
+}
+
+@PreviewTest
 @Preview(device = "spec:width=400dp,height=120dp,dpi=240", locale = "en-US")
 @Composable
 fun MiniPlayerBar() {

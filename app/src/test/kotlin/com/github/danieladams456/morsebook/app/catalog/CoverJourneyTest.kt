@@ -15,12 +15,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.danieladams456.morsebook.app.LibraryBrowser
 import com.github.danieladams456.morsebook.app.playback.MorseApplication
 import com.github.danieladams456.morsebook.app.ui.COVER_FALLBACK_TEST_TAG
 import com.github.danieladams456.morsebook.app.ui.COVER_THUMBNAIL_TEST_TAG
+import com.github.danieladams456.morsebook.app.ui.CoverArtSize
 import com.github.danieladams456.morsebook.app.ui.CoverFileResolver
 import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
 import com.github.danieladams456.morsebook.catalog.CatalogBook
@@ -305,8 +305,8 @@ class CoverJourneyTest {
         waitFor("Library")
         ui.onNodeWithTag(COVER_FALLBACK_TEST_TAG, useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertWidthIsEqualTo(32.dp)
-            .assertHeightIsEqualTo(48.dp)
+            .assertWidthIsEqualTo(CoverArtSize.Compact.width)
+            .assertHeightIsEqualTo(CoverArtSize.Compact.height)
         ui.onNodeWithTag(COVER_THUMBNAIL_TEST_TAG, useUnmergedTree = true).assertDoesNotExist()
         assertEquals(0, fetches.get())
 
@@ -321,8 +321,8 @@ class CoverJourneyTest {
         }
         ui.onNodeWithTag(COVER_THUMBNAIL_TEST_TAG, useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertWidthIsEqualTo(32.dp)
-            .assertHeightIsEqualTo(48.dp)
+            .assertWidthIsEqualTo(CoverArtSize.Compact.width)
+            .assertHeightIsEqualTo(CoverArtSize.Compact.height)
         ui.onNodeWithTag(COVER_FALLBACK_TEST_TAG, useUnmergedTree = true).assertDoesNotExist()
         assertEquals(0, fetches.get())
     }

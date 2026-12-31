@@ -18,8 +18,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -49,8 +47,6 @@ import com.github.danieladams456.morsebook.app.catalog.ProviderImporter
 import com.github.danieladams456.morsebook.app.catalog.openCatalog
 import com.github.danieladams456.morsebook.app.data.Book
 import com.github.danieladams456.morsebook.app.playback.*
-import com.github.danieladams456.morsebook.app.ui.BookCoverArt
-import com.github.danieladams456.morsebook.app.ui.CoverArtSize
 import com.github.danieladams456.morsebook.app.ui.CoverBitmapCache
 import com.github.danieladams456.morsebook.app.ui.CoverFileResolver
 import com.github.danieladams456.morsebook.app.ui.LocalCoverBitmaps
@@ -277,76 +273,18 @@ internal fun LibraryBrowser(
                 entryProvider = entryProvider {
                     entry<Route.Library>(clazzContentKey = { routeContentKey(it) }) {
                         val libraryScroll = rememberLazyListState()
-                        LibraryScreenScaffold(
-                            title = "Library",
-                            historyUnavailable = playbackState.historyStatus == HistoryStatus.Unavailable,
-                            titleAction = if (catalogFactory != null) ({
-                                IconButton(onClick = { pushIfTop(Route.Library, Route.Catalog()) }) {
-                                    Icon(
-                                        MorsebookIcons.Add,
-                                        contentDescription = "Find Books",
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
-                            }) else null,
-                        ) {
-                            LazyColumn(
-                                state = libraryScroll,
-                                contentPadding = PaddingValues(bottom = miniPlayerClearance),
-                            ) {
-                                if (books.isEmpty() && unavailable.isEmpty() && pending.isEmpty()) {
-                                    item {
-                                        Text(
-                                            "Your library is empty. Use Find Books to add a book.",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                                items(pending.entries.toList(), key = { "pending:${it.key}" }) { (_, title) ->
-                                    ListItem(
-                                        headlineContent = {
-                                            Text(title, style = MaterialTheme.typography.titleMedium, color = MorsebookTheme.colors.mutedText)
-                                        },
-                                        supportingContent = {
-                                            Text(
-                                                "Deletion pending. Will retry at startup.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        },
-                                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
-                                    )
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                }
-                                items(unavailable.entries.toList(), key = { "unavailable:${it.key}" }) { (id, title) ->
-                                    if (deleteBook != null) DeleteBookAction(
-                                        id,
-                                        title,
-                                        deleteBook,
-                                        unavailable = true,
-                                        repair = if (catalogFactory != null) ({ pushIfTop(Route.Library, Route.Catalog(repairId = id)) }) else null,
-                                    )
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                }
-                                items(books, key = { it.id }) { item ->
-                                    Box(Modifier.testTag("book-row-${item.id}")) {
-                                        BrowseRow(
-                                            item.title,
-                                            playbackState.lastPlayed?.book == item.id,
-                                            supportingText = item.compactAuthors.takeIf { it.isNotBlank() },
-                                            leadingContent = {
-                                                BookCoverArt(
-                                                    book = item,
-                                                    size = CoverArtSize.Thumbnail,
-                                                )
-                                            },
-                                        ) { pushIfTop(Route.Library, Route.Book(item.id)) }
-                                    }
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                }
-                            }
-                        }
+                        LibraryScreen(
+                            books = books,
+                            unavailable = unavailable,
+                            pending = pending,
+                            playbackState = playbackState,
+                            onOpenBook = { id -> pushIfTop(Route.Library, Route.Book(id)) },
+                            onOpenCatalog = if (catalogFactory != null) ({ pushIfTop(Route.Library, Route.Catalog()) }) else null,
+                            onRepairBook = if (catalogFactory != null) ({ id -> pushIfTop(Route.Library, Route.Catalog(repairId = id)) }) else null,
+                            onDeleteBook = deleteBook,
+                            bottomBarClearance = miniPlayerClearance,
+                            listState = libraryScroll,
+                        )
                     }
 
                     entry<Route.Book>(clazzContentKey = { routeContentKey(it) }) { route ->

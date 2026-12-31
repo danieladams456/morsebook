@@ -1,5 +1,8 @@
 package com.github.danieladams456.morsebook.app.ui
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalTextStyle
@@ -13,6 +16,9 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.TextStyle
@@ -241,6 +247,47 @@ internal fun MorsebookTheme(content: @Composable () -> Unit) {
             LocalTextStyle provides MorsebookTypography.bodyMedium,
             content = content,
         )
+    }
+}
+
+internal const val STARTED_MIN_VISUAL_PROGRESS = 0.02f
+
+/**
+ * Uniform `#DDA85B` on `#2C384C` rounded progress bar that supports a visual-only [minVisualFill]
+ * floor for started, unfinished items while preserving the exact uninflated [progress] value in
+ * accessibility semantics (`ProgressBarRangeInfo`).
+ */
+@Composable
+internal fun MorsebookLinearProgressBar(
+    progress: Float,
+    modifier: Modifier = Modifier,
+    minVisualFill: Float = 0f,
+) {
+    val clamped = progress.coerceIn(0f, 1f)
+    val visualFraction = if (minVisualFill > 0f) clamped.coerceAtLeast(minVisualFill) else clamped
+    val trackColor = MorsebookTheme.colors.progressTrack
+    val fillColor = MaterialTheme.colorScheme.primary
+    Canvas(
+        modifier = modifier
+            .height(4.dp)
+            .progressSemantics(clamped),
+    ) {
+        val radius = CornerRadius(size.height / 2f, size.height / 2f)
+        drawRoundRect(
+            color = trackColor,
+            topLeft = Offset.Zero,
+            size = size,
+            cornerRadius = radius,
+        )
+        val fillWidth = (size.width * visualFraction).coerceIn(0f, size.width)
+        if (fillWidth > 0f) {
+            drawRoundRect(
+                color = fillColor,
+                topLeft = Offset.Zero,
+                size = Size(maxOf(fillWidth, size.height).coerceAtMost(size.width), size.height),
+                cornerRadius = radius,
+            )
+        }
     }
 }
 
