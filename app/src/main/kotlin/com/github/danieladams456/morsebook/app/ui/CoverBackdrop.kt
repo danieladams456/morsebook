@@ -33,7 +33,7 @@ private const val COVER_BACKDROP_MID_CANVAS_BLEND = 0.35f
  * covers supplying their own seed color directly to [calibrateCoverTint] without Palette).
  */
 internal val LocalCoverFallbackTint = staticCompositionLocalOf<(Metadata) -> Color> {
-    { DefaultCoverTint }
+    { book -> calibrateCoverTint(proceduralCoverSpec(book).tone.seedColor) }
 }
 
 /** Dispatcher used by [rememberCoverTint] when running AndroidX Palette quantization. */

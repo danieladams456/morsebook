@@ -47,7 +47,7 @@ internal typealias CoverFallbackSlot = @Composable (book: Metadata, size: CoverA
 internal val LocalCoverBitmaps = staticCompositionLocalOf<CoverBitmapCache?> { null }
 internal val LocalCoverFileResolver = staticCompositionLocalOf<CoverFileResolver?> { null }
 internal val LocalCoverFallback = staticCompositionLocalOf<CoverFallbackSlot> {
-    { _, _, modifier -> DefaultCoverFallback(modifier) }
+    { book, size, modifier -> ProceduralCoverArt(book, size, modifier) }
 }
 
 @Immutable

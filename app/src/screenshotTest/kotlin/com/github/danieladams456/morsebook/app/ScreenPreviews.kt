@@ -204,6 +204,32 @@ fun CoverArtHeroes() {
     }
 }
 
+@PreviewTest
+@Preview(device = "spec:width=400dp,height=720dp,dpi=240", locale = "en-US")
+@Composable
+fun ProceduralCovers() {
+    val proceduralSamples = remember {
+        listOf(
+            PreviewCoverSample("The Federalist", Metadata.newBuilder().setId("pg-1404").setTitle("The Federalist Papers").build(), null),
+            PreviewCoverSample("A Tale", Metadata.newBuilder().setId("pg-98").setTitle("A Tale of Two Cities").build(), null),
+            PreviewCoverSample("1984", Metadata.newBuilder().setId("pg-1984").setTitle("1984").build(), null),
+            PreviewCoverSample("Émile", Metadata.newBuilder().setId("pg-5427").setTitle("Émile").build(), null),
+        )
+    }
+    MorsebookTheme {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text("Procedural · Thumbnail 32×48", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                CoverSampleRow(proceduralSamples, CoverArtSize.Thumbnail)
+                Text("Procedural · Compact 48×72", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                CoverSampleRow(proceduralSamples, CoverArtSize.Compact)
+                Text("Procedural · Hero 160×240", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                CoverSampleRow(proceduralSamples.take(2), CoverArtSize.Hero)
+            }
+        }
+    }
+}
+
 private data class PreviewCoverSample(val label: String, val book: Metadata, val bitmap: Bitmap?)
 
 @Composable
