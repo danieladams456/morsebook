@@ -254,6 +254,7 @@ internal fun CatalogBrowser(
     close: () -> Unit,
     open: (String) -> Unit,
     canOpen: Boolean = true,
+    isRepair: Boolean = false,
     fetchCoverPreview: (suspend (morsebook.v1.Book) -> Unit)? = null,
     bottomBarClearance: Dp = 0.dp,
 ) {
@@ -270,9 +271,10 @@ internal fun CatalogBrowser(
         coverPreviewVersion++
     }
     val scroll = key(model.query) { rememberLazyListState() }
+    val repairActive = isRepair || model.repairId != null
     val back = {
-        if (!model.adding) {
-            if (entry != null && model.repairId == null) model.select(null) else close()
+        if (!model.adding && !(isRepair && model.repairId == null)) {
+            if (entry != null && !repairActive) model.select(null) else close()
         }
     }
     LaunchedEffect(model.openedBook, canOpen) {
@@ -315,10 +317,10 @@ internal fun CatalogBrowser(
             coverReloadKey = coverPreviewVersion,
             bottomBarClearance = bottomBarClearance,
         )
-    } else if (model.repairId != null) {
+    } else if (repairActive) {
         RepairLookupScreen(
             error = model.error,
-            backEnabled = !model.adding,
+            backEnabled = model.repairId != null && !model.adding,
             onBack = back,
         )
     } else {
@@ -328,7 +330,7 @@ internal fun CatalogBrowser(
             searching = model.searching,
             error = model.error,
             installedById = installedById,
-            shouldRequestInitialFocus = !model.initialFocusConsumed && model.query.isBlank(),
+            shouldRequestInitialFocus = !repairActive && !model.initialFocusConsumed && model.query.isBlank(),
             onInitialFocusConsumed = { model.initialFocusConsumed = true },
             onQueryChange = model::search,
             onRetry = { model.search(model.query) },
