@@ -771,7 +771,7 @@ class NavigationTest {
         val books = (1..20).map { i ->
             Book(
                 "b$i",
-                "Book Number $i",
+                "Book Number %02d".format(i),
                 (1..20).map { c -> Chapter("c$c", "Chapter $c", 100) },
             )
         }
