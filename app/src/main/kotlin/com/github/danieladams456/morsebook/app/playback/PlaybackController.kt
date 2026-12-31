@@ -21,6 +21,12 @@ data class ChapterPassage(
 )
 
 enum class StartupError { FocusDenied, PlaybackFailed, CompletionSaveFailed }
+data class ScopedStartupError(
+    val chapter: ChapterKey,
+    val error: StartupError,
+    val id: Long = 0,
+    val fromAutoContinue: Boolean = false,
+)
 enum class HistoryStatus { Loading, Loaded, Unavailable }
 enum class Phase { Paused, Starting, Playing }
 enum class PlaybackTextMode { FullText, CompletedWords, Hidden }
@@ -32,19 +38,19 @@ data class ReadingSnapshot(
     val historyStatus: HistoryStatus = HistoryStatus.Loaded
 ) {
     fun playbackState() = PlaybackState(
-        selected = lastPlayed, lastPlayed = lastPlayed, bookmarks = bookmarks,
+        lastPlayed = lastPlayed, bookmarks = bookmarks,
         readChapters = readChapters, historyStatus = historyStatus
     )
 }
 
 data class PlaybackState(
-    val selected: ChapterKey? = null,
+    val activeChapter: ChapterKey? = null,
     val phase: Phase = Phase.Paused,
     val lastPlayed: ChapterKey? = null,
     val bookmarks: Map<ChapterKey, Int> = emptyMap(),
     val unsavedChapters: Set<ChapterKey> = emptySet(),
     val passage: ChapterPassage? = null,
-    val startupError: StartupError? = null,
+    val startupError: ScopedStartupError? = null,
     val readChapters: Set<ChapterKey> = emptySet(),
     val historyStatus: HistoryStatus = HistoryStatus.Loaded,
     val settings: SynthesisOptions = SynthesisOptions(DEFAULT_WPM, DEFAULT_TONE_HZ),
@@ -52,18 +58,20 @@ data class PlaybackState(
     val completedSeekId: Long = 0
 ) {
     val audibleWord: Int? get() = passage?.word?.start
+
+    fun startupErrorFor(chapter: ChapterKey): StartupError? =
+        startupError?.takeIf { it.chapter == chapter }?.error
 }
 
 fun PlaybackState.progress(chapter: ChapterKey, length: Int): Float? {
     val saved = bookmarks[chapter] ?: return null
-    val offset = if (selected == chapter && phase == Phase.Playing) audibleWord ?: saved else saved
+    val offset = if (activeChapter == chapter && phase == Phase.Playing) audibleWord ?: saved else saved
     return offset.toFloat() / length
 }
 
-internal fun PlaybackState.successor(book: Book?): ChapterKey? {
-    val current = selected ?: return null
-    if (book == null || book.id != current.book) return null
-    val index = book.chapters.indexOfFirst { it.id == current.chapter }
+internal fun PlaybackState.successor(chapter: ChapterKey, book: Book?): ChapterKey? {
+    if (book == null || book.id != chapter.book) return null
+    val index = book.chapters.indexOfFirst { it.id == chapter.chapter }
     if (index < 0) return null
     for (i in index + 1 until book.chapters.size) {
         val candidate = ChapterKey(book.id, book.chapters[i].id)
@@ -106,7 +114,9 @@ class PlaybackController(
     var state = PlaybackState()
         private set(value) { field = value; changed(value) }
     private var generation = 0L
+    private var errorId = 0L
     private var lastSaveHead = 0L
+    private var autoContinuing = false
     private var output: PcmOutput? = null
     private var queue: RenderQueue? = null
     private var activeStream: ChapterStream? = null
@@ -122,6 +132,7 @@ class PlaybackController(
     internal fun restore(history: PlaybackState) {
         check(output == null)
         activeStream = null
+        errorId = maxOf(errorId, history.startupError?.id ?: 0L)
         state = history
     }
 
@@ -136,45 +147,28 @@ class PlaybackController(
         )
     }
 
-    fun select(chapter: ChapterKey) {
-        if (chapter == state.selected) {
-            if (state.phase == Phase.Paused && chapter in state.readChapters && chapter !in state.bookmarks && state.passage != null) {
-                state = state.copy(passage = null, startupError = null)
-            }
-            return
-        }
-        pause()
-        activeStream = null
-        state = state.copy(selected = chapter, passage = null, startupError = null)
-    }
-
     fun forgetBook(id: String) {
-        if (state.selected?.book == id) {
+        if (state.activeChapter?.book == id) {
             check(output == null)
+        }
+        if (activeStream?.chapter?.book == id) {
             activeStream = null
-            state = state.copy(selected = null, passage = null, startupError = null)
         }
         state = state.copy(
+            activeChapter = state.activeChapter?.takeUnless { it.book == id },
             lastPlayed = state.lastPlayed?.takeUnless { it.book == id },
+            passage = state.passage?.takeUnless { it.chapter.book == id },
+            startupError = state.startupError?.takeUnless { it.chapter.book == id },
             unsavedChapters = state.unsavedChapters.filterTo(mutableSetOf()) { it.book != id },
             bookmarks = state.bookmarks.filterKeys { it.book != id },
             readChapters = state.readChapters.filterTo(mutableSetOf()) { it.book != id }
         )
     }
 
-    private fun successor() = state.successor(state.selected?.book?.let(lookupBook))
-
-    fun next(source: ChapterKey): Long {
-        if (state.selected != source) return generation
-        val destination = successor() ?: return generation
-        val resume = state.phase != Phase.Paused
-        select(destination)
-        return if (resume) play() else generation
-    }
+    private fun successor(chapter: ChapterKey) = state.successor(chapter, lookupBook(chapter.book))
 
     fun setRead(chapter: ChapterKey, read: Boolean) {
-        val selected = chapter == state.selected
-        if (selected) pause()
+        if (state.phase != Phase.Paused && state.activeChapter == chapter) pause()
         updateRead(chapter, read)
     }
 
@@ -184,15 +178,19 @@ class PlaybackController(
             bookmarks = state.bookmarks - chapter,
             unsavedChapters = state.unsavedChapters - chapter,
             readChapters = if (read) state.readChapters + chapter else state.readChapters - chapter,
-            passage = if (clearPassage && state.selected == chapter) null else state.passage
+            passage = if (clearPassage && state.passage?.chapter == chapter) null else state.passage
         )
     }
 
-    fun play(): Long {
-        val chapter = state.selected ?: return generation
-        if (state.phase != Phase.Paused) return generation
+    fun play(chapter: ChapterKey): Long = play(chapter, fromAutoContinue = false)
+
+    private fun play(chapter: ChapterKey, fromAutoContinue: Boolean): Long {
+        if (state.phase != Phase.Paused) {
+            if (state.activeChapter == chapter) return generation
+            pause()
+        }
         generation++
-        open(chapter)
+        open(chapter, fromAutoContinue)
         return generation
     }
 
@@ -203,7 +201,7 @@ class PlaybackController(
     private fun streamFor(chapter: ChapterKey): ChapterStream {
         activeStream?.takeIf { it.chapter == chapter }?.let { return it }
         return ChapterStream(chapter, text(chapter)).also {
-            if (chapter == state.selected) activeStream = it
+            if (output == null || state.activeChapter == chapter) activeStream = it
         }
     }
 
@@ -213,11 +211,26 @@ class PlaybackController(
         return ChapterPassage(chapter, stream.source, word, stream.pcm.completedBefore(word))
     }
 
-    private fun open(chapter: ChapterKey) {
-        state = state.copy(startupError = null)
+    private fun open(chapter: ChapterKey, fromAutoContinue: Boolean) {
+        val clearedError = state.startupError?.takeUnless { it.chapter == chapter }
+        val retainedPassage = state.passage?.takeIf {
+            it.chapter == chapter && (chapter !in state.readChapters || chapter in state.bookmarks)
+        }
+        autoContinuing = fromAutoContinue
+        state = state.copy(passage = retainedPassage, startupError = clearedError)
         try {
             if (!device.acquireFocus()) {
-                state = state.copy(phase = Phase.Paused, startupError = StartupError.FocusDenied)
+                autoContinuing = false
+                state = state.copy(
+                    activeChapter = null,
+                    phase = Phase.Paused,
+                    startupError = ScopedStartupError(
+                        chapter,
+                        StartupError.FocusDenied,
+                        ++errorId,
+                        fromAutoContinue = fromAutoContinue,
+                    ),
+                )
                 return
             }
             val stream = streamFor(chapter)
@@ -227,48 +240,24 @@ class PlaybackController(
             queue = RenderQueue(stream.source, stream.pcm, track.bufferSizeFrames, stream.pcm.completedBefore(startWord))
             lastSaveHead = 0
             track.start()
-            state = state.copy(phase = Phase.Starting)
+            state = state.copy(activeChapter = chapter, phase = Phase.Starting, startupError = null)
         } catch (e: java.io.IOException) {
-            release(StartupError.PlaybackFailed)
+            release(chapter, StartupError.PlaybackFailed, fromAutoContinue)
         } catch (e: RuntimeException) {
-            release(StartupError.PlaybackFailed)
+            release(chapter, StartupError.PlaybackFailed, fromAutoContinue)
         }
-    }
-
-    fun restart(): Long {
-        val chapter = state.selected ?: return generation
-        val resume = state.phase != Phase.Paused
-        if (!resume && chapter !in state.bookmarks) {
-            if (state.passage != null) state = state.copy(passage = null, startupError = null)
-            return generation
-        }
-        try {
-            stopOutput(saveAudibleWord = false)
-            val first = streamFor(chapter).pcm.wordAt(0)?.start
-            if (first != null && chapter in state.bookmarks) {
-                savePosition(chapter, first, passage = null)
-            } else {
-                state = state.copy(passage = null, startupError = null)
-            }
-            if (resume) open(chapter)
-        } catch (e: java.io.IOException) {
-            state = state.copy(startupError = StartupError.PlaybackFailed)
-        } catch (e: RuntimeException) {
-            state = state.copy(startupError = StartupError.PlaybackFailed)
-        }
-        return generation
     }
 
     fun seek(chapter: ChapterKey, sourceOffset: Int, requestId: Long = state.completedSeekId + 1): Long {
         val track = output
         try {
-            if (state.selected != chapter) return generation
+            if (track != null && state.activeChapter != chapter) return generation
             val stream = streamFor(chapter)
             val word = stream.pcm.seekToWord(sourceOffset)?.wordRange() ?: return generation
             if (track != null) {
                 track.pause()
                 if (!observe(track.playedFrames())) {
-                    release(StartupError.PlaybackFailed)
+                    release(chapter, StartupError.PlaybackFailed)
                     return generation
                 }
             }
@@ -282,10 +271,17 @@ class PlaybackController(
                 track.start()
             }
         } catch (_: java.io.IOException) {
-            state = state.copy(startupError = StartupError.PlaybackFailed)
+            if (track == null) {
+                state = state.copy(startupError = ScopedStartupError(chapter, StartupError.PlaybackFailed, ++errorId))
+            } else {
+                release(chapter, StartupError.PlaybackFailed)
+            }
         } catch (_: RuntimeException) {
-            if (track == null) state = state.copy(startupError = StartupError.PlaybackFailed)
-            else release(StartupError.PlaybackFailed)
+            if (track == null) {
+                state = state.copy(startupError = ScopedStartupError(chapter, StartupError.PlaybackFailed, ++errorId))
+            } else {
+                release(chapter, StartupError.PlaybackFailed)
+            }
         } finally {
             completeSeek(requestId)
         }
@@ -297,14 +293,14 @@ class PlaybackController(
         state = state.copy(completedSeekId = requestId)
     }
 
-    fun seekBy(offset: Duration): Long {
-        val chapter = state.selected ?: return generation
+    fun seekBy(chapter: ChapterKey, offset: Duration): Long {
         val track = output
         try {
+            if (track != null && state.activeChapter != chapter) return generation
             if (track != null) {
                 track.pause()
                 if (!observe(track.playedFrames())) {
-                    release(StartupError.PlaybackFailed)
+                    release(chapter, StartupError.PlaybackFailed)
                     return generation
                 }
             }
@@ -321,7 +317,14 @@ class PlaybackController(
             stream.pcm.seekToWord(anchor)
             val word = checkNotNull(stream.pcm.seekByDuration(offset, state.settings.wpm)).wordRange()
             if (track == null && chapter !in state.bookmarks && word.start == first) {
-                if (state.passage != null) state = state.copy(passage = null, startupError = null)
+                val clearPassage = state.passage?.chapter == chapter
+                val clearError = state.startupError?.chapter == chapter
+                if (clearPassage || clearError) {
+                    state = state.copy(
+                        passage = if (clearPassage) null else state.passage,
+                        startupError = if (clearError) null else state.startupError,
+                    )
+                }
                 return generation
             }
             val completed = stream.pcm.completedBefore(word)
@@ -334,11 +337,17 @@ class PlaybackController(
                 track.start()
             }
         } catch (_: java.io.IOException) {
-            if (track == null) state = state.copy(startupError = StartupError.PlaybackFailed)
-            else release(StartupError.PlaybackFailed)
+            if (track == null) {
+                state = state.copy(startupError = ScopedStartupError(chapter, StartupError.PlaybackFailed, ++errorId))
+            } else {
+                release(chapter, StartupError.PlaybackFailed)
+            }
         } catch (_: RuntimeException) {
-            if (track == null) state = state.copy(startupError = StartupError.PlaybackFailed)
-            else release(StartupError.PlaybackFailed)
+            if (track == null) {
+                state = state.copy(startupError = ScopedStartupError(chapter, StartupError.PlaybackFailed, ++errorId))
+            } else {
+                release(chapter, StartupError.PlaybackFailed)
+            }
         }
         return generation
     }
@@ -356,11 +365,12 @@ class PlaybackController(
     fun tick(session: Long): Long {
         if (session != generation) return generation
         val track = output ?: return generation
+        val chapter = state.activeChapter ?: return generation
         val rendered = checkNotNull(queue)
         try {
             val head = track.playedFrames()
             if (!observe(head)) {
-                release(StartupError.PlaybackFailed)
+                release(chapter, StartupError.PlaybackFailed, autoContinuing)
                 return generation
             }
             if (rendered.finished(head)) {
@@ -374,34 +384,31 @@ class PlaybackController(
             rendered.feed(track, state.settings)
             val first = rendered.firstWord
             if (state.phase == Phase.Starting && first != null) {
-                val starting = ChapterPassage(checkNotNull(state.selected), rendered.text, first, rendered.completedWord)
+                val starting = ChapterPassage(chapter, rendered.text, first, rendered.completedWord)
                 if (starting != state.passage) {
                     state = state.copy(passage = starting)
                 }
             }
         } catch (e: RuntimeException) {
-            if (state.phase == Phase.Starting) release(StartupError.PlaybackFailed) else pause()
+            if (state.phase == Phase.Starting) release(chapter, StartupError.PlaybackFailed, autoContinuing) else pause()
         }
         return generation
     }
 
     private fun finishChapter() {
-        val chapter = state.selected
+        val chapter = state.activeChapter
         val heard = state.phase == Phase.Playing
         release()
         if (!heard || chapter == null) return
         if (!saveCompletion(chapter)) return
-        successor()?.let { destination ->
-            select(destination)
-            play()
-        }
+        successor(chapter)?.let { destination -> play(destination, fromAutoContinue = true) }
     }
 
     private fun saveCompletion(chapter: ChapterKey): Boolean {
         try {
             updateRead(chapter, read = true, clearPassage = false)
         } catch (_: RuntimeException) {
-            state = state.copy(startupError = StartupError.CompletionSaveFailed)
+            state = state.copy(startupError = ScopedStartupError(chapter, StartupError.CompletionSaveFailed, ++errorId))
             return false
         }
         return true
@@ -409,7 +416,7 @@ class PlaybackController(
 
     /** A rejected start transaction leaves the previous reading history intact. */
     private fun observe(head: Long): Boolean {
-        val chapter = state.selected ?: return true
+        val chapter = state.activeChapter ?: return true
         val rendered = queue ?: return true
         val word = rendered.advance(head) ?: return true
         val passage = ChapterPassage(chapter, rendered.text, word, rendered.completedWord)
@@ -420,8 +427,10 @@ class PlaybackController(
             } catch (e: RuntimeException) {
                 return false
             }
+            autoContinuing = false
             onCommit("start", generation, head, first)
             state = state.copy(
+                activeChapter = chapter,
                 phase = Phase.Playing,
                 lastPlayed = chapter,
                 unsavedChapters = state.unsavedChapters - chapter,
@@ -441,6 +450,7 @@ class PlaybackController(
 
     private fun stopOutput(saveAudibleWord: Boolean) {
         val track = output ?: return
+        val chapter = state.activeChapter
         var completed = false
         try {
             track.pause()
@@ -454,12 +464,12 @@ class PlaybackController(
                 release()
             }
         }
-        if (completed) saveCompletion(checkNotNull(state.selected))
+        if (completed && chapter != null) saveCompletion(chapter)
     }
 
     private fun checkpoint(): Boolean {
         if (state.phase != Phase.Playing) return false
-        return savePosition(checkNotNull(state.selected), checkNotNull(state.audibleWord), state.passage)
+        return savePosition(checkNotNull(state.activeChapter), checkNotNull(state.audibleWord), state.passage)
     }
 
     // Retry only at a normal save, using the current position rather than replaying an old write.
@@ -475,13 +485,18 @@ class PlaybackController(
             unsavedChapters = if (saved) state.unsavedChapters - chapter else state.unsavedChapters + chapter,
             readChapters = state.readChapters - chapter,
             passage = passage,
-            startupError = null
+            startupError = state.startupError?.takeUnless { it.chapter == chapter }
         )
         return saved
     }
 
-    private fun release(error: StartupError? = null) {
+    private fun release(
+        errorChapter: ChapterKey? = null,
+        error: StartupError? = null,
+        fromAutoContinue: Boolean = false,
+    ) {
         generation++
+        autoContinuing = false
         val track = output
         output = null
         queue = null
@@ -490,7 +505,12 @@ class PlaybackController(
         } finally {
             try { track?.close() } finally {
                 device.abandonFocus()
-                state = state.copy(phase = Phase.Paused, startupError = error)
+                val scopedError = if (errorChapter != null && error != null) {
+                    ScopedStartupError(errorChapter, error, ++errorId, fromAutoContinue = fromAutoContinue)
+                } else {
+                    null
+                }
+                state = state.copy(activeChapter = null, phase = Phase.Paused, startupError = scopedError)
             }
         }
     }

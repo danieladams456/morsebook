@@ -126,6 +126,7 @@ class DesignSystemTest {
         val icons = listOf(
             MorsebookIcons.Back,
             MorsebookIcons.ArrowDown,
+            MorsebookIcons.ChevronDown,
             MorsebookIcons.Add,
             MorsebookIcons.Minus,
             MorsebookIcons.MoreVert,

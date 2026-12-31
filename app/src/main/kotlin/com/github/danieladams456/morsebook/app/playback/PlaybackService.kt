@@ -35,13 +35,10 @@ interface PlaybackControls {
     suspend fun preview(chapter: ChapterKey, offset: Int): ChapterPassage
     fun setRead(chapter: ChapterKey, read: Boolean)
     val state: StateFlow<PlaybackState>
-    fun select(chapter: ChapterKey)
     fun requestPlay(chapter: ChapterKey)
     fun pause()
-    fun next(source: ChapterKey)
     fun seek(chapter: ChapterKey, sourceOffset: Int): Long
-    fun seekBy(offset: Duration)
-    fun restart()
+    fun seekBy(chapter: ChapterKey, offset: Duration)
     fun adjustSettings(wpmDelta: Int = 0, toneDelta: Int = 0)
     fun setTextMode(mode: PlaybackTextMode)
 }
@@ -82,6 +79,7 @@ class PlaybackRuntime internal constructor(
     private var activeOwner: PlaybackService? = null
     private var stopActiveService: (() -> Unit)? = null
     private val request = AtomicLong()
+    private var pendingPlayChapter: ChapterKey? = null
     private var nextSeekId = 0L
 
     init {
@@ -133,13 +131,17 @@ class PlaybackRuntime internal constructor(
 
     private val libraryPlayback = object : LibraryPlayback {
         override suspend fun reserve(id: String) = withContext(playbackDispatcher) {
-            val selected = controller.state.selected?.book == id
+            val active = controller.state.activeChapter?.book == id
+            val affectsLastPlayed = controller.state.lastPlayed?.book == id
             synchronized(request) {
                 reserved = id
-                if (selected) request.incrementAndGet()
+                if (active || affectsLastPlayed || pendingPlayChapter?.book == id) {
+                    request.incrementAndGet()
+                    pendingPlayChapter = null
+                }
             }
-            // Leave the paused selection and audible bookmark intact until deletion commits.
-            if (selected) controller.pause()
+            // Leave the paused lastPlayed and audible bookmark intact until deletion commits.
+            if (active) controller.pause()
         }
 
         override suspend fun release(id: String, removed: Boolean) = withContext(playbackDispatcher) {
@@ -184,11 +186,6 @@ class PlaybackRuntime internal constructor(
         }
     }
 
-    override fun select(chapter: ChapterKey) {
-        if (nextRequest(chapter.book) < 0) return
-        execute { if (available(chapter.book)) controller.select(chapter) }
-    }
-
     override fun setRead(chapter: ChapterKey, read: Boolean) {
         val ticket = request.get()
         execute {
@@ -196,9 +193,13 @@ class PlaybackRuntime internal constructor(
                 reportStatusFailure("Chapter status unchanged. Try again when the book is available.")
                 return@execute
             }
-            if (controller.state.selected == chapter) {
-                // Cancel a pending Play for this selection while preserving a later explicit Play.
-                request.compareAndSet(ticket, ticket + 1)
+            synchronized(request) {
+                if (controller.state.activeChapter == chapter || pendingPlayChapter == chapter) {
+                    // Cancel a pending Play for this chapter while preserving a later explicit Play.
+                    if (request.compareAndSet(ticket, ticket + 1)) {
+                        pendingPlayChapter = null
+                    }
+                }
             }
             try {
                 controller.setRead(chapter, read)
@@ -216,14 +217,19 @@ class PlaybackRuntime internal constructor(
     }
 
     // Ticket issuance and invalidation must be atomic even when service delivery is delayed.
-    fun nextRequest(book: String? = state.value.selected?.book): Long = synchronized(request) {
-        if (book != null && book == reserved) -1L else request.incrementAndGet()
+    fun nextRequest(book: String? = state.value.activeChapter?.book ?: state.value.lastPlayed?.book): Long =
+        nextRequestFor(book, chapter = null)
+
+    private fun nextRequestFor(book: String?, chapter: ChapterKey?): Long = synchronized(request) {
+        if (book != null && book == reserved) -1L else {
+            pendingPlayChapter = chapter
+            request.incrementAndGet()
+        }
     }
 
     override fun requestPlay(chapter: ChapterKey) {
-        val ticket = nextRequest(chapter.book)
+        val ticket = nextRequestFor(chapter.book, chapter)
         if (ticket < 0) return
-        execute { if (available(chapter.book)) controller.select(chapter) }
         context.startForegroundService(Intent(context, PlaybackService::class.java)
             .putExtra("request", ticket)
             .putExtra("book", chapter.book).putExtra("chapter", chapter.chapter))
@@ -251,23 +257,11 @@ class PlaybackRuntime internal constructor(
     }
 
     override fun pause() {
-        request.incrementAndGet()
-        execute { controller.pause() }
-    }
-
-    override fun next(source: ChapterKey) {
-        val ticket = request.get()
-        execute {
-            if (available(source.book) && controller.state.selected == source) {
-                tickSession = controller.next(source)
-                if (controller.state.selected != source) request.compareAndSet(ticket, ticket + 1)
-            }
+        synchronized(request) {
+            pendingPlayChapter = null
+            request.incrementAndGet()
         }
-    }
-
-    override fun restart() {
-        if (nextRequest() < 0) return
-        execute { if (controller.state.selected?.book != reserved) tickSession = controller.restart() }
+        execute { controller.pause() }
     }
 
     @Synchronized
@@ -280,24 +274,37 @@ class PlaybackRuntime internal constructor(
         return id
     }
 
-    override fun seekBy(offset: Duration) {
+    override fun seekBy(chapter: ChapterKey, offset: Duration) {
         execute {
-            val chapter = controller.state.selected
-            if (chapter != null && available(chapter.book)) tickSession = controller.seekBy(offset)
+            if (available(chapter.book)) tickSession = controller.seekBy(chapter, offset)
         }
     }
 
-    fun start(ticket: Long, chapter: ChapterKey?, owner: PlaybackService, stopped: () -> Unit) {
+    fun start(
+        ticket: Long,
+        chapter: ChapterKey?,
+        owner: PlaybackService,
+        rejectedWhileActive: () -> Unit = {},
+        stopped: () -> Unit,
+    ) {
         execute(rejected = stopped) {
             // A notification Play has no chapter. Restoration runs first on this worker.
-            val selected = controller.state.selected
-            if (request.get() != ticket || selected == null || !available(selected.book) || (chapter != null && selected != chapter)) {
+            val target = chapter ?: controller.state.activeChapter ?: controller.state.lastPlayed
+            if (request.get() != ticket || target == null || !available(target.book)) {
                 // stopSelf must use the latest start ID when this session eventually finishes.
-                if (activeOwner === owner) stopActiveService = stopped else stopped()
+                if (activeOwner === owner) {
+                    stopActiveService = stopped
+                    rejectedWhileActive()
+                } else {
+                    stopped()
+                }
                 return@execute
             }
+            synchronized(request) {
+                if (request.get() == ticket) pendingPlayChapter = null
+            }
             ticks?.cancel(false)
-            tickSession = controller.play()
+            tickSession = controller.play(target)
             if (controller.state.phase == Phase.Paused) {
                 activeOwner = null
                 stopActiveService = null
@@ -343,19 +350,31 @@ class PlaybackService : Service() {
         val state = playback.state.value
         val book = intent?.getStringExtra("book")
         val chapter = intent?.getStringExtra("chapter")
-        val key = if (book != null && chapter != null) ChapterKey(book, chapter) else state.selected
+        val fallback = state.activeChapter ?: state.lastPlayed
+        val key = if (book != null && chapter != null) ChapterKey(book, chapter) else fallback
         if (key == null && intent?.action != PlaybackMedia.PLAY && intent?.action != PlaybackMedia.PAUSE) {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        startForeground(PlaybackMedia.ID, playback.media.notification(state.selected ?: key, state.phase))
+        val displayKey = if (intent?.action == PlaybackMedia.PAUSE) fallback else key ?: fallback
+        val displayPhase = if (intent?.action == PlaybackMedia.PAUSE) Phase.Paused else Phase.Starting
+        startForeground(PlaybackMedia.ID, playback.media.notification(displayKey, displayPhase))
         if (intent?.action == PlaybackMedia.PAUSE) {
             playback.pause()
             finishStart(startId)
         } else {
             val ticket = if (intent?.action == PlaybackMedia.PLAY) playback.nextRequest(key?.book)
                 else intent?.getLongExtra("request", -1) ?: -1
-            playback.start(ticket, key, this) { mainHandler.post { finishStart(startId) } }
+            playback.start(
+                ticket = ticket,
+                chapter = key,
+                owner = this,
+                rejectedWhileActive = {
+                    mainHandler.post {
+                        if (latestStart == startId) playback.media.sync()
+                    }
+                },
+            ) { mainHandler.post { finishStart(startId) } }
         }
         return START_NOT_STICKY
     }
@@ -364,7 +383,12 @@ class PlaybackService : Service() {
 
     private fun finishStart(startId: Int) {
         if (latestStart == startId) {
-            stopForeground(if (playback.state.value.selected == null) STOP_FOREGROUND_REMOVE else STOP_FOREGROUND_DETACH)
+            val current = playback.state.value
+            val hasSession = (current.activeChapter ?: current.lastPlayed) != null
+            stopForeground(if (!hasSession) STOP_FOREGROUND_REMOVE else STOP_FOREGROUND_DETACH)
+            if (current.phase == Phase.Paused) {
+                playback.media.sync()
+            }
             stopSelf(startId)
         }
     }

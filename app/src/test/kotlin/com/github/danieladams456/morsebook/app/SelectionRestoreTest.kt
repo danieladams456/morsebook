@@ -43,26 +43,21 @@ class SelectionRestoreTest {
         history: PlaybackState,
         probe: suspend (ChapterKey, Int) -> ChapterPassage = { chapter, _ -> ChapterPassage(chapter, "A", WordRange(0, 1)) },
         onSeek: (ChapterKey, Int) -> Unit = { _, _ -> error("unexpected seek") },
-        onRestart: () -> Unit = { error("unexpected restart") },
         onAdjust: (Int, Int) -> Unit = { _, _ -> error("unexpected edit") },
         onTextMode: (PlaybackTextMode) -> Unit = { error("unexpected text mode") },
-        onNext: (PlaybackState, ChapterKey) -> PlaybackState = { _, _ -> error("unexpected next") },
         edit: (PlaybackState, ChapterKey, Boolean) -> PlaybackState = { _, _, _ -> error("unexpected reading edit") }
     ) = object : PlaybackControls {
         override suspend fun preview(chapter: ChapterKey, offset: Int) = probe(chapter, offset)
         override val state = MutableStateFlow(history)
-        override fun select(chapter: ChapterKey) = error("unexpected selection")
         override fun adjustSettings(wpmDelta: Int, toneDelta: Int) = onAdjust(wpmDelta, toneDelta)
         override fun setTextMode(mode: PlaybackTextMode) = onTextMode(mode)
         override fun pause() = error("unexpected pause")
-        override fun next(source: ChapterKey) { state.value = onNext(state.value, source) }
-        override fun restart() = onRestart()
         private var seekId = 0L
         override fun seek(chapter: ChapterKey, sourceOffset: Int): Long {
             onSeek(chapter, sourceOffset)
             return ++seekId
         }
-        override fun seekBy(offset: Duration) = error("unexpected seekBy")
+        override fun seekBy(chapter: ChapterKey, offset: Duration) = error("unexpected seekBy")
         override fun requestPlay(chapter: ChapterKey) = error("unexpected play")
         override fun setRead(chapter: ChapterKey, read: Boolean) {
             state.value = edit(state.value, chapter, read)
@@ -99,7 +94,7 @@ class SelectionRestoreTest {
             } else {
                 val key = ChapterKey("a", "1")
                 assertEquals(HistoryStatus.Loaded, state.historyStatus)
-                assertEquals(key, state.selected)
+                assertEquals(key, state.lastPlayed)
                 assertEquals(1, state.bookmarks[key])
             }
         }
@@ -111,7 +106,7 @@ class SelectionRestoreTest {
             listOf(ChapterReading("a", "1", 20), ChapterReading("a", "2", 3)),
             LastPlayed("a", "2")) { "😀" }.playbackState()
         assertEquals(mapOf(ChapterKey("a", "2") to 3), history.bookmarks)
-        assertEquals(ChapterKey("a", "2"), history.selected)
+        assertEquals(ChapterKey("a", "2"), history.lastPlayed)
     }
 
     @Test fun freshRouteOpensLastPlayedChapterPausedWithBothIconsAndReadStatuses() {
@@ -121,7 +116,7 @@ class SelectionRestoreTest {
         val history = restoreReading(listOf(book),
             listOf(ChapterReading("a", "1", null), ChapterReading("a", "2", 300)),
             LastPlayed("a", "2")) { "A  😀 E   " }.playbackState()
-        assertEquals(last, history.selected)
+        assertEquals(last, history.lastPlayed)
         assertEquals(6, history.bookmarks[last])
         assertEquals(setOf(read), history.readChapters)
         val controls = restoredControls(history)
@@ -142,7 +137,7 @@ class SelectionRestoreTest {
         val lines = (0..39).map { "Line $it" }
         val source = lines.joinToString("\n")
         val offset = source.indexOf(lines[14]) + 1
-        val history = PlaybackState(selected = chapter, bookmarks = mapOf(chapter to offset))
+        val history = PlaybackState(lastPlayed = chapter, bookmarks = mapOf(chapter to offset))
         var probes = 0
         val controls = restoredControls(history, probe = { key, requested ->
             probes++
@@ -162,7 +157,7 @@ class SelectionRestoreTest {
         for ((line, first) in listOf(0 to 0, 7 to 0, 8 to 1, 39 to 25)) {
             val start = source.indexOf(lines[line])
             ui.runOnIdle {
-                controls.state.value = history.copy(phase = Phase.Playing,
+                controls.state.value = history.copy(activeChapter = chapter, phase = Phase.Playing,
                     passage = ChapterPassage(chapter, source, WordRange(start, minOf(start + 10, source.length))))
             }
             assertWindow(first)
@@ -180,10 +175,10 @@ class SelectionRestoreTest {
         fun passage(line: Int) = ChapterPassage(chapter, source, source.indexOf(lines[line]).let {
             WordRange(it, it + 4)
         })
-        val controls = restoredControls(PlaybackState(selected = chapter, phase = Phase.Playing, passage = passage(0)))
+        val controls = restoredControls(PlaybackState(activeChapter = chapter, lastPlayed = chapter, phase = Phase.Playing, passage = passage(0)))
         ui.setContent {
             val state = controls.state.collectAsState().value
-            ChapterTextPane(checkNotNull(state.selected), state, controls)
+            ChapterTextPane(checkNotNull(state.lastPlayed), state, controls)
         }
         val pane = ui.onNodeWithText("Line ", substring = true)
         val sync = ui.onNodeWithText("sync to audio")
@@ -212,7 +207,7 @@ class SelectionRestoreTest {
         pane.performTouchInput { swipeUp() }
         sync.assertIsDisplayed()
         ui.runOnIdle {
-            controls.state.value = PlaybackState(selected = nextChapter,
+            controls.state.value = PlaybackState(lastPlayed = nextChapter,
                 passage = ChapterPassage(nextChapter, "A short chapter", WordRange(0, 1)))
         }
         ui.onNodeWithText("A short chapter").assertIsDisplayed()
@@ -224,7 +219,7 @@ class SelectionRestoreTest {
     fun flickContinuesAfterReleaseAndSyncStopsIt() {
         val chapter = ChapterKey("a", "1")
         val source = (0..399).joinToString("\n") { "Line $it" }
-        val state = PlaybackState(selected = chapter, phase = Phase.Playing,
+        val state = PlaybackState(activeChapter = chapter, lastPlayed = chapter, phase = Phase.Playing,
             passage = ChapterPassage(chapter, source, WordRange(0, 4)))
         val controls = restoredControls(state)
         ui.setContent { ChapterTextPane(chapter, state, controls) }
@@ -250,7 +245,7 @@ class SelectionRestoreTest {
     fun resizingManuallyScrolledTextKeepsTheFirstVisibleWord() {
         val chapter = ChapterKey("a", "1")
         val source = (100..999).joinToString(" ") { "word$it" }
-        val state = PlaybackState(selected = chapter, phase = Phase.Playing,
+        val state = PlaybackState(activeChapter = chapter, lastPlayed = chapter, phase = Phase.Playing,
             passage = ChapterPassage(chapter, source, WordRange(0, 7)))
         val controls = restoredControls(state)
         val width = mutableStateOf(240.dp)
@@ -278,7 +273,7 @@ class SelectionRestoreTest {
         val chapter = ChapterKey("a", "1")
         val book = Book("a", "Book", listOf(Chapter("1", "One", 400)))
         val source = (100..150).joinToString("\n") { "Line $it" }
-        val controls = restoredControls(PlaybackState(selected = chapter,
+        val controls = restoredControls(PlaybackState(lastPlayed = chapter,
             passage = ChapterPassage(chapter, source, WordRange(0, 4))))
         val restoration = StateRestorationTester(ui)
         restoration.setContent { LibraryBrowser(listOf(book), controls) }
@@ -310,7 +305,7 @@ class SelectionRestoreTest {
             override fun checkpoint(chapter: ChapterKey, offset: Int) = error("disk full")
             override fun setRead(chapter: ChapterKey, read: Boolean) = error("unexpected reading edit")
         })
-        controller.restore(PlaybackState(selected = chapter, passage = ChapterPassage(chapter, source, WordRange(0, 5))))
+        controller.restore(PlaybackState(lastPlayed = chapter, passage = ChapterPassage(chapter, source, WordRange(0, 5))))
         val book = Book("a", "Book", listOf(Chapter("1", "One", source.length)))
         val state = MutableStateFlow(controller.state)
         val controls = object : PlaybackControls by restoredControls(controller.state) {
@@ -346,7 +341,7 @@ class SelectionRestoreTest {
             Chapter("2", "Chapter II", 20)
         ))
         val commands = mutableListOf<String>()
-        val state = MutableStateFlow(PlaybackState(selected = chapter))
+        val state = MutableStateFlow(PlaybackState(lastPlayed = chapter))
         val controls = object : PlaybackControls by restoredControls(
             state.value,
             onAdjust = { speed, tone -> commands += "adjust $speed $tone" },
@@ -358,14 +353,14 @@ class SelectionRestoreTest {
             override val state = state
             override fun requestPlay(chapter: ChapterKey) {
                 commands += "play ${chapter.chapter}"
-                state.value = state.value.copy(phase = Phase.Playing)
+                state.value = state.value.copy(activeChapter = chapter, lastPlayed = chapter, phase = Phase.Playing)
             }
             override fun pause() {
                 commands += "pause"
-                state.value = state.value.copy(phase = Phase.Paused)
+                state.value = state.value.copy(activeChapter = null, phase = Phase.Paused)
             }
-            override fun seekBy(offset: Duration) {
-                commands += "seekBy $offset"
+            override fun seekBy(chapter: ChapterKey, offset: Duration) {
+                commands += "seekBy ${chapter.chapter} $offset"
             }
         }
         ui.setContent {
@@ -384,7 +379,7 @@ class SelectionRestoreTest {
         ui.onNodeWithContentDescription("Increase Sidetone").assertIsDisplayed().performClick()
         ui.onNodeWithText("Completed").assertIsDisplayed().performClick()
         assertEquals(
-            listOf("play 1", "pause", "seekBy -15s", "adjust 1 0", "adjust 0 10", "textMode CompletedWords"),
+            listOf("play 1", "pause", "seekBy 1 -15s", "adjust 1 0", "adjust 0 10", "textMode CompletedWords"),
             commands,
         )
     }
@@ -398,13 +393,19 @@ class SelectionRestoreTest {
         val firstVisible = source.indexOf(lines[5])
         var target: Pair<ChapterKey, Int>? = null
         val opening = ChapterPassage(chapter, source, WordRange(0, 4))
-        val controls = restoredControls(PlaybackState(selected = chapter, passage = opening),
+        val controls = restoredControls(PlaybackState(lastPlayed = chapter, passage = opening),
             onSeek = { key, offset -> target = key to offset })
         ui.setContent { ChapterTextPane(chapter, controls.state.collectAsState().value, controls) }
         val pane = ui.onNodeWithText("Line ", substring = true)
         val sync = ui.onNodeWithText("sync to audio")
         for (phase in listOf(Phase.Paused, Phase.Playing)) {
-            ui.runOnIdle { controls.state.value = controls.state.value.copy(phase = phase, passage = opening) }
+            ui.runOnIdle {
+                controls.state.value = controls.state.value.copy(
+                    activeChapter = if (phase == Phase.Playing) chapter else null,
+                    phase = phase,
+                    passage = opening,
+                )
+            }
             pane.performTouchInput { swipeUp() }
             sync.assertIsDisplayed()
             assertEquals(null, target)
@@ -426,7 +427,7 @@ class SelectionRestoreTest {
         val source = lines.joinToString("\n")
         val opening = ChapterPassage(chapter, source, WordRange(0, 4))
         var sought = -1
-        val controls = restoredControls(PlaybackState(selected = chapter, passage = opening),
+        val controls = restoredControls(PlaybackState(lastPlayed = chapter, passage = opening),
             onSeek = { _, offset -> sought = offset })
         ui.setContent { ChapterTextPane(chapter, controls.state.collectAsState().value, controls) }
         val pane = ui.onNodeWithText("Line ", substring = true)
@@ -451,7 +452,7 @@ class SelectionRestoreTest {
         ui.mainClock.advanceTimeBy(512)
         assertEquals(151, firstLine())
         ui.runOnIdle { controls.state.value = controls.state.value.copy(
-            completedSeekId = 2, startupError = StartupError.PlaybackFailed) }
+            completedSeekId = 2, startupError = ScopedStartupError(chapter, StartupError.PlaybackFailed, id = 1)) }
         ui.mainClock.advanceTimeBy(512)
         assertEquals(158, firstLine())
         ui.onNodeWithText("sync to audio").assertDoesNotExist()
@@ -462,16 +463,16 @@ class SelectionRestoreTest {
         val two = ChapterKey("a", "2")
         val book = Book("a", "Book", listOf(Chapter("1", "One", 8), Chapter("2", "Two", 8)))
         val pending = mutableMapOf<ChapterKey, kotlinx.coroutines.CompletableDeferred<ChapterPassage>>()
-        val controls = restoredControls(PlaybackState(selected = one), probe = { key, _ ->
+        val controls = restoredControls(PlaybackState(lastPlayed = one), probe = { key, _ ->
             val result = kotlinx.coroutines.CompletableDeferred<ChapterPassage>()
             pending[key] = result
             result.await()
         })
         ui.setContent { LibraryBrowser(listOf(book), controls) }
-        ui.runOnIdle { controls.state.value = controls.state.value.copy(selected = two) }
+        ui.runOnIdle { controls.state.value = controls.state.value.copy(activeChapter = two, lastPlayed = two) }
         ui.runOnIdle {
             pending.getValue(one).complete(ChapterPassage(one, "Old chapter", WordRange(0, 4)))
-            controls.state.value = PlaybackState(selected = two, phase = Phase.Playing,
+            controls.state.value = PlaybackState(activeChapter = two, lastPlayed = two, phase = Phase.Playing,
                 passage = ChapterPassage(two, "Live chapter", WordRange(0, 5)))
         }
         ui.runOnIdle {
@@ -486,7 +487,7 @@ class SelectionRestoreTest {
         val book = Book("a", "Book", listOf(Chapter("1", "One", 10)))
         val history = restoreReading(listOf(book), emptyList(), LastPlayed("a", "removed")) { error("unexpected read") }.playbackState()
         assertEquals(null, history.lastPlayed)
-        assertEquals(null, history.selected)
+        assertEquals(null, history.activeChapter)
         ui.setContent { LibraryBrowser(listOf(book), restoredControls(history)) }
         ui.onNodeWithText("Library").assertIsDisplayed()
         ui.onNodeWithContentDescription("Last played").assertDoesNotExist()
@@ -496,19 +497,19 @@ class SelectionRestoreTest {
         val first = ChapterKey("a", "1")
         val last = ChapterKey("a", "2")
         val book = Book("a", "Book", listOf(Chapter("1", "One", 10), Chapter("2", "Two", 10)))
-        val sought = mutableListOf<Duration>()
-        val state = MutableStateFlow(PlaybackState(selected = first))
+        val sought = mutableListOf<Pair<ChapterKey, Duration>>()
+        val state = MutableStateFlow(PlaybackState(lastPlayed = first))
         val controls = object : PlaybackControls by restoredControls(state.value) {
             override val state = state
-            override fun seekBy(offset: Duration) { sought += offset }
+            override fun seekBy(chapter: ChapterKey, offset: Duration) { sought += chapter to offset }
         }
         ui.setContent { LibraryBrowser(listOf(book), controls) }
         ui.onNodeWithText("One").assertIsDisplayed()
         ui.onNodeWithText("Restart").assertDoesNotExist()
         ui.onNodeWithText("Next").assertDoesNotExist()
         ui.onNodeWithContentDescription("Back 15 seconds").assertIsEnabled().performClick()
-        assertEquals(listOf((-15).seconds), sought)
-        ui.runOnIdle { state.value = state.value.copy(selected = last) }
+        assertEquals(listOf(first to (-15).seconds), sought)
+        ui.runOnIdle { state.value = state.value.copy(activeChapter = last, lastPlayed = last, phase = Phase.Playing) }
         ui.onNodeWithText("Two").assertIsDisplayed()
     }
 
@@ -524,22 +525,24 @@ class SelectionRestoreTest {
                 readChapters = if (read) state.readChapters + chapter else state.readChapters - chapter)
         }
         ui.setContent { LibraryBrowser(listOf(book), controls) }
-        ui.onNodeWithText("Book").performClick()
-        val one = ui.onNodeWithText("One")
-        val two = ui.onNodeWithText("Two")
+        // Cold start with lastPlayed opens NowPlaying -> Back navigates to Book
+        ui.onNodeWithContentDescription("Back").performClick()
+        val one = ui.onNodeWithTag("chapter-row-1")
+        val two = ui.onNodeWithTag("chapter-row-2")
         val progress = hasAnyDescendant(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
-        val readIndicator = hasContentDescription("Read")
+        val readIndicator = hasAnyDescendant(hasContentDescription("Read"))
+        val lastPlayedIndicator = hasAnyDescendant(hasContentDescription("Last played"))
 
         one.assert(progress)
         one.performTouchInput { longClick() }
         ui.onNodeWithText("Mark as unread").assertDoesNotExist()
         ui.onNodeWithText("Mark as read").assertIsDisplayed().performClick()
-        one.assert(progress.not()).assert(readIndicator).assert(hasContentDescription("Last played"))
+        one.assert(progress.not()).assert(readIndicator).assert(lastPlayedIndicator)
 
         one.performTouchInput { longClick() }
         ui.onNodeWithText("Mark as read").assertDoesNotExist()
         ui.onNodeWithText("Mark as unread").assertIsDisplayed().performClick()
-        one.assert(progress.not()).assert(readIndicator.not()).assert(hasContentDescription("Last played"))
+        one.assert(progress.not()).assert(readIndicator.not()).assert(lastPlayedIndicator)
 
         two.assert(progress.not()).assert(readIndicator.not())
         two.performTouchInput { longClick() }
@@ -553,39 +556,40 @@ class SelectionRestoreTest {
         val last = ChapterKey("a", "2")
         val commands = mutableListOf<String>()
         val controls = object : PlaybackControls {
-            override suspend fun preview(chapter: ChapterKey, offset: Int) = error("unexpected preview")
+            override suspend fun preview(chapter: ChapterKey, offset: Int) =
+                ChapterPassage(chapter, "Preview text for ${chapter.chapter}", WordRange(0, 7))
             override val state = MutableStateFlow(PlaybackState(lastPlayed = last,
                 bookmarks = mapOf(last to 7)))
-            override fun select(chapter: ChapterKey) { commands += "select ${chapter.chapter}" }
-            override fun requestPlay(chapter: ChapterKey) { commands += "play" }
+            override fun requestPlay(chapter: ChapterKey) { commands += "play ${chapter.chapter}" }
             override fun adjustSettings(wpmDelta: Int, toneDelta: Int) { commands += "adjust $wpmDelta $toneDelta" }
             override fun setTextMode(mode: PlaybackTextMode) { commands += "textMode $mode" }
             override fun pause() { commands += "pause" }
-            override fun next(source: ChapterKey) { commands += "next" }
             override fun seek(chapter: ChapterKey, sourceOffset: Int) = error("unexpected seek")
-            override fun seekBy(offset: Duration) { commands += "seekBy $offset" }
-            override fun restart() { commands += "restart" }
+            override fun seekBy(chapter: ChapterKey, offset: Duration) { commands += "seekBy ${chapter.chapter} $offset" }
             override fun setRead(chapter: ChapterKey, read: Boolean) { commands += "set read ${chapter.chapter} $read" }
         }
         val book = Book("a", "Book", listOf(Chapter("2", "Two", 20), Chapter("5", "Five", 20)))
         val restoration = StateRestorationTester(ui)
         restoration.setContent { LibraryBrowser(listOf(book), controls) }
-        ui.onNodeWithText("Book").performClick()
+        // Cold start opens lastPlayed ("Two") -> Back to Book
+        ui.onNodeWithContentDescription("Back").performClick()
         val progress = SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)
-        ui.onNodeWithText("Two").assert(hasAnyDescendant(hasProgressBarRangeInfo(ProgressBarRangeInfo(0.35f, 0f..1f))))
-        ui.onNodeWithText("Five").assert(hasAnyDescendant(progress).not())
-        ui.onNodeWithText("Five").performClick()
-        assertEquals(listOf("select 5"), commands)
+        ui.onNodeWithTag("chapter-row-2").assert(hasAnyDescendant(hasProgressBarRangeInfo(ProgressBarRangeInfo(0.35f, 0f..1f))))
+        ui.onNodeWithTag("chapter-row-5").assert(hasAnyDescendant(progress).not())
+        ui.onNodeWithTag("chapter-row-5").performClick()
+        // Peeking at another chapter when paused sends no playback commands and preserves lastPlayed
+        assertEquals(emptyList(), commands)
+        assertEquals(last, controls.state.value.lastPlayed)
         restoration.emulateSavedInstanceStateRestore()
         ui.onNodeWithText("Five").assertIsDisplayed()
         ui.onNodeWithContentDescription("Play").assertIsDisplayed()
-        assertEquals(listOf("select 5"), commands)
+        assertEquals(emptyList(), commands)
         ui.onNodeWithText("20 WPM").assertIsDisplayed()
         ui.onNodeWithText("500 Hz").assertIsDisplayed()
         ui.onNodeWithContentDescription("Playback settings").performClick()
         ui.onNodeWithContentDescription("Increase CW speed").performClick()
         ui.onNodeWithContentDescription("Decrease Sidetone").performClick()
-        assertEquals(listOf("select 5", "adjust 1 0", "adjust 0 -10"), commands)
+        assertEquals(listOf("adjust 1 0", "adjust 0 -10"), commands)
     }
 
     @Test
@@ -596,7 +600,7 @@ class SelectionRestoreTest {
             "\n\nFrom the depths there rose a long drawn rumbling roar. The outlet to Deception Pass closed forever.\n\n"
         val stream = MorsePcmStream.open(StreamOptions(source, 48_000))
         val sought = mutableListOf<Int>()
-        val initial = PlaybackState(selected = chapter, phase = Phase.Paused, passage = ChapterPassage(chapter, source, WordRange(0, 4)))
+        val initial = PlaybackState(lastPlayed = chapter, phase = Phase.Paused, passage = ChapterPassage(chapter, source, WordRange(0, 4)))
         lateinit var stateFlow: MutableStateFlow<PlaybackState>
         val controls = restoredControls(
             initial,

@@ -62,7 +62,7 @@ class RepairPlaybackTest {
         drain()
 
         assertFalse(replacement.exists())
-        assertEquals(key, runtime.state.value.selected)
+        assertEquals(key, runtime.state.value.lastPlayed)
         assertEquals(6, runtime.state.value.bookmarks[key])
     }
 
@@ -74,7 +74,7 @@ class RepairPlaybackTest {
         drain()
 
         val state = runtime.state.value
-        assertEquals(key, state.selected)
+        assertEquals(key, state.lastPlayed)
         assertEquals(Phase.Paused, state.phase)
         val saved = worker.submit<Int?> { app.reading.chapters().single().offset }.get(10, TimeUnit.SECONDS)
         assertEquals(6, saved)
@@ -100,9 +100,9 @@ class RepairPlaybackTest {
         assertFailsWith<RepairPending> { library.addGutenberg(entry) { error("Unexpected download") } }
         assertTrue(replacement.exists())
         assertTrue(library.books.value.isEmpty())
-        runtime.select(key)
+        runtime.seekBy(key, (-15).seconds)
         drain()
-        assertNull(runtime.state.value.selected)
+        assertNull(runtime.state.value.lastPlayed)
 
         runtime.coordinator.repair(entry.preferred, BookImporter { error("Unexpected download") })
         drain()
@@ -152,11 +152,11 @@ class RepairPlaybackTest {
         try {
             entered.await()
             val blocked = ChapterKey(other.id, "1")
-            runtime.select(blocked)
             runtime.setRead(blocked, true)
             runtime.requestPlay(blocked)
             drain()
-            assertEquals(key, runtime.state.value.selected)
+            assertEquals(key, runtime.state.value.lastPlayed)
+            assertEquals(key, runtime.state.value.activeChapter)
             assertFalse(blocked in runtime.state.value.readChapters)
             val before = writes.value
             runtime.seek(key, 0)
@@ -190,7 +190,7 @@ class RepairPlaybackTest {
         runtime.start(ticket, key, PlaybackService()) { stopped.complete(Unit) }
         stopped.await()
         drain()
-        assertEquals(key, runtime.state.value.selected)
+        assertEquals(key, runtime.state.value.lastPlayed)
         assertEquals(Phase.Paused, runtime.state.value.phase)
         assertEquals(6, runtime.state.value.bookmarks[key])
         assertTrue(target.exists())
@@ -230,7 +230,7 @@ class RepairPlaybackTest {
         val stopped = CompletableDeferred<Unit>()
         var failure: StartupError? = null
         runtime.start(runtime.nextRequest(), key, PlaybackService()) {
-            failure = runtime.state.value.startupError
+            failure = runtime.state.value.startupErrorFor(key)
             stopped.complete(Unit)
         }
         runtime.seek(key, 0)
@@ -245,7 +245,7 @@ class RepairPlaybackTest {
 
     @Test fun reservedSeekCompletesWithoutChangingTheBookmark() = duringFailedDeletion { runtime ->
         val seek = runtime.seek(key, 0)
-        runtime.seekBy((-15).seconds)
+        runtime.seekBy(key, (-15).seconds)
         drain()
         assertEquals(seek, runtime.state.value.completedSeekId)
         assertEquals(6, runtime.state.value.bookmarks[key])
@@ -298,7 +298,7 @@ class RepairPlaybackTest {
         assertEquals(20, runtime.state.value.bookmarks[key])
 
         // Paused backward seek by 960ms (-2 words: 20 -> 16).
-        runtime.seekBy((-960).milliseconds)
+        runtime.seekBy(key, (-960).milliseconds)
         drain()
         assertEquals(Phase.Paused, runtime.state.value.phase)
         assertEquals(16, runtime.state.value.bookmarks[key])
@@ -311,7 +311,7 @@ class RepairPlaybackTest {
         runtime.state.first { it.phase == Phase.Playing }
         val startsBefore = starts.get()
         val flushesBefore = flushes.get()
-        runtime.seekBy((-960).milliseconds) // 16 -> 12
+        runtime.seekBy(key, (-960).milliseconds) // 16 -> 12
         drain()
         acceptedCount.first { it >= 4096 }
         assertEquals(Phase.Playing, runtime.state.value.phase)
@@ -373,7 +373,8 @@ class RepairPlaybackTest {
         val runtime = PlaybackRuntime(app, worker, PlaybackSettings(app.store))
         runtime.ready.await()
         drain()
-        assertNull(runtime.state.value.selected)
+        assertNull(runtime.state.value.lastPlayed)
+        assertNull(runtime.state.value.activeChapter)
         assertTrue(worker.submit<Boolean> { app.reading.chapters().isEmpty() }.get(5, TimeUnit.SECONDS))
         assertFalse(pending.exists())
     }

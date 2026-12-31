@@ -33,8 +33,9 @@ class AudioFixtureTest {
                 }
             }
             val player = PlaybackController({ "AE T" }, device)
-            player.restore(PlaybackState(selected = ChapterKey("fixture", "mixed"), settings = SynthesisOptions(20, 600)))
-            val session = player.play()
+            val key = ChapterKey("fixture", "mixed")
+            player.restore(PlaybackState(settings = SynthesisOptions(20, 600)))
+            val session = player.play(key)
             try {
                 player.tick(session)
                 assertEquals(256, accepted.size)
@@ -70,10 +71,10 @@ class AudioFixtureTest {
                 }
             }
             val player = PlaybackController({ "AE T" }, device)
-            player.restore(PlaybackState(selected = key, bookmarks = mapOf(key to 3),
+            player.restore(PlaybackState(bookmarks = mapOf(key to 3),
                 settings = SynthesisOptions(20, 600)))
             repeat(2) {
-                val session = player.play()
+                val session = player.play(key)
                 try {
                     assertEquals(Phase.Starting, player.state.phase)
                     val deadline = SystemClock.elapsedRealtime() + 10000
@@ -118,8 +119,7 @@ class AudioFixtureTest {
                 }
                 val player = PlaybackController({ "AE T" }, device)
                 player.changeSettings(SynthesisOptions(20, 600))
-                player.select(ChapterKey("fixture", "ae-t"))
-                val session = player.play()
+                val session = player.play(ChapterKey("fixture", "ae-t"))
                 try {
                     val deadline = SystemClock.elapsedRealtime() + 10000
                     while (player.state.phase != Phase.Paused && SystemClock.elapsedRealtime() < deadline) {
@@ -154,8 +154,7 @@ class AudioFixtureTest {
                 override fun open(): PcmOutput = audio.open().also { opened++ }
             }
             val player = PlaybackController({ text }, device)
-            player.select(chapter)
-            val old = player.play()
+            val old = player.play(chapter)
             try {
                 val deadline = SystemClock.elapsedRealtime() + 10000
                 while (player.state.phase == Phase.Starting && SystemClock.elapsedRealtime() < deadline) {

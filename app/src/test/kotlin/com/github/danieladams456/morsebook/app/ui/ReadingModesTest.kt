@@ -95,16 +95,13 @@ class ReadingModesTest {
             return stateFlow.value.passage ?: ChapterPassage(chapter, "Alpha Beta", WordRange(0, 5), null)
         }
         override fun setRead(chapter: ChapterKey, read: Boolean) = Unit
-        override fun select(chapter: ChapterKey) = Unit
         override fun requestPlay(chapter: ChapterKey) = Unit
         override fun pause() = Unit
-        override fun next(source: ChapterKey) = Unit
         override fun seek(chapter: ChapterKey, sourceOffset: Int): Long {
             onSeek(chapter, sourceOffset)
             return ++seekId
         }
-        override fun seekBy(offset: Duration) = Unit
-        override fun restart() = Unit
+        override fun seekBy(chapter: ChapterKey, offset: Duration) = Unit
         override fun adjustSettings(wpmDelta: Int, toneDelta: Int) = Unit
         override fun setTextMode(mode: PlaybackTextMode) {
             stateFlow.value = stateFlow.value.copy(textMode = mode)
@@ -154,7 +151,7 @@ class ReadingModesTest {
         val sought = mutableListOf<Int>()
         val stateFlow = MutableStateFlow(
             PlaybackState(
-                selected = ch,
+                lastPlayed = ch,
                 phase = Phase.Paused,
                 textMode = PlaybackTextMode.CompletedWords,
                 passage = ChapterPassage(ch, text, word = alpha, completedWord = null),
@@ -179,7 +176,7 @@ class ReadingModesTest {
         assertTrue(sought.isEmpty())
 
         // 2. Playing before first word finishes: hides prompt, shows gilt listening caret, still conceals Alpha
-        stateFlow.value = stateFlow.value.copy(phase = Phase.Playing)
+        stateFlow.value = stateFlow.value.copy(activeChapter = ch, phase = Phase.Playing)
         ui.waitForIdle()
         ui.onNodeWithTag(COMPLETED_EMPTY_PROMPT_TEST_TAG).assertDoesNotExist()
         ui.onNodeWithTag(COMPLETED_EMPTY_CARET_TEST_TAG).assertIsDisplayed()
@@ -207,12 +204,13 @@ class ReadingModesTest {
         assertTrue(sought.single() in 0..alpha.endExclusive)
 
         // 4. Mid-word pause during Beta: Beta stays concealed ("Alpha," remains revealed)
-        stateFlow.value = stateFlow.value.copy(phase = Phase.Paused)
+        stateFlow.value = stateFlow.value.copy(activeChapter = null, phase = Phase.Paused)
         ui.waitForIdle()
         assertEquals("Alpha,", visibleText())
 
         // 5. Chapter completion: final word Gamma + period revealed cleanly
         stateFlow.value = stateFlow.value.copy(
+            activeChapter = null,
             phase = Phase.Paused,
             readChapters = setOf(ch),
             passage = ChapterPassage(ch, text, word = gamma, completedWord = gamma),
@@ -234,7 +232,8 @@ class ReadingModesTest {
         }
         val stateFlow = MutableStateFlow(
             PlaybackState(
-                selected = ch,
+                activeChapter = ch,
+                lastPlayed = ch,
                 phase = Phase.Playing,
                 textMode = PlaybackTextMode.CompletedWords,
                 passage = ChapterPassage(ch, text, word = wordOnLine(30), completedWord = wordOnLine(29)),
@@ -293,7 +292,7 @@ class ReadingModesTest {
         var previewCalls = 0
         val stateFlow = MutableStateFlow(
             PlaybackState(
-                selected = ch,
+                lastPlayed = ch,
                 phase = Phase.Paused,
                 textMode = PlaybackTextMode.Hidden,
             ),
@@ -348,7 +347,8 @@ class ReadingModesTest {
         val text = (1..50).joinToString("\n") { "Line $it of synchronized literary prose." }
         val ch = ChapterKey("riders", "03")
         val state = PlaybackState(
-            selected = ch,
+            activeChapter = ch,
+            lastPlayed = ch,
             phase = Phase.Playing,
             textMode = PlaybackTextMode.FullText,
             passage = ChapterPassage(ch, text, WordRange(0, 4)),
@@ -396,7 +396,8 @@ class ReadingModesTest {
         val longWord = "pneumonoultramicroscopicsilicovolcanoconiosis"
         val ch = ChapterKey("riders", "03")
         val state = PlaybackState(
-            selected = ch,
+            activeChapter = ch,
+            lastPlayed = ch,
             phase = Phase.Playing,
             textMode = PlaybackTextMode.FullText,
             passage = ChapterPassage(ch, "$longWord followed by prose.", WordRange(0, longWord.length)),
@@ -437,7 +438,8 @@ class ReadingModesTest {
         }
         val stateFlow = MutableStateFlow(
             PlaybackState(
-                selected = ch,
+                activeChapter = ch,
+                lastPlayed = ch,
                 phase = Phase.Playing,
                 textMode = PlaybackTextMode.CompletedWords,
                 passage = ChapterPassage(ch, text, word = wordOnLine(30), completedWord = wordOnLine(29)),
@@ -496,7 +498,8 @@ class ReadingModesTest {
         val anchor = mutableStateOf<Int?>(text.indexOf("Line 20 prose."))
         val stateFlow = MutableStateFlow(
             PlaybackState(
-                selected = ch,
+                activeChapter = ch,
+                lastPlayed = ch,
                 phase = Phase.Playing,
                 textMode = PlaybackTextMode.CompletedWords,
                 passage = ChapterPassage(ch, text, word = wordOnLine(2), completedWord = wordOnLine(1)),
@@ -531,7 +534,8 @@ class ReadingModesTest {
         val text = "Alpha beta gamma delta."
         val ch = ChapterKey("riders", "03")
         val state = PlaybackState(
-            selected = ch,
+            activeChapter = ch,
+            lastPlayed = ch,
             phase = Phase.Playing,
             textMode = PlaybackTextMode.FullText,
             passage = ChapterPassage(ch, text, WordRange(0, 5)),
@@ -574,7 +578,7 @@ class ReadingModesTest {
         val ch = ChapterKey(book.id, "03")
         val stateFlow = MutableStateFlow(
             PlaybackState(
-                selected = ch,
+                lastPlayed = ch,
                 phase = Phase.Paused,
                 textMode = PlaybackTextMode.FullText,
                 passage = ChapterPassage(ch, text, WordRange(0, 5), null),
@@ -695,7 +699,8 @@ class ReadingModesTest {
         }
         val stateFlow = MutableStateFlow(
             PlaybackState(
-                selected = ch,
+                activeChapter = ch,
+                lastPlayed = ch,
                 phase = Phase.Playing,
                 textMode = PlaybackTextMode.CompletedWords,
                 passage = ChapterPassage(ch, text, word = wordRange(24, "beta"), completedWord = wordRange(24, "alpha")),

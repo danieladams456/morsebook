@@ -7,8 +7,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -29,6 +34,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
+import kotlin.time.Duration.Companion.seconds
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -149,7 +155,7 @@ internal fun LibraryBrowser(
     }
 
     val backStack = rememberSaveable(saver = routeBackStackSaver()) {
-        initialBackStack(books, playbackState.selected)
+        initialBackStack(books, playbackState.lastPlayed)
     }
 
     // A removal may finish during activity recreation.
@@ -167,7 +173,13 @@ internal fun LibraryBrowser(
 
     val activeBook = when (val top = backStack.lastOrNull()) {
         is Route.Book -> books.find { it.id == top.bookId }
-        is Route.NowPlaying -> books.find { it.id == top.bookId }
+        is Route.NowPlaying -> {
+            val followedBookId = if (top.followActive) {
+                (playbackState.activeChapter ?: playbackState.lastPlayed)?.book
+                    ?.takeIf { top.presentation == NowPlayingPresentation.Expanded || it == top.bookId }
+            } else null
+            books.find { it.id == (followedBookId ?: top.bookId) }
+        }
         else -> null
     }
     LaunchedEffect(activeBook?.id) {
@@ -175,9 +187,41 @@ internal fun LibraryBrowser(
         ensureInstalledCover?.invoke(target)
     }
 
+    val miniPlayerTarget = remember(books, playbackState.lastPlayed) {
+        val key = playbackState.lastPlayed ?: return@remember null
+        val book = books.find { it.id == key.book } ?: return@remember null
+        val chapter = book.chapters.find { it.id == key.chapter } ?: return@remember null
+        book to chapter
+    }
+    val miniPlayerClearance = if (miniPlayerTarget != null) MINI_PLAYER_CLEARANCE else 0.dp
+    var activeNowPlayingEntries by remember { mutableIntStateOf(0) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    var lastHandledErrorId by rememberSaveable { mutableLongStateOf(playbackState.startupError?.id ?: 0L) }
+    val isOnNowPlaying = backStack.lastOrNull() is Route.NowPlaying
+    LaunchedEffect(playbackState.startupError, playbackState.lastPlayed, isOnNowPlaying) {
+        val failure = playbackState.startupError ?: return@LaunchedEffect
+        if (failure.id == lastHandledErrorId) return@LaunchedEffect
+        lastHandledErrorId = failure.id
+        if (
+            !isOnNowPlaying &&
+            (failure.chapter == playbackState.lastPlayed ||
+                (failure.fromAutoContinue && failure.chapter.book == playbackState.lastPlayed?.book)) &&
+            (failure.error == StartupError.FocusDenied || failure.error == StartupError.PlaybackFailed)
+        ) {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(
+                message = startupErrorMessage(failure.error),
+                duration = SnackbarDuration.Short,
+            )
+        }
+    }
+
     var activeCatalogModel by remember { mutableStateOf<CatalogBrowserModel?>(null) }
     fun pushIfTop(expectedTop: Route, target: Route): Boolean {
-        if (backStack.lastOrNull() != expectedTop || expectedTop == target) return false
+        val top = backStack.lastOrNull() ?: return false
+        if (routeContentKey(top) != routeContentKey(expectedTop) || routeContentKey(expectedTop) == routeContentKey(target)) {
+            return false
+        }
         backStack += target
         return true
     }
@@ -185,7 +229,8 @@ internal fun LibraryBrowser(
         if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
     }
     fun popIfTop(route: Route) {
-        if (backStack.size > 1 && backStack.lastOrNull() == route) {
+        val top = backStack.lastOrNull() ?: return
+        if (backStack.size > 1 && routeContentKey(top) == routeContentKey(route)) {
             backStack.removeAt(backStack.lastIndex)
         }
     }
@@ -223,224 +268,362 @@ internal fun LibraryBrowser(
     ) {
         Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
             NavDisplay(
-            backStack = backStack,
-            onBack = handleBack,
-            entryDecorators = entryDecorators,
-            transitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
-            popTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
-            predictivePopTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
-            entryProvider = entryProvider {
-                entry<Route.Library> {
-                    val libraryScroll = rememberLazyListState()
-                    LibraryScreenScaffold(
-                        title = "Library",
-                        historyUnavailable = playbackState.historyStatus == HistoryStatus.Unavailable,
-                        titleAction = if (catalogFactory != null) ({
-                            IconButton(onClick = { pushIfTop(Route.Library, Route.Catalog()) }) {
-                                Icon(
-                                    MorsebookIcons.Add,
-                                    contentDescription = "Find Books",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                )
+                backStack = backStack,
+                onBack = handleBack,
+                entryDecorators = entryDecorators,
+                transitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
+                popTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
+                predictivePopTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
+                entryProvider = entryProvider {
+                    entry<Route.Library>(clazzContentKey = { routeContentKey(it) }) {
+                        val libraryScroll = rememberLazyListState()
+                        LibraryScreenScaffold(
+                            title = "Library",
+                            historyUnavailable = playbackState.historyStatus == HistoryStatus.Unavailable,
+                            titleAction = if (catalogFactory != null) ({
+                                IconButton(onClick = { pushIfTop(Route.Library, Route.Catalog()) }) {
+                                    Icon(
+                                        MorsebookIcons.Add,
+                                        contentDescription = "Find Books",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }) else null,
+                        ) {
+                            LazyColumn(
+                                state = libraryScroll,
+                                contentPadding = PaddingValues(bottom = miniPlayerClearance),
+                            ) {
+                                if (books.isEmpty() && unavailable.isEmpty() && pending.isEmpty()) {
+                                    item {
+                                        Text(
+                                            "Your library is empty. Use Find Books to add a book.",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                items(pending.entries.toList(), key = { "pending:${it.key}" }) { (_, title) ->
+                                    ListItem(
+                                        headlineContent = {
+                                            Text(title, style = MaterialTheme.typography.titleMedium, color = MorsebookTheme.colors.mutedText)
+                                        },
+                                        supportingContent = {
+                                            Text(
+                                                "Deletion pending. Will retry at startup.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        },
+                                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
+                                    )
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                }
+                                items(unavailable.entries.toList(), key = { "unavailable:${it.key}" }) { (id, title) ->
+                                    if (deleteBook != null) DeleteBookAction(
+                                        id,
+                                        title,
+                                        deleteBook,
+                                        unavailable = true,
+                                        repair = if (catalogFactory != null) ({ pushIfTop(Route.Library, Route.Catalog(repairId = id)) }) else null,
+                                    )
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                }
+                                items(books, key = { it.id }) { item ->
+                                    Box(Modifier.testTag("book-row-${item.id}")) {
+                                        BrowseRow(
+                                            item.title,
+                                            playbackState.lastPlayed?.book == item.id,
+                                            supportingText = item.compactAuthors.takeIf { it.isNotBlank() },
+                                            leadingContent = {
+                                                BookCoverArt(
+                                                    book = item,
+                                                    size = CoverArtSize.Thumbnail,
+                                                )
+                                            },
+                                        ) { pushIfTop(Route.Library, Route.Book(item.id)) }
+                                    }
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                }
                             }
-                        }) else null,
-                    ) {
-                        LazyColumn(state = libraryScroll) {
-                            if (books.isEmpty() && unavailable.isEmpty() && pending.isEmpty()) {
-                                item {
+                        }
+                    }
+
+                    entry<Route.Book>(clazzContentKey = { routeContentKey(it) }) { route ->
+                        val book = books.find { it.id == route.bookId } ?: return@entry
+                        val bookScroll = rememberScrollState()
+                        LibraryScreenScaffold(
+                            title = book.title,
+                            titleStyle = MaterialTheme.typography.headlineLarge,
+                            historyUnavailable = playbackState.historyStatus == HistoryStatus.Unavailable,
+                            onBack = { popIfTop(route) },
+                            topAction = if (deleteBook != null) ({
+                                key(book.id) { DeleteBookAction(book.id, book.title, deleteBook) }
+                            }) else null,
+                        ) {
+                            Column(
+                                Modifier
+                                    .verticalScroll(bookScroll)
+                                    .padding(bottom = miniPlayerClearance),
+                            ) {
+                                if (book.subtitle.isNotBlank()) {
                                     Text(
-                                        "Your library is empty. Use Find Books to add a book.",
-                                        style = MaterialTheme.typography.bodyMedium,
+                                        book.subtitle,
+                                        style = MaterialTheme.typography.titleSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                            }
-                            items(pending.entries.toList(), key = { "pending:${it.key}" }) { (_, title) ->
-                                ListItem(
-                                    headlineContent = {
-                                        Text(title, style = MaterialTheme.typography.titleMedium, color = MorsebookTheme.colors.mutedText)
-                                    },
-                                    supportingContent = {
-                                        Text(
-                                            "Deletion pending. Will retry at startup.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    },
-                                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
-                                )
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            }
-                            items(unavailable.entries.toList(), key = { "unavailable:${it.key}" }) { (id, title) ->
-                                if (deleteBook != null) DeleteBookAction(
-                                    id,
-                                    title,
-                                    deleteBook,
-                                    unavailable = true,
-                                    repair = if (catalogFactory != null) ({ pushIfTop(Route.Library, Route.Catalog(repairId = id)) }) else null,
-                                )
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            }
-                            items(books, key = { it.id }) { item ->
-                                Box(Modifier.testTag("book-row-${item.id}")) {
-                                    BrowseRow(
-                                        item.title,
-                                        playbackState.lastPlayed?.book == item.id,
-                                        supportingText = item.compactAuthors.takeIf { it.isNotBlank() },
-                                        leadingContent = {
-                                            BookCoverArt(
-                                                book = item,
-                                                size = CoverArtSize.Thumbnail,
-                                            )
-                                        },
-                                    ) { pushIfTop(Route.Library, Route.Book(item.id)) }
+                                if (book.authors.isNotBlank()) {
+                                    Text(
+                                        book.authors,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(bottom = 8.dp),
+                                    )
                                 }
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            }
-                        }
-                    }
-                }
-
-                entry<Route.Book> { route ->
-                    val book = books.find { it.id == route.bookId } ?: return@entry
-                    val bookScroll = rememberScrollState()
-                    LibraryScreenScaffold(
-                        title = book.title,
-                        titleStyle = MaterialTheme.typography.headlineLarge,
-                        historyUnavailable = playbackState.historyStatus == HistoryStatus.Unavailable,
-                        onBack = { popIfTop(route) },
-                        topAction = if (deleteBook != null) ({
-                            key(book.id) { DeleteBookAction(book.id, book.title, deleteBook) }
-                        }) else null,
-                    ) {
-                        Column(Modifier.verticalScroll(bookScroll)) {
-                            if (book.subtitle.isNotBlank()) {
-                                Text(
-                                    book.subtitle,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            if (book.authors.isNotBlank()) {
-                                Text(
-                                    book.authors,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(bottom = 8.dp),
-                                )
-                            }
-                            book.chapters.forEach { item ->
-                                val id = ChapterKey(book.id, item.id)
-                                val read = id in playbackState.readChapters
-                                var menuOpen by remember(id) { mutableStateOf(false) }
-                                Box(Modifier.testTag("chapter-row-${item.id}")) {
-                                    BrowseRow(
-                                        item.title,
-                                        playbackState.lastPlayed == id,
-                                        playbackState.progress(id, item.textLengthUtf16),
-                                        read,
-                                        onLongClick = { menuOpen = true },
-                                    ) {
-                                        if (pushIfTop(route, Route.NowPlaying(book.id, item.id))) {
-                                            playback.select(id)
+                                book.chapters.forEach { item ->
+                                    val id = ChapterKey(book.id, item.id)
+                                    val read = id in playbackState.readChapters
+                                    var menuOpen by remember(id) { mutableStateOf(false) }
+                                    Box(Modifier.testTag("chapter-row-${item.id}")) {
+                                        BrowseRow(
+                                            item.title,
+                                            playbackState.lastPlayed == id,
+                                            playbackState.progress(id, item.textLengthUtf16),
+                                            read,
+                                            onLongClick = { menuOpen = true },
+                                        ) {
+                                            val follow = id == playbackState.lastPlayed || id == playbackState.activeChapter
+                                            if (pushIfTop(
+                                                    route,
+                                                    Route.NowPlaying(
+                                                        bookId = book.id,
+                                                        chapterId = item.id,
+                                                        presentation = NowPlayingPresentation.Hierarchical,
+                                                        followActive = follow,
+                                                    ),
+                                                )
+                                            ) {
+                                                if (playbackState.phase != Phase.Paused && playbackState.activeChapter != id) {
+                                                    playback.pause()
+                                                }
+                                            }
+                                        }
+                                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                            DropdownMenuItem(
+                                                text = { Text(if (read) "Mark as unread" else "Mark as read") },
+                                                onClick = {
+                                                    menuOpen = false
+                                                    playback.setRead(id, !read)
+                                                },
+                                            )
                                         }
                                     }
-                                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                        DropdownMenuItem(
-                                            text = { Text(if (read) "Mark as unread" else "Mark as read") },
-                                            onClick = {
-                                                menuOpen = false
-                                                playback.setRead(id, !read)
-                                            },
-                                        )
-                                    }
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                 }
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             }
                         }
                     }
-                }
 
-                entry<Route.NowPlaying> { route ->
-                    val book = books.find { it.id == route.bookId } ?: return@entry
-                    val displayedId = playbackState.selected?.takeIf { it.book == route.bookId }?.chapter ?: route.chapterId
-                    val chapter = book.chapters.find { it.id == displayedId }
-                    if (chapter == null) {
-                        LaunchedEffect(route) { popIfTop(route) }
-                        return@entry
-                    }
-                    val entryViewport = viewport ?: if (LocalViewModelStoreOwner.current != null) {
-                        viewModel<ChapterViewport>()
-                    } else {
-                        null
-                    }
-                    val key = ChapterKey(book.id, chapter.id)
-                    val anchor = entryViewport?.let { vp ->
-                        rememberSaveable(
-                            key.book,
-                            key.chapter,
-                            vp,
-                            saver = listSaver<MutableState<Int?>, String>(
-                                save = { state ->
-                                    val offset = state.value ?: return@listSaver emptyList()
-                                    listOf(key.book, key.chapter, offset.toString())
-                                },
-                                restore = { saved ->
-                                    val restored = if (
-                                        saved.size == 3 && saved[0] == key.book && saved[1] == key.chapter
-                                    ) {
-                                        saved[2].toIntOrNull()
-                                    } else {
-                                        null
-                                    }
-                                    vp.anchorFor(key, initial = restored)
-                                },
-                            ),
-                        ) { vp.anchorFor(key) }
-                    }
-                    NowPlayingScreen(
-                        book = book,
-                        chapter = chapter,
-                        playbackState = playbackState,
-                        playback = playback,
-                        anchor = anchor,
-                        onBack = { popIfTop(route) },
-                    )
-                }
-
-                entry<Route.Catalog> { route ->
-                    val factory = catalogFactory
-                    if (factory == null) {
-                        LaunchedEffect(route) { popIfTop(route) }
-                        return@entry
-                    }
-                    val model = viewModel<CatalogBrowserModel> { factory() }
-                    DisposableEffect(model) {
-                        activeCatalogModel = model
-                        onDispose {
-                            if (activeCatalogModel === model) activeCatalogModel = null
-                        }
-                    }
-                    LaunchedEffect(model, route.repairId) {
-                        route.repairId?.let(model::repair)
-                    }
-                    CatalogBrowser(
-                        model = model,
-                        close = { popIfTop(route) },
-                        open = { id ->
-                            if (backStack.lastOrNull() == route) {
-                                while (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
-                                pushIfTop(Route.Library, Route.Book(id))
+                    entry<Route.NowPlaying>(
+                        clazzContentKey = { routeContentKey(it) },
+                        metadata = { route ->
+                            if (route.presentation == NowPlayingPresentation.Expanded) {
+                                expandedNowPlayingTransitionMetadata()
+                            } else {
+                                emptyMap()
                             }
                         },
-                        fetchCoverPreview = fetchCoverPreview,
+                    ) { route ->
+                        DisposableEffect(Unit) {
+                            activeNowPlayingEntries++
+                            onDispose { activeNowPlayingEntries-- }
+                        }
+                        val routeKey = ChapterKey(route.bookId, route.chapterId)
+                        LaunchedEffect(playbackState.lastPlayed, route) {
+                            if (!route.followActive && playbackState.lastPlayed == routeKey) {
+                                val key = routeContentKey(route)
+                                val idx = backStack.indexOfLast { routeContentKey(it) == key }
+                                if (idx >= 0) backStack[idx] = route.copy(followActive = true)
+                            }
+                        }
+                        val displayedKey = if (route.followActive) {
+                            val followed = playbackState.activeChapter ?: playbackState.lastPlayed
+                            val followedResolvable = followed != null &&
+                                books.any { b -> b.id == followed.book && b.chapters.any { it.id == followed.chapter } }
+                            when {
+                                !followedResolvable -> routeKey
+                                route.presentation == NowPlayingPresentation.Expanded -> followed
+                                followed.book == route.bookId -> followed
+                                else -> routeKey
+                            }
+                        } else {
+                            routeKey
+                        }
+                        val book = books.find { it.id == displayedKey.book } ?: return@entry
+                        val chapter = book.chapters.find { it.id == displayedKey.chapter }
+                        if (chapter == null) {
+                            LaunchedEffect(route) { popIfTop(route) }
+                            return@entry
+                        }
+                        val entryViewport = viewport ?: if (LocalViewModelStoreOwner.current != null) {
+                            viewModel<ChapterViewport>()
+                        } else {
+                            null
+                        }
+                        val key = ChapterKey(book.id, chapter.id)
+                        val anchor = entryViewport?.let { vp ->
+                            rememberSaveable(
+                                key.book,
+                                key.chapter,
+                                vp,
+                                saver = listSaver<MutableState<Int?>, String>(
+                                    save = { state ->
+                                        val offset = state.value ?: return@listSaver emptyList()
+                                        listOf(key.book, key.chapter, offset.toString())
+                                    },
+                                    restore = { saved ->
+                                        val restored = if (
+                                            saved.size == 3 && saved[0] == key.book && saved[1] == key.chapter
+                                        ) {
+                                            saved[2].toIntOrNull()
+                                        } else {
+                                            null
+                                        }
+                                        vp.anchorFor(key, initial = restored)
+                                    },
+                                ),
+                            ) { vp.anchorFor(key) }
+                        }
+                        NowPlayingScreen(
+                            book = book,
+                            chapter = chapter,
+                            playbackState = playbackState,
+                            playback = playback,
+                            anchor = anchor,
+                            onBack = { popIfTop(route) },
+                            presentation = route.presentation,
+                            followActive = route.followActive,
+                        )
+                    }
+
+                    entry<Route.Catalog>(clazzContentKey = { routeContentKey(it) }) { route ->
+                        val factory = catalogFactory
+                        if (factory == null) {
+                            LaunchedEffect(route) { popIfTop(route) }
+                            return@entry
+                        }
+                        val model = viewModel<CatalogBrowserModel> { factory() }
+                        DisposableEffect(model) {
+                            activeCatalogModel = model
+                            onDispose {
+                                if (activeCatalogModel === model) activeCatalogModel = null
+                            }
+                        }
+                        LaunchedEffect(model, route.repairId) {
+                            route.repairId?.let(model::repair)
+                        }
+                        CatalogBrowser(
+                            model = model,
+                            close = { popIfTop(route) },
+                            open = { id ->
+                                if (backStack.lastOrNull() == route) {
+                                    while (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+                                    pushIfTop(Route.Library, Route.Book(id))
+                                }
+                            },
+                            canOpen = backStack.lastOrNull() == route && activeNowPlayingEntries == 0,
+                            fetchCoverPreview = fetchCoverPreview,
+                            bottomBarClearance = miniPlayerClearance,
+                        )
+                    }
+                },
+            )
+            val showMiniPlayer = miniPlayerTarget != null &&
+                !isOnNowPlaying &&
+                activeNowPlayingEntries == 0
+            if (showMiniPlayer) {
+                val (miniBook, miniChapter) = miniPlayerTarget
+                val miniKey = ChapterKey(miniBook.id, miniChapter.id)
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .fillMaxWidth(),
+                ) {
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    ) { data ->
+                        Snackbar(
+                            snackbarData = data,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    MiniPlayer(
+                        book = miniBook,
+                        chapter = miniChapter,
+                        playbackState = playbackState,
+                        onOpenNowPlaying = {
+                            val currentTop = backStack.lastOrNull()
+                            if (currentTop != null && currentTop !is Route.NowPlaying) {
+                                pushIfTop(
+                                    currentTop,
+                                    Route.NowPlaying(
+                                        bookId = miniBook.id,
+                                        chapterId = miniChapter.id,
+                                        presentation = NowPlayingPresentation.Expanded,
+                                        followActive = true,
+                                    ),
+                                )
+                            }
+                        },
+                        onBack15 = { playback.seekBy(miniKey, (-15).seconds) },
+                        onPlayPause = {
+                            if (playbackState.phase != Phase.Paused && playbackState.activeChapter == miniKey) {
+                                playback.pause()
+                            } else {
+                                playback.requestPlay(miniKey)
+                            }
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     )
                 }
-            },
-        )
+            }
         }
     }
 }
+
+private fun expandedNowPlayingTransitionMetadata(): Map<String, Any> =
+    NavDisplay.transitionSpec {
+        ContentTransform(
+            targetContentEnter = slideInVertically(
+                initialOffsetY = { it },
+                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+            ),
+            initialContentExit = ExitTransition.KeepUntilTransitionsFinished,
+            targetContentZIndex = 1f,
+        )
+    } + NavDisplay.popTransitionSpec {
+        ContentTransform(
+            targetContentEnter = EnterTransition.None,
+            initialContentExit = slideOutVertically(
+                targetOffsetY = { it },
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            ),
+            targetContentZIndex = -1f,
+        )
+    } + NavDisplay.predictivePopTransitionSpec {
+        ContentTransform(
+            targetContentEnter = EnterTransition.None,
+            initialContentExit = slideOutVertically(
+                targetOffsetY = { it },
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            ),
+            targetContentZIndex = -1f,
+        )
+    }
 
 @Composable
 private fun LibraryScreenScaffold(

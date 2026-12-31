@@ -54,13 +54,25 @@ appId: com.github.danieladams456.morsebook
 - evalScript: ${console.log('Tail playback elapsed ' + (Date.now() - output.playStarted) + ' ms')}
 - assertVisible: Chapter XXIII. The Fall of Balancing Rock
 - tapOn: Back
+# Playing Chapter XXIII for the first time shows the floating Mini Player on the Book
+# screen; wait for it and scroll into the bottom clearance so chapter-row-23 sits above it.
 - extendedWaitUntil:
     visible:
+      id: mini-player
+    timeout: 10000
+- swipe:
+    start: "50%, 60%"
+    end: "50%, 20%"
+    duration: 500
+- scrollUntilVisible:
+    element:
       text: Read
       childOf:
         id: chapter-row-23
+    direction: DOWN
     timeout: 10000
-- tapOn: Chapter XXIII. The Fall of Balancing Rock
+- tapOn:
+    id: chapter-row-23
 - extendedWaitUntil:
     visible: "(?s).*Through tear blurred sight Jane Withersteen.*"
     timeout: 10000
@@ -68,9 +80,18 @@ appId: com.github.danieladams456.morsebook
 - tapOn: Back
 - extendedWaitUntil:
     visible:
+      id: mini-player
+    timeout: 10000
+- swipe:
+    start: "50%, 60%"
+    end: "50%, 20%"
+    duration: 500
+- scrollUntilVisible:
+    element:
       text: Partially read
       childOf:
         id: chapter-row-23
+    direction: DOWN
     timeout: 10000
 - assertNotVisible:
     text: Read

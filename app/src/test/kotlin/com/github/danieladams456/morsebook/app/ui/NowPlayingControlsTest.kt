@@ -44,6 +44,7 @@ import com.github.danieladams456.morsebook.app.playback.Phase
 import com.github.danieladams456.morsebook.app.playback.PlaybackControls
 import com.github.danieladams456.morsebook.app.playback.PlaybackState
 import com.github.danieladams456.morsebook.app.playback.PlaybackTextMode
+import com.github.danieladams456.morsebook.app.playback.ScopedStartupError
 import com.github.danieladams456.morsebook.app.playback.StartupError
 import com.github.danieladams456.morsebook.app.playback.WordRange
 import kotlin.test.assertEquals
@@ -83,17 +84,14 @@ class NowPlayingControlsTest {
         override suspend fun preview(chapter: ChapterKey, offset: Int) =
             ChapterPassage(chapter, "In my younger and more vulnerable years.", WordRange(0, 2))
         override fun setRead(chapter: ChapterKey, read: Boolean) = Unit
-        override fun select(chapter: ChapterKey) = Unit
         override fun requestPlay(chapter: ChapterKey) {
-            stateFlow.value = stateFlow.value.copy(phase = Phase.Playing)
+            stateFlow.value = stateFlow.value.copy(activeChapter = chapter, lastPlayed = chapter, phase = Phase.Playing)
         }
         override fun pause() {
-            stateFlow.value = stateFlow.value.copy(phase = Phase.Paused)
+            stateFlow.value = stateFlow.value.copy(activeChapter = null, phase = Phase.Paused)
         }
-        override fun next(source: ChapterKey) = Unit
         override fun seek(chapter: ChapterKey, sourceOffset: Int) = 0L
-        override fun seekBy(offset: Duration) = onSeekBy(offset)
-        override fun restart() = Unit
+        override fun seekBy(chapter: ChapterKey, offset: Duration) = onSeekBy(offset)
         override fun adjustSettings(wpmDelta: Int, toneDelta: Int) {
             val old = stateFlow.value.settings
             stateFlow.value = stateFlow.value.copy(
@@ -113,12 +111,12 @@ class NowPlayingControlsTest {
         // ch1 read (1000), ch2 unread, ch3 partial at 840/2000 (42%) -> Book = 1840/4000 = 46%
         val stateFlow = MutableStateFlow(
             PlaybackState(
-                selected = ch3,
+                lastPlayed = ch3,
                 phase = Phase.Paused,
                 readChapters = setOf(ch1),
                 bookmarks = mapOf(ch3 to 840),
                 passage = ChapterPassage(ch3, "There was music from my neighbor's house.", WordRange(0, 5)),
-                startupError = StartupError.FocusDenied,
+                startupError = ScopedStartupError(ch3, StartupError.FocusDenied, id = 1),
                 unsavedChapters = setOf(ch3),
             ),
         )
@@ -302,7 +300,7 @@ class NowPlayingControlsTest {
     @Test fun modalBottomSheetExposesTestTagsAsResourceIdsInItsSeparateDialogWindow() {
         val stateFlow = MutableStateFlow(
             PlaybackState(
-                selected = ch1,
+                lastPlayed = ch1,
                 phase = Phase.Paused,
                 passage = ChapterPassage(ch1, "Hello world.", WordRange(0, 5)),
             ),
@@ -371,9 +369,9 @@ class NowPlayingControlsTest {
         val seekOffsets = mutableListOf<Duration>()
         val stateFlow = MutableStateFlow(
             PlaybackState(
-                selected = ch1,
+                lastPlayed = ch1,
                 phase = Phase.Paused,
-                startupError = StartupError.PlaybackFailed,
+                startupError = ScopedStartupError(ch1, StartupError.PlaybackFailed, id = 1),
                 unsavedChapters = setOf(ch1),
                 passage = ChapterPassage(ch1, (1..30).joinToString("\n") { "Line $it of prose." }, WordRange(0, 4)),
             ),

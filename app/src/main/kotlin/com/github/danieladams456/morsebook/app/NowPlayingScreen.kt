@@ -29,10 +29,12 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,6 +90,12 @@ internal const val COVER_SCALE_PLAYING = 1.0f
 
 private const val BACK_STEP_SECONDS = 15
 
+internal fun startupErrorMessage(error: StartupError): String = when (error) {
+    StartupError.FocusDenied -> "Audio focus unavailable. Please try again."
+    StartupError.PlaybackFailed -> "Couldn’t start playback. Please try again."
+    StartupError.CompletionSaveFailed -> "Couldn’t save chapter completion."
+}
+
 @Composable
 internal fun NowPlayingScreen(
     book: Book,
@@ -96,14 +104,28 @@ internal fun NowPlayingScreen(
     playback: PlaybackControls,
     anchor: MutableState<Int?>?,
     onBack: () -> Unit,
+    presentation: NowPlayingPresentation = NowPlayingPresentation.Hierarchical,
+    followActive: Boolean = false,
     coverBitmapOverride: Bitmap? = null,
 ) {
     val key = ChapterKey(book.id, chapter.id)
-    val selected = playbackState.selected == key
-    val isPlaying = selected && playbackState.phase == Phase.Playing
-    val active = selected && playbackState.phase != Phase.Paused
+    val isActiveChapter = playbackState.activeChapter == key
+    val isPlaying = isActiveChapter && playbackState.phase == Phase.Playing
+    val isStarting = isActiveChapter && playbackState.phase == Phase.Starting
+    val active = isActiveChapter && playbackState.phase != Phase.Paused
     val isHiddenMode = playbackState.textMode == PlaybackTextMode.Hidden
     var showSettingsSheet by remember { mutableStateOf(false) }
+
+    // Retain an end-of-chapter completed passage only if playback finished during this screen visit;
+    // reopening an already-read chapter from Book starts cleanly at offset 0.
+    var allowRetainedReadPassage by rememberSaveable(key.book, key.chapter) {
+        mutableStateOf(
+            !(playbackState.phase == Phase.Paused && key in playbackState.readChapters && key !in playbackState.bookmarks),
+        )
+    }
+    LaunchedEffect(active) {
+        if (active) allowRetainedReadPassage = true
+    }
 
     val requestedCoverSize = if (isHiddenMode) CoverArtSize.Hero else CoverArtSize.Compact
     val coverBitmap = if (coverBitmapOverride != null) {
@@ -127,6 +149,11 @@ internal fun NowPlayingScreen(
         ),
         label = "nowPlayingCoverScale",
     )
+
+    val displayedStartupError = playbackState.startupErrorFor(key)
+        ?: playbackState.startupError?.takeIf {
+            followActive && it.fromAutoContinue && it.chapter.book == book.id
+        }?.error
 
     Box(
         modifier = Modifier
@@ -166,8 +193,16 @@ internal fun NowPlayingScreen(
                                 modifier = Modifier.offset(x = (-12).dp),
                             ) {
                                 Icon(
-                                    MorsebookIcons.Back,
-                                    contentDescription = "Back",
+                                    imageVector = if (presentation == NowPlayingPresentation.Expanded) {
+                                        MorsebookIcons.ChevronDown
+                                    } else {
+                                        MorsebookIcons.Back
+                                    },
+                                    contentDescription = if (presentation == NowPlayingPresentation.Expanded) {
+                                        "Collapse Now Playing"
+                                    } else {
+                                        "Back"
+                                    },
                                     tint = MaterialTheme.colorScheme.onSurface,
                                 )
                             }
@@ -204,26 +239,24 @@ internal fun NowPlayingScreen(
                             )
 
                             if (compactViewport) {
-                                if (selected) {
+                                ChapterTextPane(
+                                    chapter = key,
+                                    state = playbackState,
+                                    playback = playback,
+                                    retainedAnchor = anchor,
+                                    fillAvailableHeight = false,
+                                    allowRetainedReadPassage = allowRetainedReadPassage,
+                                )
+                            } else {
+                                Box(Modifier.weight(1f).fillMaxWidth()) {
                                     ChapterTextPane(
                                         chapter = key,
                                         state = playbackState,
                                         playback = playback,
                                         retainedAnchor = anchor,
-                                        fillAvailableHeight = false,
+                                        fillAvailableHeight = true,
+                                        allowRetainedReadPassage = allowRetainedReadPassage,
                                     )
-                                }
-                            } else {
-                                Box(Modifier.weight(1f).fillMaxWidth()) {
-                                    if (selected) {
-                                        ChapterTextPane(
-                                            chapter = key,
-                                            state = playbackState,
-                                            playback = playback,
-                                            retainedAnchor = anchor,
-                                            fillAvailableHeight = true,
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -231,7 +264,7 @@ internal fun NowPlayingScreen(
                         Spacer(Modifier.height(10.dp))
 
                         NowPlayingInlineMessages(
-                            startupError = if (selected) playbackState.startupError else null,
+                            startupError = displayedStartupError,
                             hasUnsavedProgress = playbackState.unsavedChapters.isNotEmpty(),
                         )
 
@@ -243,11 +276,11 @@ internal fun NowPlayingScreen(
                         )
 
                         NowPlayingTransportRow(
-                            selected = selected,
-                            phase = playbackState.phase,
+                            active = active,
+                            starting = isStarting,
                             wpm = playbackState.settings.wpm,
                             toneHz = playbackState.settings.toneHz,
-                            onBack15 = { playback.seekBy((-BACK_STEP_SECONDS).seconds) },
+                            onBack15 = { playback.seekBy(key, (-BACK_STEP_SECONDS).seconds) },
                             onPlayPause = {
                                 if (active) playback.pause() else playback.requestPlay(key)
                             },
@@ -497,8 +530,8 @@ internal fun NowPlayingProgressSection(
 
 @Composable
 internal fun NowPlayingTransportRow(
-    selected: Boolean,
-    phase: Phase,
+    active: Boolean,
+    starting: Boolean,
     wpm: Int,
     toneHz: Int,
     onBack15: () -> Unit,
@@ -518,25 +551,20 @@ internal fun NowPlayingTransportRow(
         ) {
             IconButton(
                 onClick = onBack15,
-                enabled = selected,
                 modifier = Modifier.testTag(BACK_15_BUTTON_TEST_TAG),
             ) {
                 Icon(
                     imageVector = MorsebookIcons.Replay15,
                     contentDescription = "Back 15 seconds",
-                    tint = if (selected) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MorsebookTheme.colors.mutedText
-                    },
+                    tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(28.dp),
                 )
             }
         }
 
         PlayPauseHeroButton(
-            phase = phase,
-            selected = selected,
+            active = active,
+            starting = starting,
             onClick = onPlayPause,
         )
 
@@ -604,13 +632,11 @@ internal fun PlaybackSettingsTrigger(
 
 @Composable
 internal fun PlayPauseHeroButton(
-    phase: Phase,
-    selected: Boolean,
+    active: Boolean,
+    starting: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val active = selected && phase != Phase.Paused
-    val starting = selected && phase == Phase.Starting
     val description = if (active) "Pause" else "Play"
     Box(
         modifier = modifier.size(76.dp),
@@ -656,12 +682,7 @@ internal fun NowPlayingInlineMessages(
     hasUnsavedProgress: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val errorText = when (startupError) {
-        StartupError.FocusDenied -> "Audio focus unavailable. Please try again."
-        StartupError.PlaybackFailed -> "Couldn’t start playback. Please try again."
-        StartupError.CompletionSaveFailed -> "Couldn’t save chapter completion."
-        null -> null
-    }
+    val errorText = startupError?.let(::startupErrorMessage)
     if (errorText == null && !hasUnsavedProgress) return
     Column(
         modifier = modifier.fillMaxWidth().padding(bottom = 8.dp),
