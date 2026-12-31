@@ -222,13 +222,13 @@ internal fun LibraryBrowser(
         }
     }
     val handleBack: () -> Unit = {
-        when (backStack.lastOrNull()) {
+        when (val top = backStack.lastOrNull()) {
             is Route.Catalog -> {
                 val model = activeCatalogModel
                 if (model == null) {
                     popRoute()
-                } else if (!model.adding) {
-                    if (model.selected != null && model.repairId == null) {
+                } else if (!model.adding && !(top.repairId != null && model.repairId == null)) {
+                    if (model.selected != null && model.repairId == null && top.repairId == null) {
                         model.select(null)
                     } else {
                         popRoute()
@@ -443,6 +443,7 @@ internal fun LibraryBrowser(
                                 }
                             },
                             canOpen = backStack.lastOrNull() == route && activeNowPlayingEntries == 0,
+                            isRepair = route.repairId != null,
                             fetchCoverPreview = fetchCoverPreview,
                             bottomBarClearance = miniPlayerClearance,
                         )

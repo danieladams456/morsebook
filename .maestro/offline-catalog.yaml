@@ -11,7 +11,7 @@ appId: com.github.danieladams456.morsebook
     visible: "(?is).*the call of the wild.*"
     timeout: 30000
 - tapOn: "(?is).*the call of the wild.*"
-- assertVisible: Standard Ebooks
+- assertVisible: Book Details
 - scrollUntilVisible:
     element: Add to Library
     direction: DOWN

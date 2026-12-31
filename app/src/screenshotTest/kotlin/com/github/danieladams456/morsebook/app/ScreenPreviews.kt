@@ -23,15 +23,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.android.tools.screenshot.PreviewTest
+import com.github.danieladams456.morsebook.app.catalog.BookDetailsScreen
+import com.github.danieladams456.morsebook.app.catalog.FindBooksScreen
 import com.github.danieladams456.morsebook.app.data.Book
 import com.github.danieladams456.morsebook.app.playback.*
 import com.github.danieladams456.morsebook.app.ui.BookCoverArt
 import com.github.danieladams456.morsebook.app.ui.CoverArtSize
 import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
+import com.github.danieladams456.morsebook.catalog.CatalogBook
+import com.google.protobuf.ByteString
 import kotlin.time.Duration
 import kotlinx.coroutines.flow.MutableStateFlow
 import morsebook.v1.Book as Metadata
 import morsebook.v1.Chapter
+import morsebook.v1.CoverArt
 import morsebook.v1.Source
 import morsebook.v1.SourceType
 
@@ -465,6 +470,170 @@ fun ProceduralCovers() {
                 CoverSampleRow(proceduralSamples.take(2), CoverArtSize.Hero)
             }
         }
+    }
+}
+
+@PreviewTest
+@Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
+@Composable
+fun FindBooksEmpty() {
+    MorsebookTheme {
+        FindBooksScreen(
+            query = "",
+            results = emptyList(),
+            searching = false,
+            error = null,
+            installedById = emptyMap(),
+            onQueryChange = {},
+            onRetry = {},
+            onSelect = {},
+            onBack = {},
+            bottomBarClearance = MINI_PLAYER_CLEARANCE,
+        )
+    }
+}
+
+@PreviewTest
+@Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
+@Composable
+fun FindBooksResults() {
+    val thumbBytes = remember {
+        ByteString.newOutput().apply {
+            warmCoverArt().compress(Bitmap.CompressFormat.WEBP_LOSSY, 80, this)
+        }.toByteString()
+    }
+    val withCover = CatalogBook(
+        Metadata.newBuilder()
+            .setId("se-pride")
+            .setTitle("Pride and Prejudice")
+            .addAuthors("Jane Austen")
+            .addSubjects("England -- Fiction")
+            .setSource(Source.newBuilder().setType(SourceType.STANDARD_EBOOKS).setExternalId("jane-austen/pride-and-prejudice"))
+            .setCoverArt(CoverArt.newBuilder().setThumbnailWebp(thumbBytes))
+            .build(),
+    )
+    val installedMatch = CatalogBook(
+        Metadata.newBuilder()
+            .setId("call")
+            .setTitle("The Call of the Wild")
+            .addAuthors("Jack London")
+            .setSource(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG).setExternalId("215"))
+            .build(),
+    )
+    val proceduralOnly = CatalogBook(
+        Metadata.newBuilder()
+            .setId("pg-1404")
+            .setTitle("The Federalist Papers")
+            .addAuthors("Alexander Hamilton")
+            .addAuthors("James Madison")
+            .addAuthors("John Jay")
+            .setSource(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG).setExternalId("1404"))
+            .build(),
+    )
+    MorsebookTheme {
+        FindBooksScreen(
+            query = "classic",
+            results = listOf(withCover, installedMatch, proceduralOnly),
+            searching = false,
+            error = null,
+            installedById = mapOf(books.first().id to books.first()),
+            onQueryChange = {},
+            onRetry = {},
+            onSelect = {},
+            onBack = {},
+            bottomBarClearance = MINI_PLAYER_CLEARANCE,
+        )
+    }
+}
+
+private fun previewCatalogEntry() = CatalogBook(
+    Metadata.newBuilder()
+        .setId("se-pride")
+        .setTitle("Pride and Prejudice")
+        .setSubtitle("A Novel of Manners")
+        .addAuthors("Jane Austen")
+        .addSubjects("Courtship -- Fiction")
+        .addSubjects("England -- Social life and customs -- 19th century -- Fiction")
+        .setSource(Source.newBuilder().setType(SourceType.STANDARD_EBOOKS).setExternalId("jane-austen/pride-and-prejudice"))
+        .build(),
+)
+
+@PreviewTest
+@Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
+@Composable
+fun BookDetailsAdd() {
+    MorsebookTheme {
+        BookDetailsScreen(
+            entry = previewCatalogEntry(),
+            installedBook = null,
+            isUnavailable = false,
+            isPendingDeletion = false,
+            adding = false,
+            error = null,
+            onBack = {},
+            onPrimaryAction = {},
+            bottomBarClearance = MINI_PLAYER_CLEARANCE,
+            coverBitmapOverride = warmCoverArt(),
+        )
+    }
+}
+
+@PreviewTest
+@Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
+@Composable
+fun BookDetailsInstalled() {
+    val entry = previewCatalogEntry()
+    MorsebookTheme {
+        BookDetailsScreen(
+            entry = entry,
+            installedBook = Book(entry.metadata),
+            isUnavailable = false,
+            isPendingDeletion = false,
+            adding = false,
+            error = null,
+            onBack = {},
+            onPrimaryAction = {},
+            bottomBarClearance = MINI_PLAYER_CLEARANCE,
+            coverBitmapOverride = coolCoverArt(),
+        )
+    }
+}
+
+@PreviewTest
+@Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
+@Composable
+fun BookDetailsRepairAdding() {
+    MorsebookTheme {
+        BookDetailsScreen(
+            entry = previewCatalogEntry(),
+            installedBook = null,
+            isUnavailable = true,
+            isPendingDeletion = false,
+            adding = true,
+            error = null,
+            onBack = {},
+            onPrimaryAction = {},
+            coverBitmapOverride = null,
+        )
+    }
+}
+
+@PreviewTest
+@Preview(device = "spec:width=640dp,height=360dp,dpi=240", locale = "en-US")
+@Composable
+fun BookDetailsCompactHeight() {
+    MorsebookTheme {
+        BookDetailsScreen(
+            entry = previewCatalogEntry(),
+            installedBook = null,
+            isUnavailable = false,
+            isPendingDeletion = false,
+            adding = false,
+            error = null,
+            onBack = {},
+            onPrimaryAction = {},
+            coverBitmapOverride = warmCoverArt(),
+        )
     }
 }
 

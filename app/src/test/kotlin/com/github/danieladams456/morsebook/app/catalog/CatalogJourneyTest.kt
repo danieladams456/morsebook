@@ -7,7 +7,10 @@ import androidx.activity.compose.setContent
 import com.github.danieladams456.morsebook.app.ui.COVER_FALLBACK_TEST_TAG
 import com.github.danieladams456.morsebook.app.ui.COVER_THUMBNAIL_TEST_TAG
 import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
@@ -98,15 +101,15 @@ class CatalogJourneyTest {
                 .fetchSemanticsNodes().isNotEmpty()
         }
         val cover = ui.onNodeWithTag("cover-thumbnail", useUnmergedTree = true)
-        cover.assertWidthIsEqualTo(32.dp).assertHeightIsEqualTo(48.dp)
-        ui.onNodeWithText("Alice").assertHeightIsEqualTo(72.dp)
+        cover.assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(72.dp)
+        ui.onNodeWithText("Alice").assertHeightIsEqualTo(96.dp)
         ui.onNodeWithText("Broken").assertIsDisplayed()
         ui.onNode(
             hasTestTag(COVER_FALLBACK_TEST_TAG) and hasAnyAncestor(hasTestTag("catalog-row-se-broken")),
             useUnmergedTree = true,
         ).assertIsDisplayed()
-            .assertWidthIsEqualTo(32.dp)
-            .assertHeightIsEqualTo(48.dp)
+            .assertWidthIsEqualTo(48.dp)
+            .assertHeightIsEqualTo(72.dp)
         ui.onNode(
             hasTestTag(COVER_THUMBNAIL_TEST_TAG) and hasAnyAncestor(hasTestTag("catalog-row-se-broken")),
             useUnmergedTree = true,
@@ -119,7 +122,7 @@ class CatalogJourneyTest {
                 .fetchSemanticsNodes().isNotEmpty()
         }
         cover.assertIsDisplayed()
-        ui.onNodeWithText("Long title ", substring = true).assertHeightIsAtLeast(73.dp)
+        ui.onNodeWithText("Long title ", substring = true).assertHeightIsAtLeast(97.dp)
         ui.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
         ui.onNodeWithText("Alice").performClick()
         ui.onNodeWithText("Add to Library").performClick()
@@ -155,7 +158,8 @@ class CatalogJourneyTest {
         ui.onNodeWithText("Search by title or author").performTextInput("author")
         waitFor("Alice")
         ui.onNodeWithText("Alice").performClick()
-        ui.onNodeWithText("Standard Ebooks").assertExists()
+        ui.onNodeWithText("Book Details").assertExists()
+        ui.onNodeWithText("Standard Ebooks").assertDoesNotExist()
         ui.onNodeWithText("Add to Library").performClick()
         waitFor("Two")
         ui.onNodeWithText("Two").performClick()
@@ -345,7 +349,8 @@ class CatalogJourneyTest {
                 StandardEbooksImporter(fakeCallFactory { _, _ -> throw IOException("Offline") })))
         model.select(entry)
         ui.setContent { MorsebookTheme { CatalogBrowser(model, {}, {}) } }
-        ui.onNodeWithText("Standard Ebooks").assertExists()
+        ui.onNodeWithText("Book Details").assertExists()
+        ui.onNodeWithText("Standard Ebooks").assertDoesNotExist()
         ui.onNodeWithText("This edition is in your Library.").assertDoesNotExist()
         ui.onNodeWithText("Add to Library").performClick()
         waitFor("Using Project Gutenberg")
@@ -589,5 +594,57 @@ class CatalogJourneyTest {
         ui.onNodeWithText("Alice in Wonderland").assertDoesNotExist()
         kotlin.test.assertNull(app.playback.state.value.lastPlayed)
         kotlin.test.assertNull(app.playback.state.value.activeChapter)
+    }
+
+    @Test fun repairRouteSkipsInitialSearchFocusAndKeyboardShow() {
+        val app = RuntimeEnvironment.getApplication() as MorseApplication
+        val entry = standardEntry()
+        val pg = CatalogBook(entry.editions.last())
+        val folder = app.filesDir.resolve("books")
+        LocalLibrary(folder).addGutenberg(pg) { "Chapter I\n\nOriginal." }
+        assertTrue(folder.resolve("${pg.id}/1.txt").delete())
+        val index = temp.newFile()
+        GZIPOutputStream(index.outputStream()).use { entry.writeEntryTo(it) }
+        val indexReady = CountDownLatch(1)
+        var showCalls = 0
+        val keyboard = object : SoftwareKeyboardController {
+            override fun show() { showCalls++ }
+            override fun hide() = Unit
+        }
+        try {
+            ui.setContent {
+                CompositionLocalProvider(LocalSoftwareKeyboardController provides keyboard) {
+                    MorsebookTheme {
+                        LibraryBrowser(
+                            app.library.books.collectAsState().value,
+                            app.playback,
+                            catalogFactory = {
+                                CatalogBrowserModel(
+                                    app.coordinator,
+                                    {
+                                        check(indexReady.await(10, TimeUnit.SECONDS))
+                                        ContentSearch.open(index.inputStream())
+                                    },
+                                    GutenbergImporter { "Chapter I\n\nNew." },
+                                )
+                            },
+                            deleteBook = app.coordinator::deleteBook,
+                            unavailable = app.library.unavailableTitles.collectAsState().value,
+                        )
+                    }
+                }
+            }
+            waitFor("Unable to load")
+            ui.onNodeWithText(pg.title).performClick()
+            ui.onNodeWithText("Repair book").performClick()
+            waitFor("Finding edition…")
+            ui.onNodeWithTag(FIND_BOOKS_SEARCH_FIELD_TEST_TAG).assertDoesNotExist()
+            assertEquals(0, showCalls)
+            indexReady.countDown()
+            waitFor("Chapter I")
+            assertEquals(0, showCalls)
+        } finally {
+            indexReady.countDown()
+        }
     }
 }
