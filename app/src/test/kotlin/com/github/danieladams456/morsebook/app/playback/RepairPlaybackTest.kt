@@ -509,4 +509,48 @@ class RepairPlaybackTest {
         runtime.destroyed(owner)
         drain()
     }
+
+    @Test fun resetBookProgressOnActiveBookPreservesPendingPlayForAnotherBook() = runTest {
+        seed()
+        val other = catalogBook(22, "Other", "Author", "")
+        LocalLibrary(books).addGutenberg(other) { "Another story." }
+        val otherKey = ChapterKey(other.id, "1")
+        val runtime = PlaybackRuntime(app, worker, PlaybackSettings(app.store), simpleAudio(head = 0L))
+        runtime.ready.await()
+        val owner = PlaybackService()
+
+        // Book A is active while Play for book B is awaiting service delivery.
+        runtime.requestPlay(key)
+        val intentA = assertNotNull(shadowOf(app).nextStartedService)
+        runtime.start(intentA.getLongExtra("request", -1), key, owner) {}
+        drain()
+        assertEquals(key, runtime.state.value.activeChapter)
+
+        runtime.requestPlay(otherKey)
+        val intentB = assertNotNull(shadowOf(app).nextStartedService)
+        runtime.resetBookProgress(entry.id)
+        drain()
+        assertEquals(Phase.Paused, runtime.state.value.phase)
+        assertNull(runtime.state.value.bookmarks[key])
+        assertNull(runtime.state.value.lastPlayed)
+
+        // Book B's pending ticket must remain valid.
+        runtime.start(intentB.getLongExtra("request", -1), otherKey, owner) {}
+        drain()
+        assertEquals(otherKey, runtime.state.value.activeChapter)
+        assertNotEquals(Phase.Paused, runtime.state.value.phase)
+
+        // Resetting a book does still cancel a pending Play targeting that same book.
+        runtime.requestPlay(key)
+        val staleA = assertNotNull(shadowOf(app).nextStartedService)
+        runtime.resetBookProgress(entry.id)
+        val rejected = CompletableDeferred<Unit>()
+        runtime.start(staleA.getLongExtra("request", -1), key, owner, rejectedWhileActive = { rejected.complete(Unit) }) {}
+        rejected.await()
+        drain()
+        assertEquals(otherKey, runtime.state.value.activeChapter)
+
+        runtime.destroyed(owner)
+        drain()
+    }
 }
