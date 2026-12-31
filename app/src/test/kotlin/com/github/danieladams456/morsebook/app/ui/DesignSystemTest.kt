@@ -18,12 +18,14 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.github.danieladams456.morsebook.app.MainActivity
+import com.github.danieladams456.morsebook.app.NOW_PLAYING_SCREEN_TEST_TAG
 import com.github.danieladams456.morsebook.app.R
 import com.github.danieladams456.morsebook.app.TestApplication
 import kotlin.math.hypot
@@ -187,7 +189,7 @@ class DesignSystemTest {
         ui.onNodeWithText("The Call of the Wild").performClick()
         ui.onNodeWithContentDescription("Back").assertIsDisplayed()
         ui.onNodeWithText("Chapter I. Into the Primitive").performClick()
-        ui.onNodeWithText("Now Playing").assertIsDisplayed()
+        ui.onNodeWithTag(NOW_PLAYING_SCREEN_TEST_TAG).assertIsDisplayed()
         ui.onNodeWithContentDescription("Decrease CW speed").assertIsDisplayed()
         ui.onNodeWithContentDescription("Increase CW speed").assertIsDisplayed()
         ui.onNodeWithContentDescription("Decrease Tone").assertIsDisplayed()

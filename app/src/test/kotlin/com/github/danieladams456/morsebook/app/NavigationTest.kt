@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -197,7 +198,7 @@ class NavigationTest {
         }
         render()
 
-        ui.onNodeWithText("Now Playing").assertIsDisplayed()
+        ui.onNodeWithTag(NOW_PLAYING_SCREEN_TEST_TAG).assertIsDisplayed()
         val pane = ui.onNodeWithText("Line ", substring = true)
         pane.performTouchInput { swipeUp() }
         val scrolledLine = pane.fetchSemanticsNode().config[SemanticsProperties.Text].single().text
@@ -208,7 +209,7 @@ class NavigationTest {
         // Activity recreation preserves the scoped ChapterViewport anchor
         scenario.recreate()
         render()
-        ui.onNodeWithText("Now Playing").assertIsDisplayed()
+        ui.onNodeWithTag(NOW_PLAYING_SCREEN_TEST_TAG).assertIsDisplayed()
         ui.onNodeWithText("sync to audio").assertExists()
         assertEquals(
             scrolledLine,
@@ -220,7 +221,7 @@ class NavigationTest {
         ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
         ui.onNodeWithText("Book").assertIsDisplayed()
         ui.onNodeWithText("One").performClick()
-        ui.onNodeWithText("Now Playing").assertIsDisplayed()
+        ui.onNodeWithTag(NOW_PLAYING_SCREEN_TEST_TAG).assertIsDisplayed()
         ui.onNodeWithText("sync to audio").assertDoesNotExist()
         assertEquals(
             "Line 100",
@@ -252,7 +253,7 @@ class NavigationTest {
         }
         render()
 
-        ui.onNodeWithText("Now Playing").assertIsDisplayed()
+        ui.onNodeWithTag(NOW_PLAYING_SCREEN_TEST_TAG).assertIsDisplayed()
         val pane = ui.onNodeWithText("Ch1 Line ", substring = true)
         pane.performTouchInput { swipeUp() }
         ui.onNodeWithText("sync to audio").assertExists()
@@ -313,7 +314,7 @@ class NavigationTest {
         ui.onNodeWithText("One").performClick()
         ui.mainClock.autoAdvance = true
         ui.waitForIdle()
-        ui.onNodeWithText("Now Playing").assertIsDisplayed()
+        ui.onNodeWithTag(NOW_PLAYING_SCREEN_TEST_TAG).assertIsDisplayed()
 
         // Double-click Back on Now Playing before frame advances: must pop only Now Playing (stay on Book)
         ui.mainClock.autoAdvance = false
@@ -382,7 +383,7 @@ class NavigationTest {
         ui.onNodeWithText("Two").performClick()
         ui.mainClock.autoAdvance = true
         ui.waitForIdle()
-        ui.onNodeWithText("Now Playing").assertIsDisplayed()
+        ui.onNodeWithTag(NOW_PLAYING_SCREEN_TEST_TAG).assertIsDisplayed()
         ui.onNodeWithText("One").assertIsDisplayed()
         assertEquals(ChapterKey("a", "1"), state.value.selected)
 

@@ -45,7 +45,7 @@ class SelectionTest {
         val initialFifthBookmark = runtime.state.value.bookmarks[fifth]
         tap(book)
         tap(two)
-        tap("Play")
+        ui.onNodeWithContentDescription("Play").performClick()
         awaitPlayback { it.phase == Phase.Playing }
         tapBack()
         marked(two).assertExists()
@@ -53,7 +53,7 @@ class SelectionTest {
         marked(book).assertExists()
         tap(book)
         tap(two)
-        ui.onNodeWithText("Pause").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Pause").assertIsDisplayed()
         assertEquals(Phase.Playing, runtime.state.value.phase)
         tapBack()
         tap(five)
@@ -76,7 +76,7 @@ class SelectionTest {
         ui.onNodeWithText("sync to audio").assertExists()
         ui.activityRule.scenario.recreate()
         ui.onNodeWithText(five).assertIsDisplayed()
-        ui.onNodeWithText("Play").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Play").assertIsDisplayed()
         ui.waitUntil(10000) { passage.isDisplayed() }
         val restored = visiblePassage(passage)
         assertTrue("Expected '$phrase' after recreation. Before: $scrolled\nAfter: $restored", phrase in restored)
