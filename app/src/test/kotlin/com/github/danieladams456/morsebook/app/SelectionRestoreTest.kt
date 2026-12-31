@@ -613,13 +613,15 @@ class SelectionRestoreTest {
             },
         )
         stateFlow = controls.state
+        val book = Book("a", "Book", listOf(Chapter("1", "One", source.length)))
         ui.setContent {
-            val state = controls.state.collectAsState().value
-            ChapterTextPane(chapter, state, controls)
+            MorsebookTheme { LibraryBrowser(listOf(book), controls) }
         }
         val pane = ui.onNodeWithTag("chapter-passage")
-        val node = pane.fetchSemanticsNode()
-        assertEquals(true, node.config[SemanticsPropertiesAndroid.TestTagsAsResourceId])
+        val rootResourceFlag = ui.onAllNodes(
+            SemanticsMatcher.expectValue(SemanticsPropertiesAndroid.TestTagsAsResourceId, true),
+        ).fetchSemanticsNodes()
+        assertEquals(1, rootResourceFlag.size, "Expected single root testTagsAsResourceId flag")
 
         pane.performTouchInput { swipeUp(durationMillis = 450) }
         ui.onNodeWithText("sync to audio").assertIsDisplayed()
@@ -629,7 +631,7 @@ class SelectionRestoreTest {
         val middleVisible = pane.fetchSemanticsNode().config[SemanticsProperties.Text].single().text
         assertTrue(source.substring(middleWord.start, middleWord.endExclusive) in middleVisible)
 
-        repeat(10) { pane.performTouchInput { swipeUp() } }
+        repeat(20) { pane.performTouchInput { swipeUp() } }
         ui.onNodeWithText("sync to audio").assertIsDisplayed()
         pane.performTouchInput { click(Offset(width * 0.90f, height * 0.95f)) }
         ui.onNodeWithText("sync to audio").assertDoesNotExist()

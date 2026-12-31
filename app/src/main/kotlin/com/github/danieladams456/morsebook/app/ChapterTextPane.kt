@@ -50,7 +50,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
@@ -419,7 +418,6 @@ internal fun PassageWindow(
             Canvas(
                 Modifier.fillMaxWidth().height(height)
                     .semantics {
-                        testTagsAsResourceId = true
                         val startLine = layout.getLineForVerticalPosition(clampedOffset)
                         val bottom = clampedOffset + viewportHeight
                         val endLine = layout.getLineForVerticalPosition(Math.nextDown(bottom))

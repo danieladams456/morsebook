@@ -10,7 +10,8 @@ appId: com.github.danieladams456.morsebook
 - extendedWaitUntil:
     visible:
       text: Last played
-      rightOf: Chapter II. The Law of Club and Fang
+      childOf:
+        id: chapter-row-02
     timeout: 10000
 - tapOn: Chapter II. The Law of Club and Fang
 - assertVisible: Pause

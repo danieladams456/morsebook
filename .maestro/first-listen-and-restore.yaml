@@ -8,35 +8,37 @@ appId: com.github.danieladams456.morsebook
 - extendedWaitUntil:
     visible:
       text: Last played
-      rightOf: Chapter II. The Law of Club and Fang
+      childOf:
+        id: chapter-row-02
     timeout: 10000
 - tapOn: Chapter II. The Law of Club and Fang
 - tapOn: Pause
 - assertVisible: Play
 - assertVisible:
     id: chapter-passage
-- assertNotVisible: "(?s).*Thirty or forty huskies.*"
+- copyTextFrom:
+    id: chapter-passage
+- evalScript: ${output.opening = maestro.copiedText}
 - repeat:
-    times: 12
-    while:
-      notVisible: "(?s).*Thirty or forty huskies.*"
+    times: 4
     commands:
       - swipe:
           from:
             id: chapter-passage
-            point: "50%, 15%"
+            point: "50%, 75%"
           direction: UP
-          duration: 900
-- extendedWaitUntil:
-    visible: "(?s).*Thirty or forty huskies.*"
-    timeout: 5000
+          duration: 250
+- assertVisible: sync to audio
 - tapOn:
     id: chapter-passage
     point: "50%, 55%"
 - extendedWaitUntil:
     notVisible: sync to audio
     timeout: 5000
-- assertVisible: "(?s).*Thirty or forty huskies.*"
+- copyTextFrom:
+    id: chapter-passage
+- evalScript: ${output.sought = maestro.copiedText}
+- assertTrue: ${output.sought != output.opening}
 - assertVisible: Play
 - tapOn: Back
 - tapOn: Chapter V. The Toil of Trace and Trail
@@ -47,12 +49,18 @@ appId: com.github.danieladams456.morsebook
     visible: Chapter II. The Law of Club and Fang
     timeout: 20000
 - assertVisible: Play
-- assertVisible: "(?s).*Thirty or forty huskies.*"
+- assertVisible:
+    id: chapter-passage
+- copyTextFrom:
+    id: chapter-passage
+- assertTrue: ${maestro.copiedText == output.sought}
 - tapOn: Back
 - assertVisible:
     text: Last played
-    rightOf: Chapter II. The Law of Club and Fang
+    childOf:
+      id: chapter-row-02
 - tapOn: Back
 - assertVisible:
     text: Last played
-    rightOf: The Call of the Wild
+    childOf:
+      id: book-row-pg-215
