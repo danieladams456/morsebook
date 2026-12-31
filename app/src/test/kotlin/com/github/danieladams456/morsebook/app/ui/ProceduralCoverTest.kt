@@ -291,7 +291,7 @@ class ProceduralCoverTest {
         )
         val key = ChapterKey(book.id, "01")
         val state = PlaybackState(
-            selected = key,
+            lastPlayed = key,
             phase = Phase.Paused,
             passage = ChapterPassage(key, text, WordRange(0, 4)),
         )
@@ -299,13 +299,10 @@ class ProceduralCoverTest {
             override val state = MutableStateFlow(state)
             override suspend fun preview(chapter: ChapterKey, offset: Int) = state.passage!!
             override fun setRead(chapter: ChapterKey, read: Boolean) = Unit
-            override fun select(chapter: ChapterKey) = Unit
             override fun requestPlay(chapter: ChapterKey) = Unit
             override fun pause() = Unit
-            override fun next(source: ChapterKey) = Unit
             override fun seek(chapter: ChapterKey, sourceOffset: Int) = 0L
-            override fun seekBy(offset: Duration) = Unit
-            override fun restart() = Unit
+            override fun seekBy(chapter: ChapterKey, offset: Duration) = Unit
             override fun adjustSettings(wpmDelta: Int, toneDelta: Int) = Unit
             override fun setTextMode(mode: PlaybackTextMode) = Unit
         }

@@ -69,7 +69,6 @@ class SeekHistoryTest {
                     dao.setRead(chapter, completed)
                     val player = PlaybackController({ source }, audio, dao)
                     player.restore(loadReading(listOf(book), dao) { source })
-                    player.select(chapter)
                     val preview = player.preview(chapter, destination + 1)
                     val opensBeforeSeek = opens
                     player.seek(chapter, destination + 1)
@@ -89,8 +88,7 @@ class SeekHistoryTest {
             withReading { dao ->
                 val player = PlaybackController({ source }, audio, dao)
                 player.restore(reload())
-                player.select(chapter)
-                val session = player.play()
+                val session = player.play(chapter)
                 player.tick(session)
                 assertEquals(source.indexOf('T'), player.state.audibleWord)
                 val seek = player.seek(chapter, 0)

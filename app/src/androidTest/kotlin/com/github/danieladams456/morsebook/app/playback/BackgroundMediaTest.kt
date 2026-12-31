@@ -63,8 +63,8 @@ class BackgroundMediaTest {
             while (ui.onAllNodesWithContentDescription("Back").fetchSemanticsNodes().isNotEmpty()) {
                 ui.onNodeWithContentDescription("Back").performClick()
             }
-            ui.onNodeWithText("The Call of the Wild").performClick()
-            ui.onNodeWithText(title).performClick()
+            ui.onNodeWithTag("book-row-pg-215").performClick()
+            ui.onNodeWithTag("chapter-row-03").performClick()
             ui.onNodeWithContentDescription("Play").performClick()
             ui.waitUntil(10000) { playback.state.value.phase == Phase.Playing }
             val initial = playback.state.value.bookmarks.getValue(key)

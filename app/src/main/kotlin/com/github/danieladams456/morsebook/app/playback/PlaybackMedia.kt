@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-/** The system card follows the same process-scoped selection as Now Playing. */
+/** Lock-screen controls follow `lastPlayed`, reflecting an in-flight `activeChapter` during startup. */
 internal class PlaybackMedia(
     private val context: Context,
     private val controls: PlaybackControls,
@@ -30,7 +30,9 @@ internal class PlaybackMedia(
     private val session = MediaSession(context, "MorseBook").apply {
         setSessionActivity(activity)
         setCallback(object : MediaSession.Callback() {
-            override fun onPlay() { controls.state.value.selected?.let(controls::requestPlay) }
+            override fun onPlay() {
+                controls.state.value.let { (it.activeChapter ?: it.lastPlayed)?.let(controls::requestPlay) }
+            }
             override fun onPause() = controls.pause()
         })
         isActive = true
@@ -38,14 +40,26 @@ internal class PlaybackMedia(
 
     init {
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Playback", NotificationManager.IMPORTANCE_LOW))
-        CoroutineScope(Dispatchers.Main).launch {
-            controls.state.map { it.selected to it.phase }.distinctUntilChanged().collect { (key, phase) ->
-                if (key != null) post(key, phase) else {
-                    manager.cancel(ID)
-                    session.setMetadata(null)
-                    session.setPlaybackState(null)
-                }
+        CoroutineScope(Dispatchers.Main.immediate).launch {
+            controls.state.map { (it.activeChapter ?: it.lastPlayed) to it.phase }.distinctUntilChanged().collect { (key, phase) ->
+                applyState(key, phase)
             }
+        }
+    }
+
+    /** Re-aligns the notification and MediaSession with live playback state after a foreground start ends. */
+    fun sync() {
+        val state = controls.state.value
+        applyState(state.activeChapter ?: state.lastPlayed, state.phase)
+    }
+
+    private fun applyState(key: ChapterKey?, phase: Phase) {
+        if (key != null) {
+            post(key, phase)
+        } else {
+            manager.cancel(ID)
+            session.setMetadata(null)
+            session.setPlaybackState(null)
         }
     }
 

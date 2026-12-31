@@ -244,7 +244,6 @@ class PlaybackSettingsTest {
         }
         try {
             runtime.ready.await()
-            runtime.select(chapter)
             runtime.adjustSettings(wpmDelta = 1)
             started(1)
             runtime.setTextMode(PlaybackTextMode.CompletedWords)
@@ -292,7 +291,7 @@ class PlaybackSettingsTest {
             track.acceptThrough.set(Int.MAX_VALUE)
             track.submitted.first { it > submitted && it >= finalWordFrames }
             track.head.set(finalWordFrames.toLong())
-            runtime.state.first { it.selected == successor }
+            runtime.state.first { it.activeChapter == successor }
             drain()
             assertEquals(setOf(chapter), runtime.state.value.readChapters)
             assertEquals(2, tracks.size)

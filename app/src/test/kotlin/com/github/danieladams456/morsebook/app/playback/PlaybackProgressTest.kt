@@ -21,18 +21,19 @@ class PlaybackProgressTest {
 
     @Test fun chapterProgressUsesReadBookmarkAudibleAndCapsUnfinishedAt99() {
         // Unread chapter = 0%
-        val unread = PlaybackState(selected = ch1)
+        val unread = PlaybackState(lastPlayed = ch1)
         assertEquals(0f, unread.chapterProgressFraction(ch1, 1000))
         assertEquals(0, unread.chapterProgressPercent(ch1, 1000))
 
         // Rounding to nearest integer (41.6% -> 42%, 41.4% -> 41%)
-        val partial = PlaybackState(selected = ch1, bookmarks = mapOf(ch1 to 416))
+        val partial = PlaybackState(lastPlayed = ch1, bookmarks = mapOf(ch1 to 416))
         assertEquals(42, partial.chapterProgressPercent(ch1, 1000))
-        assertEquals(41, PlaybackState(selected = ch1, bookmarks = mapOf(ch1 to 414)).chapterProgressPercent(ch1, 1000))
+        assertEquals(41, PlaybackState(lastPlayed = ch1, bookmarks = mapOf(ch1 to 414)).chapterProgressPercent(ch1, 1000))
 
         // Active playing chapter uses live audibleWord ahead of stale bookmark
         val playing = PlaybackState(
-            selected = ch1,
+            activeChapter = ch1,
+            lastPlayed = ch1,
             phase = Phase.Playing,
             bookmarks = mapOf(ch1 to 100),
             passage = ChapterPassage(ch1, "x".repeat(1000), WordRange(625, 630)),
@@ -51,18 +52,18 @@ class PlaybackProgressTest {
         assertEquals(10, starting.chapterProgressPercent(ch1, 1000))
 
         // Near-end unfinished chapter (99.6%) MUST cap at 99% until marked read
-        val almostDone = PlaybackState(selected = ch1, bookmarks = mapOf(ch1 to 996))
+        val almostDone = PlaybackState(lastPlayed = ch1, bookmarks = mapOf(ch1 to 996))
         assertEquals(99, almostDone.chapterProgressPercent(ch1, 1000))
-        val atEndUnmarked = PlaybackState(selected = ch1, bookmarks = mapOf(ch1 to 1000))
+        val atEndUnmarked = PlaybackState(lastPlayed = ch1, bookmarks = mapOf(ch1 to 1000))
         assertEquals(99, atEndUnmarked.chapterProgressPercent(ch1, 1000))
 
         // Out-of-bounds offset clamps safely to 99% (never > 100%)
-        val overLength = PlaybackState(selected = ch1, bookmarks = mapOf(ch1 to 5000))
+        val overLength = PlaybackState(lastPlayed = ch1, bookmarks = mapOf(ch1 to 5000))
         assertEquals(1f, overLength.chapterProgressFraction(ch1, 1000))
         assertEquals(99, overLength.chapterProgressPercent(ch1, 1000))
 
         // Read chapter = 100%
-        val read = PlaybackState(selected = ch1, readChapters = setOf(ch1))
+        val read = PlaybackState(lastPlayed = ch1, readChapters = setOf(ch1))
         assertEquals(1f, read.chapterProgressFraction(ch1, 1000))
         assertEquals(100, read.chapterProgressPercent(ch1, 1000))
 
@@ -78,7 +79,7 @@ class PlaybackProgressTest {
 
         // ch1 read (1000) + ch2 partial at 1700 = 2700 / 10000 = 27%
         val mixed = PlaybackState(
-            selected = ch2,
+            lastPlayed = ch2,
             readChapters = setOf(ch1),
             bookmarks = mapOf(ch2 to 1700),
         )
@@ -87,6 +88,7 @@ class PlaybackProgressTest {
 
         // Live audibleWord on active playing chapter updates full-book progress in real time
         val livePlaying = mixed.copy(
+            activeChapter = ch2,
             phase = Phase.Playing,
             passage = ChapterPassage(ch2, "x".repeat(3000), WordRange(2500, 2505)),
         )
@@ -95,7 +97,7 @@ class PlaybackProgressTest {
 
         // 99.7% of characters read/partial, but ch3 is still unmarked -> capped at 99%
         val nearlyComplete = PlaybackState(
-            selected = ch3,
+            lastPlayed = ch3,
             readChapters = setOf(ch1, ch2),
             bookmarks = mapOf(ch3 to 5970),
         )

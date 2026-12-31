@@ -66,22 +66,37 @@ private val history = PlaybackState(lastPlayed = second, readChapters = setOf(fi
 @ScreenSizes
 @Composable
 fun Library() {
-    Screen(history)
+    Screen(history.copy(lastPlayed = null))
 }
 
 @PreviewTest
-@ScreenSizes
+@Preview(device = "spec:width=400dp,height=120dp,dpi=240", locale = "en-US")
 @Composable
-fun Book() {
-    // A selected book whose previous chapter no longer exists opens its chapter list.
-    Screen(history.copy(selected = ChapterKey("call", "removed")))
+fun MiniPlayerBar() {
+    val book = books.first()
+    val chapter = book.chapters[1]
+    val state = history.copy(activeChapter = second, phase = Phase.Playing)
+    MorsebookTheme {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Box(Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.Center) {
+                MiniPlayer(
+                    book = book,
+                    chapter = chapter,
+                    playbackState = state,
+                    onOpenNowPlaying = {},
+                    onBack15 = {},
+                    onPlayPause = {},
+                )
+            }
+        }
+    }
 }
 
 @PreviewTest
 @ScreenSizes
 @Composable
 fun NowPlaying() {
-    Screen(history.copy(selected = second, phase = Phase.Playing))
+    Screen(history.copy(activeChapter = second, phase = Phase.Playing))
 }
 
 @PreviewTest
@@ -169,7 +184,7 @@ private fun NowPlayingModePreview(
     val book = books.first()
     val chapter = book.chapters[1]
     val state = history.copy(
-        selected = second,
+        activeChapter = if (phase != Phase.Paused) second else null,
         phase = phase,
         textMode = textMode,
         passage = overridePassage,
@@ -213,7 +228,10 @@ fun PlaybackSettingsDrawer() {
 private fun NowPlayingBackdropPreview(phase: Phase, bitmap: Bitmap?) {
     val book = books.first()
     val chapter = book.chapters[1]
-    val state = history.copy(selected = second, phase = phase)
+    val state = history.copy(
+        activeChapter = if (phase != Phase.Paused) second else null,
+        phase = phase,
+    )
     val controls = remember(state) { previewControls(state) }
     MorsebookTheme {
         NowPlayingScreen(
@@ -376,13 +394,10 @@ private fun Screen(playback: PlaybackState) {
 private fun previewControls(playback: PlaybackState) = object : PlaybackControls {
     override val state = MutableStateFlow(playback)
     override suspend fun preview(chapter: ChapterKey, offset: Int) = passage
-    override fun select(chapter: ChapterKey) = Unit
     override fun requestPlay(chapter: ChapterKey) = Unit
     override fun pause() = Unit
-    override fun next(source: ChapterKey) = Unit
     override fun seek(chapter: ChapterKey, sourceOffset: Int) = 0L
-    override fun seekBy(offset: Duration) = Unit
-    override fun restart() = Unit
+    override fun seekBy(chapter: ChapterKey, offset: Duration) = Unit
     override fun adjustSettings(wpmDelta: Int, toneDelta: Int) = Unit
     override fun setTextMode(mode: PlaybackTextMode) = Unit
     override fun setRead(chapter: ChapterKey, read: Boolean) = Unit

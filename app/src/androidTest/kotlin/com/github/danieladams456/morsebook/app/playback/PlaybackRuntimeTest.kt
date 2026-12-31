@@ -111,12 +111,12 @@ class PlaybackRuntimeTest {
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             runtime.adjustSettings(toneDelta = 10)
             worker.submit { head = second.frameOffset.toLong() + 1 }.get(5, TimeUnit.SECONDS)
-            runtime.select(b)
+            runtime.pause()
             drain()
             val paused = runtime.state.value
             assertEquals(second.sourceStart, paused.bookmarks[a])
             assertEquals(a, paused.lastPlayed)
-            assertEquals(b, paused.selected)
+            assertNull(paused.activeChapter)
             assertEquals(Phase.Paused, paused.phase)
             tick(bufferFrames.toLong())
             releaseWrite.complete(Unit)
@@ -177,12 +177,12 @@ class PlaybackRuntimeTest {
                 runtime.start(ticket, missing, old) { stops++ }
                 drain()
                 assertEquals(2, stops)
-                assertEquals(StartupError.PlaybackFailed, runtime.state.value.startupError)
+                assertEquals(StartupError.PlaybackFailed, runtime.state.value.startupErrorFor(missing))
 
                 runtime.requestPlay(chapter)
                 runtime.start(ticket, chapter, old) { stops++ }
                 drain()
-                assertEquals(chapter, runtime.state.value.selected)
+                assertEquals(chapter, runtime.state.value.activeChapter)
                 assertNotEquals(Phase.Paused, runtime.state.value.phase)
                 runtime.requestPlay(chapter)
                 runtime.start(ticket, chapter, current) { stops++ }
@@ -192,8 +192,9 @@ class PlaybackRuntimeTest {
                 assertNull(runtime.state.value.startupError)
                 val latestStop = CountDownLatch(1)
                 runtime.requestPlay(chapter)
-                runtime.select(chapter) // Invalidate the new start while current still owns playback.
-                runtime.start(ticket, chapter, current) { latestStop.countDown() }
+                val staleTicket = ticket
+                runtime.nextRequest(chapter.book) // Invalidate the new start while current still owns playback.
+                runtime.start(staleTicket, chapter, current) { latestStop.countDown() }
                 drain()
                 assertEquals(1L, latestStop.count)
                 assertNotEquals(Phase.Paused, runtime.state.value.phase)

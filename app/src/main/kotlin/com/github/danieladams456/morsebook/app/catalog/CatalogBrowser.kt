@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.github.danieladams456.morsebook.app.ui.BookCoverArt
 import com.github.danieladams456.morsebook.app.ui.CoverArtSize
@@ -176,7 +177,9 @@ internal fun CatalogBrowser(
     model: CatalogBrowserModel,
     close: () -> Unit,
     open: (String) -> Unit,
+    canOpen: Boolean = true,
     fetchCoverPreview: (suspend (morsebook.v1.Book) -> Unit)? = null,
+    bottomBarClearance: Dp = 0.dp,
 ) {
     val books by model.books.collectAsStateWithLifecycle()
     val installedById = remember(books) { books.associateBy { it.id } }
@@ -192,8 +195,8 @@ internal fun CatalogBrowser(
             if (entry != null && model.repairId == null) model.select(null) else close()
         }
     }
-    LaunchedEffect(model.openedBook) {
-        model.openedBook?.let(open)
+    LaunchedEffect(model.openedBook, canOpen) {
+        if (canOpen) model.openedBook?.let(open)
     }
     model.reset?.let { request ->
         AlertDialog(
@@ -275,7 +278,10 @@ internal fun CatalogBrowser(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 12.dp),
                     )
-                    else -> LazyColumn(state = scroll) {
+                    else -> LazyColumn(
+                        state = scroll,
+                        contentPadding = PaddingValues(bottom = bottomBarClearance),
+                    ) {
                         items(model.results.take(100), key = { it.id }) { book ->
                             ListItem(
                                 headlineContent = { Text(book.title, style = MaterialTheme.typography.titleMedium) },
@@ -364,6 +370,9 @@ internal fun CatalogBrowser(
                 if (model.adding) MorsebookProgressIndicator(Modifier.fillMaxWidth())
                 model.error?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                if (bottomBarClearance > 0.dp) {
+                    Spacer(Modifier.height(bottomBarClearance))
                 }
             }
         }

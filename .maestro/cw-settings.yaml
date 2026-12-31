@@ -13,7 +13,8 @@ appId: com.github.danieladams456.morsebook
       childOf:
         id: chapter-row-02
     timeout: 10000
-- tapOn: Chapter II. The Law of Club and Fang
+- tapOn:
+    id: chapter-row-02
 - assertVisible: Pause
 - tapOn: Playback settings
 - assertVisible: Playback settings

@@ -35,6 +35,16 @@ internal object MorsebookIcons {
         }
     }
 
+    val ChevronDown: ImageVector by lazy {
+        vector("ChevronDown") {
+            strokePath {
+                moveTo(6f, 9f)
+                lineTo(12f, 15f)
+                lineTo(18f, 9f)
+            }
+        }
+    }
+
     val Add: ImageVector by lazy {
         vector("Add") {
             strokePath {

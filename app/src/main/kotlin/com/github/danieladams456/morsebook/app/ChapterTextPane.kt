@@ -166,15 +166,20 @@ internal fun ChapterTextPane(
     playback: PlaybackControls,
     retainedAnchor: MutableState<Int?>? = null,
     fillAvailableHeight: Boolean = false,
+    allowRetainedReadPassage: Boolean = true,
 ) {
     if (state.textMode == PlaybackTextMode.Hidden) return
 
     val offset = state.bookmarks[chapter] ?: 0
-    val live = state.passage?.takeIf { it.chapter == chapter }
+    val chapterActive = state.activeChapter == chapter && state.phase != Phase.Paused
+    val chapterRead = chapter in state.readChapters
+    val live = state.passage?.takeIf {
+        it.chapter == chapter && (allowRetainedReadPassage || chapterActive || !chapterRead || chapter in state.bookmarks)
+    }
     val manualAnchor = retainedAnchor ?: rememberSaveable(chapter) { mutableStateOf<Int?>(null) }
     var preview by remember(chapter, offset) { mutableStateOf<ChapterPassage?>(null) }
     var failed by remember(chapter, offset) { mutableStateOf(false) }
-    val needsPreview = live == null && state.phase == Phase.Paused
+    val needsPreview = live == null && !chapterActive
     LaunchedEffect(playback, chapter, offset, needsPreview) {
         if (needsPreview && preview == null) {
             failed = false
@@ -187,15 +192,15 @@ internal fun ChapterTextPane(
     }
     val passage = live ?: preview
     if (passage != null) {
-        val chapterRead = chapter in state.readChapters
+        val effectivePhase = if (state.activeChapter == chapter) state.phase else Phase.Paused
         key(chapter, state.textMode) {
             PassageWindow(
                 passage = passage,
                 completedSeekId = state.completedSeekId,
                 viewportAnchor = manualAnchor,
                 textMode = state.textMode,
-                phase = state.phase,
-                chapterCompleted = chapterRead && state.phase == Phase.Paused,
+                phase = effectivePhase,
+                chapterCompleted = chapterRead && !chapterActive,
                 fillAvailableHeight = fillAvailableHeight,
             ) { playback.seek(chapter, it) }
         }

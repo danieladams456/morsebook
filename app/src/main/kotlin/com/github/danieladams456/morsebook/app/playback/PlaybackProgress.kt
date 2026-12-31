@@ -5,7 +5,7 @@ import kotlin.math.roundToInt
 
 private fun PlaybackState.activeWordOffset(chapter: ChapterKey): Int {
     val saved = bookmarks[chapter] ?: 0
-    val live = if (selected == chapter && phase == Phase.Playing) {
+    val live = if (activeChapter == chapter && phase == Phase.Playing) {
         passage?.takeIf { it.chapter == chapter }?.word?.start
     } else {
         null

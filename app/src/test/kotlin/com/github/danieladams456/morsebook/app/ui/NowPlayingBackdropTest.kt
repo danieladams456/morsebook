@@ -23,7 +23,6 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.unit.dp
 import androidx.core.graphics.ColorUtils
 import com.github.danieladams456.morsebook.app.NOW_PLAYING_COVER_TEST_TAG
 import com.github.danieladams456.morsebook.app.NOW_PLAYING_SCREEN_TEST_TAG
@@ -74,13 +73,10 @@ class NowPlayingBackdropTest {
         override suspend fun preview(chapter: ChapterKey, offset: Int) =
             ChapterPassage(chapter, "Preview prose line.", WordRange(0, 7))
         override fun setRead(chapter: ChapterKey, read: Boolean) = Unit
-        override fun select(chapter: ChapterKey) = Unit
         override fun requestPlay(chapter: ChapterKey) = Unit
         override fun pause() = Unit
-        override fun next(source: ChapterKey) = Unit
         override fun seek(chapter: ChapterKey, sourceOffset: Int) = 0L
-        override fun seekBy(offset: Duration) = Unit
-        override fun restart() = Unit
+        override fun seekBy(chapter: ChapterKey, offset: Duration) = Unit
         override fun adjustSettings(wpmDelta: Int, toneDelta: Int) = Unit
         override fun setTextMode(mode: PlaybackTextMode) = Unit
     }
@@ -188,7 +184,8 @@ class NowPlayingBackdropTest {
         ui.setContent {
             MorsebookTheme {
                 val state = PlaybackState(
-                    selected = key,
+                    activeChapter = if (phase != Phase.Paused) key else null,
+                    lastPlayed = key,
                     phase = phase,
                     passage = ChapterPassage(key, text, WordRange(0, 4)),
                 )
@@ -264,7 +261,7 @@ class NowPlayingBackdropTest {
             MorsebookTheme {
                 CompositionLocalProvider(LocalCoverFallbackTint provides { customSeedTint }) {
                     val state = PlaybackState(
-                        selected = key,
+                        lastPlayed = key,
                         phase = Phase.Paused,
                         passage = ChapterPassage(key, text, WordRange(0, 3)),
                     )

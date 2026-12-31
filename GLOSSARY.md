@@ -38,3 +38,7 @@ The chapter list for a book in the **Library**, with reading progress and chapte
 **Now Playing**
 
 The selected chapter’s text, playback controls, speed, and tone.
+
+**Mini Player**
+
+The persistent floating playback bar displayed across browse screens (**Library**, **Book**, **Find Books**, and **Book Details**) whenever `lastPlayed` resolves to an installed chapter.

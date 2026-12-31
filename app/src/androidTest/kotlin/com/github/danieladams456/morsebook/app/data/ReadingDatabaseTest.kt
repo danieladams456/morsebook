@@ -21,6 +21,7 @@ import com.github.danieladams456.morsebook.app.playback.PcmOutput
 import com.github.danieladams456.morsebook.app.playback.PlaybackController
 import com.github.danieladams456.morsebook.app.playback.PlaybackState
 import com.github.danieladams456.morsebook.app.playback.PlaybackTextMode
+import kotlin.time.Duration.Companion.seconds
 import org.junit.Assert.*
 import org.xmlpull.v1.XmlPullParser
 import org.junit.Test
@@ -48,7 +49,6 @@ class ReadingDatabaseTest {
                 val reading = writer.reading()
                 reading.started(chapter, 0)
                 val controller = PlaybackController({ text }, silent, reading)
-                controller.select(chapter)
                 controller.seek(chapter, offset + 2)
             } finally { writer.close() }
             val reader = open()
@@ -57,7 +57,7 @@ class ReadingDatabaseTest {
                 val reopened = LocalLibrary(context.filesDir.resolve("books"))
                 val restored = loadReading(reopened.books.value, reading) { reopened.loadChapterText(it.book, it.chapter) }
                 assertEquals(chapter, restored.lastPlayed)
-                assertEquals(chapter, restored.playbackState().selected)
+                assertEquals(chapter, restored.playbackState().lastPlayed)
                 assertEquals(offset, restored.bookmarks[chapter])
                 val preview = PlaybackController({ reopened.loadChapterText(it.book, it.chapter) }, silent)
                     .preview(chapter, restored.bookmarks.getValue(chapter))
@@ -83,8 +83,8 @@ class ReadingDatabaseTest {
                     override fun abandonFocus() = Unit
                     override fun open(): PcmOutput = throw AssertionError("Paused restart opened audio")
                 }, reading)
-                controller.restore(PlaybackState(selected = chapter, lastPlayed = previous, bookmarks = mapOf(chapter to 5)))
-                controller.restart()
+                controller.restore(PlaybackState(lastPlayed = previous, bookmarks = mapOf(chapter to 5)))
+                controller.seekBy(chapter, (-60).seconds)
             } finally { writer.close() }
             val reader = open()
             try {

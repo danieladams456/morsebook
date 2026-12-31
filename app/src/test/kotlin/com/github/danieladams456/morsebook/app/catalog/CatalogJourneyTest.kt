@@ -391,7 +391,7 @@ class CatalogJourneyTest {
             loadReading(reopened.books.value, db.reading()) { error("Valid bookmark needs only metadata") }
         }
         assertEquals(key, history.lastPlayed)
-        assertEquals(key, history.playbackState().selected)
+        assertEquals(key, history.playbackState().lastPlayed)
         val text = reopened.loadChapterText(key.book, key.chapter)
         assertTrue(text.startsWith("CHAPTER I. Into the Primitive"))
         val stream = MorsePcmStream.open(StreamOptions(text, DEFAULT_SAMPLE_RATE_HZ))
@@ -581,6 +581,7 @@ class CatalogJourneyTest {
         ui.onNodeWithText("Delete").performClick()
         waitFor("Library")
         ui.onNodeWithText("Alice in Wonderland").assertDoesNotExist()
-        kotlin.test.assertNull(app.playback.state.value.selected)
+        kotlin.test.assertNull(app.playback.state.value.lastPlayed)
+        kotlin.test.assertNull(app.playback.state.value.activeChapter)
     }
 }
