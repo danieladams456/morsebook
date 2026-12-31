@@ -4,12 +4,14 @@ import android.graphics.Bitmap
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,16 +28,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -47,11 +48,10 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.github.danieladams456.morsebook.TONE_HZ_RANGE
-import com.github.danieladams456.morsebook.WPM_RANGE
 import com.github.danieladams456.morsebook.app.data.Book
 import com.github.danieladams456.morsebook.app.playback.ChapterKey
 import com.github.danieladams456.morsebook.app.playback.HistoryStatus
@@ -59,8 +59,9 @@ import com.github.danieladams456.morsebook.app.playback.Phase
 import com.github.danieladams456.morsebook.app.playback.PlaybackControls
 import com.github.danieladams456.morsebook.app.playback.PlaybackState
 import com.github.danieladams456.morsebook.app.playback.StartupError
-import com.github.danieladams456.morsebook.app.playback.progress
-import com.github.danieladams456.morsebook.app.playback.successor
+import com.github.danieladams456.morsebook.app.playback.bookProgressPercent
+import com.github.danieladams456.morsebook.app.playback.chapterProgressFraction
+import com.github.danieladams456.morsebook.app.playback.chapterProgressPercent
 import com.github.danieladams456.morsebook.app.ui.BookCoverArt
 import com.github.danieladams456.morsebook.app.ui.CoverArtSize
 import com.github.danieladams456.morsebook.app.ui.CoverBackdrop
@@ -69,15 +70,21 @@ import com.github.danieladams456.morsebook.app.ui.MorsebookProgressIndicator
 import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
 import com.github.danieladams456.morsebook.app.ui.rememberCoverArtBitmap
 import com.github.danieladams456.morsebook.app.ui.rememberCoverTint
+import kotlin.time.Duration.Companion.seconds
 import morsebook.v1.Chapter
 
 internal const val NOW_PLAYING_SCREEN_TEST_TAG = "now-playing-screen"
 internal const val NOW_PLAYING_COVER_TEST_TAG = "now-playing-cover"
 internal const val PLAYBACK_STARTING_RING_TEST_TAG = "playback-starting-ring"
+internal const val BACK_15_BUTTON_TEST_TAG = "back-15-button"
+internal const val PLAYBACK_SETTINGS_TRIGGER_TEST_TAG = "playback-settings-trigger"
+internal const val CHAPTER_PROGRESS_BAR_TEST_TAG = "chapter-progress-bar"
+internal const val CHAPTER_PROGRESS_PERCENT_TEST_TAG = "chapter-progress-percent"
+internal const val BOOK_PROGRESS_PERCENT_TEST_TAG = "book-progress-percent"
 internal const val COVER_SCALE_PAUSED = 0.94f
 internal const val COVER_SCALE_PLAYING = 1.0f
 
-private const val TONE_STEP_HZ = 10
+private const val BACK_STEP_SECONDS = 15
 
 @Composable
 internal fun NowPlayingScreen(
@@ -93,7 +100,7 @@ internal fun NowPlayingScreen(
     val selected = playbackState.selected == key
     val isPlaying = selected && playbackState.phase == Phase.Playing
     val active = selected && playbackState.phase != Phase.Paused
-    var passageReset by remember(key) { mutableIntStateOf(0) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
 
     val coverBitmap = coverBitmapOverride
         ?: rememberCoverArtBitmap(book.metadata, book.coverFile, book, CoverArtSize.Compact)
@@ -129,10 +136,8 @@ internal fun NowPlayingScreen(
                         .fillMaxSize()
                         .padding(horizontal = 20.dp),
                 ) {
-                    // Keep reading prose fixed-budget on standard viewports while letting
-                    // tiny/scaled viewports scroll cleanly until #96 moves CW controls to the sheet.
                     val fontScale = LocalDensity.current.fontScale
-                    val compactViewport = maxHeight < 420.dp || fontScale > 1.2f
+                    val compactViewport = maxHeight < 420.dp || fontScale >= 1.5f
                     val containerModifier = if (compactViewport) {
                         Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                     } else {
@@ -169,97 +174,74 @@ internal fun NowPlayingScreen(
                             chapter = chapter,
                             coverBitmap = coverBitmap,
                             coverScale = coverScale,
-                            modifier = Modifier.padding(bottom = 12.dp),
+                            modifier = Modifier.padding(bottom = 14.dp),
                         )
 
-                        if (selected) {
-                            val paneContainerModifier = if (compactViewport) {
-                                Modifier.fillMaxWidth()
-                            } else {
-                                Modifier.weight(1f).fillMaxWidth()
+                        if (compactViewport) {
+                            if (selected) {
+                                ChapterTextPane(
+                                    chapter = key,
+                                    state = playbackState,
+                                    playback = playback,
+                                    retainedAnchor = anchor,
+                                    fillAvailableHeight = false,
+                                )
                             }
-                            Box(paneContainerModifier) {
-                                key(passageReset) {
+                        } else {
+                            Box(Modifier.weight(1f).fillMaxWidth()) {
+                                if (selected) {
                                     ChapterTextPane(
                                         chapter = key,
                                         state = playbackState,
                                         playback = playback,
                                         retainedAnchor = anchor,
-                                        fillAvailableHeight = !compactViewport,
+                                        fillAvailableHeight = true,
                                     )
                                 }
                             }
-                        } else if (!compactViewport) {
-                            Spacer(Modifier.weight(1f))
                         }
 
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(10.dp))
 
                         NowPlayingInlineMessages(
                             startupError = if (selected) playbackState.startupError else null,
                             hasUnsavedProgress = playbackState.unsavedChapters.isNotEmpty(),
                         )
 
-                        val progress = when {
-                            key in playbackState.readChapters -> 1f
-                            chapter.textLengthUtf16 > 0 -> playbackState.progress(key, chapter.textLengthUtf16) ?: 0f
-                            else -> 0f
-                        }
-                        MorsebookProgressIndicator(
-                            progress = { progress },
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        NowPlayingProgressSection(
+                            book = book,
+                            chapterKey = key,
+                            chapterLengthUtf16 = chapter.textLengthUtf16,
+                            playbackState = playbackState,
                         )
 
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            TextButton(
-                                enabled = selected,
-                                onClick = {
-                                    anchor?.value = null
-                                    passageReset++
-                                    playback.restart()
-                                },
-                            ) { Text("Restart") }
-
-                            PlayPauseHeroButton(
-                                phase = playbackState.phase,
-                                selected = selected,
-                                onClick = {
-                                    if (active) playback.pause() else playback.requestPlay(key)
-                                },
-                            )
-
-                            TextButton(
-                                enabled = selected && playbackState.successor(book) != null,
-                                onClick = { playback.next(key) },
-                            ) { Text("Next") }
-                        }
-
-                        val settings = playbackState.settings
-                        NowPlayingSettingRow(
-                            label = "CW speed",
-                            value = "${settings.wpm} WPM",
-                            canDecrease = settings.wpm > WPM_RANGE.first,
-                            canIncrease = settings.wpm < WPM_RANGE.last,
-                            decrease = { playback.adjustSettings(wpmDelta = -1) },
-                            increase = { playback.adjustSettings(wpmDelta = 1) },
+                        NowPlayingTransportRow(
+                            selected = selected,
+                            phase = playbackState.phase,
+                            wpm = playbackState.settings.wpm,
+                            toneHz = playbackState.settings.toneHz,
+                            onBack15 = { playback.seekBy((-BACK_STEP_SECONDS).seconds) },
+                            onPlayPause = {
+                                if (active) playback.pause() else playback.requestPlay(key)
+                            },
+                            onOpenSettings = { showSettingsSheet = true },
                         )
-                        NowPlayingSettingRow(
-                            label = "Tone",
-                            value = "${settings.toneHz} Hz",
-                            canDecrease = settings.toneHz > TONE_HZ_RANGE.first,
-                            canIncrease = settings.toneHz < TONE_HZ_RANGE.last,
-                            decrease = { playback.adjustSettings(toneDelta = -TONE_STEP_HZ) },
-                            increase = { playback.adjustSettings(toneDelta = TONE_STEP_HZ) },
-                        )
-                        Spacer(Modifier.height(4.dp))
                     }
                 }
             }
         }
+    }
+
+    if (showSettingsSheet) {
+        PlaybackSettingsSheet(
+            settings = playbackState.settings,
+            textMode = playbackState.textMode,
+            onAdjustSettings = { wpmDelta, toneDelta ->
+                playback.adjustSettings(wpmDelta = wpmDelta, toneDelta = toneDelta)
+            },
+            onSelectTextMode = playback::setTextMode,
+            onDismiss = { showSettingsSheet = false },
+        )
     }
 }
 
@@ -314,6 +296,155 @@ internal fun NowPlayingCompactHeader(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+    }
+}
+
+@Composable
+internal fun NowPlayingProgressSection(
+    book: Book,
+    chapterKey: ChapterKey,
+    chapterLengthUtf16: Int,
+    playbackState: PlaybackState,
+    modifier: Modifier = Modifier,
+) {
+    val chapterFraction = playbackState.chapterProgressFraction(chapterKey, chapterLengthUtf16)
+    val chapterPercent = playbackState.chapterProgressPercent(chapterKey, chapterLengthUtf16)
+    val bookPercent = playbackState.bookProgressPercent(book)
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        MorsebookProgressIndicator(
+            progress = { chapterFraction },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .testTag(CHAPTER_PROGRESS_BAR_TEST_TAG),
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "$chapterPercent%",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.testTag(CHAPTER_PROGRESS_PERCENT_TEST_TAG),
+            )
+            Text(
+                text = "Book $bookPercent%",
+                style = MaterialTheme.typography.labelMedium,
+                color = MorsebookTheme.colors.mutedText,
+                modifier = Modifier.testTag(BOOK_PROGRESS_PERCENT_TEST_TAG),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun NowPlayingTransportRow(
+    selected: Boolean,
+    phase: Phase,
+    wpm: Int,
+    toneHz: Int,
+    onBack15: () -> Unit,
+    onPlayPause: () -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.Center,
+        ) {
+            IconButton(
+                onClick = onBack15,
+                enabled = selected,
+                modifier = Modifier.testTag(BACK_15_BUTTON_TEST_TAG),
+            ) {
+                Icon(
+                    imageVector = MorsebookIcons.Replay15,
+                    contentDescription = "Back 15 seconds",
+                    tint = if (selected) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MorsebookTheme.colors.mutedText
+                    },
+                    modifier = Modifier.size(28.dp),
+                )
+            }
+        }
+
+        PlayPauseHeroButton(
+            phase = phase,
+            selected = selected,
+            onClick = onPlayPause,
+        )
+
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.Center,
+        ) {
+            PlaybackSettingsTrigger(
+                wpm = wpm,
+                toneHz = toneHz,
+                onClick = onOpenSettings,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun PlaybackSettingsTrigger(
+    wpm: Int,
+    toneHz: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .clip(MaterialTheme.shapes.small)
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "Open playback settings",
+                onClick = onClick,
+            )
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .testTag(PLAYBACK_SETTINGS_TRIGGER_TEST_TAG)
+            .semantics(mergeDescendants = true) {
+                contentDescription = "Playback settings"
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            imageVector = MorsebookIcons.PlaybackSettings,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
+        Column(horizontalAlignment = Alignment.Start) {
+            Text(
+                text = "$wpm WPM",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "$toneHz Hz",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Normal),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -380,7 +511,7 @@ internal fun NowPlayingInlineMessages(
     }
     if (errorText == null && !hasUnsavedProgress) return
     Column(
-        modifier = modifier.fillMaxWidth().padding(bottom = 4.dp),
+        modifier = modifier.fillMaxWidth().padding(bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (errorText != null) {
@@ -409,36 +540,5 @@ private fun UnderstatedErrorLine(message: String) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
         )
-    }
-}
-
-@Composable
-private fun NowPlayingSettingRow(
-    label: String,
-    value: String,
-    canDecrease: Boolean,
-    canIncrease: Boolean,
-    decrease: () -> Unit,
-    increase: () -> Unit,
-) {
-    Row(
-        modifier = Modifier.height(38.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text("$label $value", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        IconButton(onClick = decrease, enabled = canDecrease, modifier = Modifier.size(38.dp)) {
-            Icon(
-                MorsebookIcons.Minus,
-                contentDescription = "Decrease $label",
-                tint = if (canDecrease) MaterialTheme.colorScheme.onSurface else MorsebookTheme.colors.mutedText,
-            )
-        }
-        IconButton(onClick = increase, enabled = canIncrease, modifier = Modifier.size(38.dp)) {
-            Icon(
-                MorsebookIcons.Add,
-                contentDescription = "Increase $label",
-                tint = if (canIncrease) MaterialTheme.colorScheme.onSurface else MorsebookTheme.colors.mutedText,
-            )
-        }
     }
 }

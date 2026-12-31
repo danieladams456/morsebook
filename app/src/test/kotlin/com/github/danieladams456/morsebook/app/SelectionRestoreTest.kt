@@ -25,6 +25,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Rule
 import org.junit.Test
@@ -346,13 +347,14 @@ class SelectionRestoreTest {
         ))
         val commands = mutableListOf<String>()
         val state = MutableStateFlow(PlaybackState(selected = chapter))
-        val controls = object : PlaybackControls by restoredControls(state.value,
-            onRestart = { commands += "restart" },
+        val controls = object : PlaybackControls by restoredControls(
+            state.value,
             onAdjust = { speed, tone -> commands += "adjust $speed $tone" },
-            onNext = { _, source ->
-                commands += "next ${source.chapter}"
-                state.value
-            }) {
+            onTextMode = { mode ->
+                commands += "textMode $mode"
+                state.value = state.value.copy(textMode = mode)
+            },
+        ) {
             override val state = state
             override fun requestPlay(chapter: ChapterKey) {
                 commands += "play ${chapter.chapter}"
@@ -362,20 +364,29 @@ class SelectionRestoreTest {
                 commands += "pause"
                 state.value = state.value.copy(phase = Phase.Paused)
             }
+            override fun seekBy(offset: Duration) {
+                commands += "seekBy $offset"
+            }
         }
         ui.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(400.dp, 500.dp))
                 then DeviceConfigurationOverride.FontScale(1.5f)) {
-                LibraryBrowser(listOf(book), controls)
+                MorsebookTheme { LibraryBrowser(listOf(book), controls) }
             }
         }
-        ui.onNodeWithContentDescription("Play").performScrollTo().assertIsDisplayed().performClick()
-        ui.onNodeWithContentDescription("Pause").performScrollTo().assertIsDisplayed().performClick()
-        ui.onNodeWithText("Restart").performScrollTo().assertIsDisplayed().performClick()
-        ui.onNodeWithText("Next").performScrollTo().assertIsDisplayed().performClick()
-        ui.onNodeWithContentDescription("Increase CW speed").performScrollTo().assertIsDisplayed().performClick()
-        ui.onNodeWithContentDescription("Increase Tone").performScrollTo().assertIsDisplayed().performClick()
-        assertEquals(listOf("play 1", "pause", "restart", "next 1", "adjust 1 0", "adjust 0 10"), commands)
+        ui.onNodeWithContentDescription("Play").assertIsDisplayed().performClick()
+        ui.onNodeWithContentDescription("Pause").assertIsDisplayed().performClick()
+        ui.onNodeWithContentDescription("Back 15 seconds").assertIsDisplayed().performClick()
+        ui.onNodeWithText("Restart").assertDoesNotExist()
+        ui.onNodeWithText("Next").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Playback settings").assertIsDisplayed().performClick()
+        ui.onNodeWithContentDescription("Increase CW speed").assertIsDisplayed().performClick()
+        ui.onNodeWithContentDescription("Increase Sidetone").assertIsDisplayed().performClick()
+        ui.onNodeWithText("Completed").assertIsDisplayed().performClick()
+        assertEquals(
+            listOf("play 1", "pause", "seekBy -15s", "adjust 1 0", "adjust 0 10", "textMode CompletedWords"),
+            commands,
+        )
     }
 
     @Test
@@ -455,9 +466,9 @@ class SelectionRestoreTest {
             val result = kotlinx.coroutines.CompletableDeferred<ChapterPassage>()
             pending[key] = result
             result.await()
-        }, onNext = { state, _ -> state.copy(selected = two) })
+        })
         ui.setContent { LibraryBrowser(listOf(book), controls) }
-        ui.onNodeWithText("Next").performClick()
+        ui.runOnIdle { controls.state.value = controls.state.value.copy(selected = two) }
         ui.runOnIdle {
             pending.getValue(one).complete(ChapterPassage(one, "Old chapter", WordRange(0, 4)))
             controls.state.value = PlaybackState(selected = two, phase = Phase.Playing,
@@ -481,56 +492,24 @@ class SelectionRestoreTest {
         ui.onNodeWithContentDescription("Last played").assertDoesNotExist()
     }
 
-    @Test fun selectedChapterRestartSendsRestartWithoutTogglingPlayback() {
-        val chapter = ChapterKey("a", "1")
-        val book = Book("a", "Book", listOf(Chapter("1", "One", 10)))
-        val history = PlaybackState(selected = chapter, lastPlayed = chapter, bookmarks = mapOf(chapter to 5))
-        var restarts = 0
-        val controls = restoredControls(history, onRestart = { restarts++ })
-        ui.setContent { LibraryBrowser(listOf(book), controls) }
-
-        ui.onNodeWithText("Restart").assertIsEnabled().performClick()
-        ui.runOnIdle { assertEquals(1, restarts) }
-    }
-
-    @Test fun restartClearsTheRetainedManualViewportAndShowsTheFirstWord() {
-        val chapter = ChapterKey("a", "1")
-        val source = (10..40).joinToString("\n") { "Line $it" }
-        val bookmark = source.indexOf("Line 20")
-        val history = PlaybackState(selected = chapter, bookmarks = mapOf(chapter to bookmark))
-        val state = MutableStateFlow(history)
-        val controls = object : PlaybackControls by restoredControls(history, probe = { key, offset ->
-            ChapterPassage(key, source, WordRange(offset, offset + 4))
-        }) {
-            override val state = state
-            override fun restart() { state.value = history.copy(bookmarks = emptyMap()) }
-        }
-        val viewport = ChapterViewport()
-        viewport.anchorFor(chapter).value = source.indexOf("Line 25")
-        val book = Book("a", "Book", listOf(Chapter("1", "One", source.length)))
-        ui.setContent { LibraryBrowser(listOf(book), controls, viewport) }
-
-        ui.onNodeWithText("Line 10", substring = true).assertDoesNotExist()
-        ui.onNodeWithText("sync to audio").assertExists()
-        ui.onNodeWithText("Restart").performClick()
-
-        ui.onNodeWithText("Line 10", substring = true).assertIsDisplayed()
-        ui.onNodeWithText("sync to audio").assertDoesNotExist()
-        ui.runOnIdle { assertEquals(null, viewport.anchorFor(chapter).value) }
-    }
-
-    @Test fun nowPlayingFollowsSelectionAndDisablesNextAtTheEnd() {
+    @Test fun nowPlayingFollowsAutomaticChapterContinuationAndRetiresManualNextAndRestart() {
         val first = ChapterKey("a", "1")
         val last = ChapterKey("a", "2")
         val book = Book("a", "Book", listOf(Chapter("1", "One", 10), Chapter("2", "Two", 10)))
-        val controls = restoredControls(PlaybackState(selected = first), onNext = { state, source ->
-            assertEquals(first, source)
-            state.copy(selected = last)
-        })
+        val sought = mutableListOf<Duration>()
+        val state = MutableStateFlow(PlaybackState(selected = first))
+        val controls = object : PlaybackControls by restoredControls(state.value) {
+            override val state = state
+            override fun seekBy(offset: Duration) { sought += offset }
+        }
         ui.setContent { LibraryBrowser(listOf(book), controls) }
-        ui.onNodeWithText("Next").assertIsEnabled().performClick()
+        ui.onNodeWithText("One").assertIsDisplayed()
+        ui.onNodeWithText("Restart").assertDoesNotExist()
+        ui.onNodeWithText("Next").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Back 15 seconds").assertIsEnabled().performClick()
+        assertEquals(listOf((-15).seconds), sought)
+        ui.runOnIdle { state.value = state.value.copy(selected = last) }
         ui.onNodeWithText("Two").assertIsDisplayed()
-        ui.onNodeWithText("Next").assertIsNotEnabled()
     }
 
     @Test fun longPressEnablesTheReadingEditForTheCurrentIndicator() {
@@ -601,10 +580,11 @@ class SelectionRestoreTest {
         ui.onNodeWithText("Five").assertIsDisplayed()
         ui.onNodeWithContentDescription("Play").assertIsDisplayed()
         assertEquals(listOf("select 5"), commands)
-        ui.onNodeWithText("CW speed 20 WPM").assertIsDisplayed()
-        ui.onNodeWithText("Tone 500 Hz").assertIsDisplayed()
+        ui.onNodeWithText("20 WPM").assertIsDisplayed()
+        ui.onNodeWithText("500 Hz").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Playback settings").performClick()
         ui.onNodeWithContentDescription("Increase CW speed").performClick()
-        ui.onNodeWithContentDescription("Decrease Tone").performClick()
+        ui.onNodeWithContentDescription("Decrease Sidetone").performClick()
         assertEquals(listOf("select 5", "adjust 1 0", "adjust 0 -10"), commands)
     }
 

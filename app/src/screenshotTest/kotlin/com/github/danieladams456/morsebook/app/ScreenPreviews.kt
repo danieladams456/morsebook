@@ -105,6 +105,27 @@ fun NowPlayingCoverlessPlaying() {
     NowPlayingBackdropPreview(phase = Phase.Playing, bitmap = null)
 }
 
+@PreviewTest
+@Preview(device = "spec:width=400dp,height=320dp,dpi=240", locale = "en-US")
+@Composable
+fun PlaybackSettingsDrawer() {
+    MorsebookTheme {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            Box(Modifier.padding(top = 16.dp)) {
+                PlaybackSettingsSheetContent(
+                    settings = history.settings,
+                    textMode = history.textMode,
+                    onAdjustSettings = { _, _ -> },
+                    onSelectTextMode = {},
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun NowPlayingBackdropPreview(phase: Phase, bitmap: Bitmap?) {
     val book = books.first()
