@@ -178,6 +178,7 @@ internal fun rememberCoverArtBitmap(
     coverFile: File? = null,
     installed: Book? = null,
     size: CoverArtSize = CoverArtSize.Thumbnail,
+    reloadKey: Any = Unit,
 ): Bitmap? {
     val cache = LocalCoverBitmaps.current ?: remember { CoverBitmapCache() }
     val resolver = LocalCoverFileResolver.current
@@ -191,7 +192,7 @@ internal fun rememberCoverArtBitmap(
     var bitmap by remember(cache, book.id, path, thumb, targetW, targetH) {
         mutableStateOf(cache.peekBook(book, effectiveFile, targetW, targetH))
     }
-    LaunchedEffect(cache, resolver, book.id, book.source, path, thumb, targetW, targetH) {
+    LaunchedEffect(cache, resolver, book.id, book.source, path, thumb, targetW, targetH, reloadKey) {
         bitmap = if (effectiveFile == null && resolver == null && thumb.isEmpty) {
             null
         } else {

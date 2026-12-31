@@ -4,7 +4,7 @@
 
 **Find Books** opens from the plus button in **Library**. Typing searches title, subtitle and author together. Every term must match, in any order, ignoring case and accents. A 150 ms pause between edits avoids scanning on every keystroke. Matching is binary. The builder sorts the catalog by descending quality of the first edition, then accent- and case-folded title and edition ID. Android filters the results in file order. Return up to 100 matches and prompt for refinement if more exist. The builder assigns `Book.quality`. Missing scores read as zero.
 
-**Book Details** shows the catalog title, subtitle, author, subjects, and provider details. Back returns to the same search. **Add to Library** shows progress while the book downloads and opens the local **Book** screen once the chapters are ready. Back from there returns to **Library**. The listener chooses when to play. Revisiting an installed edition offers **Open in Library**.
+**Book Details** shows the catalog cover (on-demand preview or procedural fallback over the shared cover-tinted backdrop), title, subtitle, author, and unboxed subjects below a single hairline rule (omitting source/provider badges on the details screen while keeping provider disclosure in edition-fallback and history-reset confirmation dialogs). Back returns to the same search. **Add to Library** shows progress while the book downloads and opens the local **Book** screen once the chapters are ready. Back from there returns to **Library**. The listener chooses when to play. Revisiting an installed edition offers **Open in Library**.
 
 ### Offline search measurements
 

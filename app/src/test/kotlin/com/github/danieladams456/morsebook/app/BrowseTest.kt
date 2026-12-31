@@ -106,7 +106,8 @@ class BrowseTest {
         val title = "The Call of the Wild"
         ui.waitUntil(10000) { ui.onAllNodesWithText(title, ignoreCase = true).fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText(title, ignoreCase = true).performClick()
-        ui.onNodeWithText("Standard Ebooks").assertIsDisplayed()
+        ui.onNodeWithText("Book Details").assertIsDisplayed()
+        ui.onNodeWithText("Standard Ebooks").assertDoesNotExist()
         ui.onNodeWithText(message).assertDoesNotExist()
         ui.onNodeWithText("Add to Library").performScrollTo().assertIsDisplayed()
     }

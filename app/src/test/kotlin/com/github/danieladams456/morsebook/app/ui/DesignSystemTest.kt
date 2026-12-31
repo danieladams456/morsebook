@@ -128,6 +128,7 @@ class DesignSystemTest {
             MorsebookIcons.ArrowDown,
             MorsebookIcons.ChevronDown,
             MorsebookIcons.Add,
+            MorsebookIcons.Close,
             MorsebookIcons.Minus,
             MorsebookIcons.MoreVert,
             MorsebookIcons.Search,
