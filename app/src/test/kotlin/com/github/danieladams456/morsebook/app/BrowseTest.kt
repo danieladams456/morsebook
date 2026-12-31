@@ -2,6 +2,8 @@ package com.github.danieladams456.morsebook.app
 
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -9,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import com.github.danieladams456.morsebook.app.playback.MorseApplication
 import com.github.danieladams456.morsebook.app.playback.PlaybackService
@@ -115,7 +118,8 @@ class BrowseTest {
             ui.onNodeWithText("Library").assertIsDisplayed()
             ui.onNodeWithText(book.title).performClick()
             for (chapter in book.chapters) {
-                ui.onNodeWithText(chapter.title).performScrollTo().assertIsDisplayed()
+                ui.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(chapter.title))
+                ui.onNodeWithText(chapter.title).assertIsDisplayed()
             }
             val last = book.chapters.last()
             ui.onNodeWithText(last.title).performClick()

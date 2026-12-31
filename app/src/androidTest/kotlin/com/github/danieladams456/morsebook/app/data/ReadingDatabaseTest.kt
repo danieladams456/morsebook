@@ -232,4 +232,29 @@ class ReadingDatabaseTest {
             db.close()
         }
     }
+
+    @Test fun resetBookClearsOnlyTargetBookChaptersAndLastPlayedTransactionally() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, ReadingDatabase::class.java).build()
+        try {
+            val dao = db.reading()
+            dao.save(ChapterReading("bookA", "01", null))
+            dao.started(ChapterKey("bookA", "02"), 12)
+            dao.save(ChapterReading("bookB", "01", 7))
+
+            // Resetting bookA clears bookA's chapters and LastPlayed while leaving bookB intact.
+            dao.resetBook("bookA")
+            assertEquals(listOf(ChapterReading("bookB", "01", 7)), dao.chapters())
+            assertNull(dao.lastPlayed())
+
+            // Resetting bookA when LastPlayed belongs to bookB leaves bookB's LastPlayed intact.
+            dao.started(ChapterKey("bookB", "01"), 9)
+            dao.save(ChapterReading("bookA", "01", 3))
+            dao.resetBook("bookA")
+            assertEquals(listOf(ChapterReading("bookB", "01", 9)), dao.chapters())
+            assertEquals(LastPlayed("bookB", "01"), dao.lastPlayed())
+        } finally {
+            db.close()
+        }
+    }
 }

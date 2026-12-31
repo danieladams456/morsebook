@@ -15,19 +15,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -51,11 +46,7 @@ import com.github.danieladams456.morsebook.app.ui.CoverBitmapCache
 import com.github.danieladams456.morsebook.app.ui.CoverFileResolver
 import com.github.danieladams456.morsebook.app.ui.LocalCoverBitmaps
 import com.github.danieladams456.morsebook.app.ui.LocalCoverFileResolver
-import com.github.danieladams456.morsebook.app.ui.MorsebookIcons
-import com.github.danieladams456.morsebook.app.ui.MorsebookProgressIndicator
 import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private companion object {
@@ -289,76 +280,58 @@ internal fun LibraryBrowser(
 
                     entry<Route.Book>(clazzContentKey = { routeContentKey(it) }) { route ->
                         val book = books.find { it.id == route.bookId } ?: return@entry
-                        val bookScroll = rememberScrollState()
-                        LibraryScreenScaffold(
-                            title = book.title,
-                            titleStyle = MaterialTheme.typography.headlineLarge,
-                            historyUnavailable = playbackState.historyStatus == HistoryStatus.Unavailable,
+                        val bookScroll = rememberLazyListState()
+                        BookScreen(
+                            book = book,
+                            playbackState = playbackState,
                             onBack = { popIfTop(route) },
-                            topAction = if (deleteBook != null) ({
-                                key(book.id) { DeleteBookAction(book.id, book.title, deleteBook) }
-                            }) else null,
-                        ) {
-                            Column(
-                                Modifier
-                                    .verticalScroll(bookScroll)
-                                    .padding(bottom = miniPlayerClearance),
-                            ) {
-                                if (book.subtitle.isNotBlank()) {
-                                    Text(
-                                        book.subtitle,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            onOpenChapter = { id ->
+                                val follow = id == playbackState.lastPlayed || id == playbackState.activeChapter
+                                if (pushIfTop(
+                                        route,
+                                        Route.NowPlaying(
+                                            bookId = book.id,
+                                            chapterId = id.chapter,
+                                            presentation = NowPlayingPresentation.Hierarchical,
+                                            followActive = follow,
+                                        ),
                                     )
+                                ) {
+                                    playback.pauseIfNot(id)
                                 }
-                                if (book.authors.isNotBlank()) {
-                                    Text(
-                                        book.authors,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(bottom = 8.dp),
+                            },
+                            onHeroNowPlaying = { id ->
+                                pushIfTop(
+                                    route,
+                                    Route.NowPlaying(
+                                        bookId = book.id,
+                                        chapterId = id.chapter,
+                                        presentation = NowPlayingPresentation.Hierarchical,
+                                        followActive = true,
+                                    ),
+                                )
+                            },
+                            onHeroPlay = { id ->
+                                val follow = id == playbackState.lastPlayed || id == playbackState.activeChapter
+                                if (pushIfTop(
+                                        route,
+                                        Route.NowPlaying(
+                                            bookId = book.id,
+                                            chapterId = id.chapter,
+                                            presentation = NowPlayingPresentation.Hierarchical,
+                                            followActive = follow,
+                                        ),
                                     )
+                                ) {
+                                    playback.requestPlay(id)
                                 }
-                                book.chapters.forEach { item ->
-                                    val id = ChapterKey(book.id, item.id)
-                                    val read = id in playbackState.readChapters
-                                    var menuOpen by remember(id) { mutableStateOf(false) }
-                                    Box(Modifier.testTag("chapter-row-${item.id}")) {
-                                        BrowseRow(
-                                            item.title,
-                                            playbackState.lastPlayed == id,
-                                            playbackState.progress(id, item.textLengthUtf16),
-                                            read,
-                                            onLongClick = { menuOpen = true },
-                                        ) {
-                                            val follow = id == playbackState.lastPlayed || id == playbackState.activeChapter
-                                            if (pushIfTop(
-                                                    route,
-                                                    Route.NowPlaying(
-                                                        bookId = book.id,
-                                                        chapterId = item.id,
-                                                        presentation = NowPlayingPresentation.Hierarchical,
-                                                        followActive = follow,
-                                                    ),
-                                                )
-                                            ) {
-                                                playback.pauseIfNot(id)
-                                            }
-                                        }
-                                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                            DropdownMenuItem(
-                                                text = { Text(if (read) "Mark as unread" else "Mark as read") },
-                                                onClick = {
-                                                    menuOpen = false
-                                                    playback.setRead(id, !read)
-                                                },
-                                            )
-                                        }
-                                    }
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                }
-                            }
-                        }
+                            },
+                            onSetChapterRead = playback::setRead,
+                            onResetProgress = { playback.resetBookProgress(book.id) },
+                            onDeleteBook = deleteBook,
+                            bottomBarClearance = miniPlayerClearance,
+                            listState = bookScroll,
+                        )
                     }
 
                     entry<Route.NowPlaying>(
@@ -388,6 +361,7 @@ internal fun LibraryBrowser(
                             val followedResolvable = followed != null &&
                                 books.any { b -> b.id == followed.book && b.chapters.any { it.id == followed.chapter } }
                             when {
+                                playbackState.activeChapter == null && playbackState.startupError?.chapter == routeKey -> routeKey
                                 !followedResolvable -> routeKey
                                 route.presentation == NowPlayingPresentation.Expanded -> followed
                                 followed.book == route.bookId -> followed
@@ -560,171 +534,3 @@ private fun expandedNowPlayingTransitionMetadata(): Map<String, Any> =
             targetContentZIndex = -1f,
         )
     }
-
-@Composable
-private fun LibraryScreenScaffold(
-    title: String,
-    historyUnavailable: Boolean,
-    titleStyle: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.headlineMedium,
-    onBack: (() -> Unit)? = null,
-    topAction: (@Composable () -> Unit)? = null,
-    titleAction: (@Composable () -> Unit)? = null,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    Scaffold { insets ->
-        Column(Modifier.padding(insets).fillMaxSize().padding(horizontal = 20.dp)) {
-            if (onBack != null) Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(
-                        MorsebookIcons.Back,
-                        contentDescription = "Back",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-                topAction?.invoke()
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    title,
-                    modifier = Modifier.weight(1f).padding(vertical = 16.dp),
-                    style = titleStyle,
-                )
-                titleAction?.invoke()
-            }
-            if (historyUnavailable) {
-                Text(
-                    "Reading history unavailable",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-            content()
-        }
-    }
-}
-
-@Composable
-private fun DeleteBookAction(
-    id: String,
-    title: String,
-    deleteBook: suspend (String) -> Unit,
-    unavailable: Boolean = false,
-    repair: (() -> Unit)? = null,
-) {
-    val scope = rememberCoroutineScope()
-    var confirm by rememberSaveable { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    if (unavailable) {
-        ListItem(
-            headlineContent = {
-                Text(title, style = MaterialTheme.typography.titleMedium, color = MorsebookTheme.colors.mutedText)
-            },
-            supportingContent = {
-                Text("Unable to load", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            },
-            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
-            modifier = Modifier.clickable { confirm = true },
-        )
-    } else {
-        TextButton(onClick = { confirm = true }) { Text("Delete book") }
-    }
-    if (confirm) AlertDialog(
-        onDismissRequest = { if (!busy) confirm = false },
-        title = { Text(if (unavailable) "Unable to load $title" else "Delete $title?") },
-        text = {
-            Text(
-                if (failed) "Couldn’t delete this book. Try again."
-                else if (unavailable) "Some book files may be missing or damaged. Removing this book also deletes its reading progress from this device."
-                else "This removes the book and its reading progress from this device.",
-            )
-        },
-        confirmButton = {
-            if (repair != null) TextButton(enabled = !busy, onClick = {
-                confirm = false
-                repair()
-            }) { Text("Repair book") }
-            TextButton(enabled = !busy, onClick = {
-                busy = true
-                scope.launch {
-                    try {
-                        deleteBook(id)
-                        confirm = false
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        failed = true
-                    } finally {
-                        busy = false
-                    }
-                }
-            }) { Text(if (unavailable) "Remove book" else "Delete") }
-        },
-        dismissButton = { TextButton(enabled = !busy, onClick = { confirm = false }) { Text("Cancel") } },
-    )
-}
-
-@Composable
-private fun BrowseRow(
-    title: String,
-    lastPlayed: Boolean,
-    progress: Float? = null,
-    read: Boolean = false,
-    supportingText: String? = null,
-    leadingContent: (@Composable () -> Unit)? = null,
-    onLongClick: (() -> Unit)? = null,
-    open: () -> Unit,
-) {
-    ListItem(
-        headlineContent = {
-            Text(
-                title,
-                style = MaterialTheme.typography.titleMedium,
-                color = if (read) MorsebookTheme.colors.mutedText else MaterialTheme.colorScheme.onSurface,
-            )
-        },
-        leadingContent = leadingContent,
-        supportingContent = when {
-            read -> ({
-                Icon(
-                    MorsebookIcons.Check,
-                    contentDescription = "Read",
-                    tint = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.size(18.dp),
-                )
-            })
-            progress != null -> ({
-                MorsebookProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier.padding(top = 6.dp).semantics { contentDescription = "Partially read" },
-                )
-            })
-            !supportingText.isNullOrBlank() -> ({
-                Text(
-                    supportingText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            })
-            else -> null
-        },
-        trailingContent = if (lastPlayed) ({
-            Icon(
-                MorsebookIcons.ActivePlayback,
-                contentDescription = "Last played",
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp),
-            )
-        }) else null,
-        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
-        modifier = Modifier.fillMaxWidth().combinedClickable(
-            onClick = open,
-            onLongClick = onLongClick,
-            onLongClickLabel = "Change reading status",
-        ),
-    )
-}

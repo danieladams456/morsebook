@@ -124,7 +124,11 @@ class CatalogJourneyTest {
         ui.onNodeWithText("Alice").performClick()
         ui.onNodeWithText("Add to Library").performClick()
         waitFor("Two")
-        cover.assertDoesNotExist()
+        ui.waitUntil(10_000) {
+            ui.onAllNodesWithTag("cover-thumbnail", useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        cover.assertIsDisplayed()
         ui.onNodeWithContentDescription("Back").performClick()
         waitFor("Library")
         ui.waitUntil(10_000) {
@@ -574,9 +578,11 @@ class CatalogJourneyTest {
         waitFor("Down the rabbit hole.")
         ui.onNodeWithContentDescription("Play").assertExists()
         ui.onNodeWithContentDescription("Back").performClick()
+        ui.onNodeWithContentDescription("More options").performClick()
         ui.onNodeWithText("Delete book").performClick()
         ui.onNodeWithText("Cancel").performClick()
         ui.onNodeWithText("Chapter I").assertExists()
+        ui.onNodeWithContentDescription("More options").performClick()
         ui.onNodeWithText("Delete book").performClick()
         ui.onNodeWithText("Delete").performClick()
         waitFor("Library")
