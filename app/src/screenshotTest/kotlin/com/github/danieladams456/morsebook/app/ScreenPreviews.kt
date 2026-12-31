@@ -148,6 +148,67 @@ fun MiniPlayerBar() {
 }
 
 @PreviewTest
+@Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
+@Composable
+fun BookInProgress() {
+    MorsebookTheme {
+        BookScreen(
+            book = books.first(),
+            playbackState = history,
+            onBack = {},
+            onOpenChapter = {},
+            onHeroNowPlaying = {},
+            onHeroPlay = {},
+            onSetChapterRead = { _, _ -> },
+            onResetProgress = {},
+            onDeleteBook = {},
+            bottomBarClearance = MINI_PLAYER_CLEARANCE,
+            coverBitmapOverride = warmCoverArt(),
+        )
+    }
+}
+
+@PreviewTest
+@Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
+@Composable
+fun BookUnread() {
+    MorsebookTheme {
+        BookScreen(
+            book = books.first(),
+            playbackState = PlaybackState(),
+            onBack = {},
+            onOpenChapter = {},
+            onHeroNowPlaying = {},
+            onHeroPlay = {},
+            onSetChapterRead = { _, _ -> },
+            onResetProgress = {},
+            onDeleteBook = {},
+            coverBitmapOverride = null,
+        )
+    }
+}
+
+@PreviewTest
+@Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
+@Composable
+fun BookCompleted() {
+    MorsebookTheme {
+        BookScreen(
+            book = books.first(),
+            playbackState = PlaybackState(readChapters = setOf(first, second, third)),
+            onBack = {},
+            onOpenChapter = {},
+            onHeroNowPlaying = {},
+            onHeroPlay = {},
+            onSetChapterRead = { _, _ -> },
+            onResetProgress = {},
+            onDeleteBook = {},
+            coverBitmapOverride = coolCoverArt(),
+        )
+    }
+}
+
+@PreviewTest
 @ScreenSizes
 @Composable
 fun NowPlaying() {

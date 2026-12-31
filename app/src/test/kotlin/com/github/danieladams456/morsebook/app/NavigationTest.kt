@@ -783,8 +783,9 @@ class NavigationTest {
         // Cold start opens Now Playing -> pop to Book(b1), then Library
         ui.onNodeWithContentDescription("Back").performClick()
         // Scroll Book(b1) all the way to the bottom and verify final chapter clears Mini Player
-        val bookList = ui.onNode(androidx.compose.ui.test.hasScrollAction())
-        repeat(8) { bookList.performTouchInput { swipeUp() } }
+        val bookList = ui.onNode(androidx.compose.ui.test.hasScrollToIndexAction())
+        bookList.performScrollToIndex(20)
+        repeat(3) { bookList.performTouchInput { swipeUp() } }
         ui.waitForIdle()
         val lastChapterBounds = ui.onNodeWithTag("chapter-row-c20").fetchSemanticsNode().boundsInRoot
         val miniPlayerOnBook = ui.onNodeWithTag(MINI_PLAYER_TEST_TAG).fetchSemanticsNode().boundsInRoot

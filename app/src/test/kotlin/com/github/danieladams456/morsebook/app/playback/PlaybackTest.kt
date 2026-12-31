@@ -21,11 +21,13 @@ class PlaybackTest {
     private var rejectCheckpoint = false
     private var attempts = 0
     private var rejectRead = false
+    private var rejectReset = false
     private var abandoned = 0
     private var opens = 0
     private val track = FakeOutput()
     private val writes = mutableListOf<Triple<String, ChapterKey, Int>>()
     private val readEdits = mutableListOf<Pair<ChapterKey, Boolean>>()
+    private val resetBooks = mutableListOf<String>()
     private val reading = object : ReadingWriter {
         override fun started(chapter: ChapterKey, offset: Int) {
             check(!rejectStart)
@@ -40,6 +42,10 @@ class PlaybackTest {
         override fun setRead(chapter: ChapterKey, read: Boolean) {
             check(!rejectRead)
             readEdits += chapter to read
+        }
+        override fun resetBook(bookId: String) {
+            check(!rejectReset)
+            resetBooks += bookId
         }
     }
     private val player = PlaybackController(
@@ -1576,6 +1582,66 @@ class PlaybackTest {
         assertEquals(skipped, player.state.lastPlayed)
         assertEquals(StartupError.PlaybackFailed, player.state.startupErrorFor(skipped))
         assertEquals(false, player.state.startupError?.fromAutoContinue)
+    }
+
+    @Test fun resetBookProgressPausesActiveBookClearsOnlyTargetBookAndHandlesPersistenceFailure() {
+        val otherBook = ChapterKey("other", "01")
+        val otherRead = ChapterKey("other", "02")
+        player.restore(
+            PlaybackState(
+                lastPlayed = key,
+                bookmarks = mapOf(destination to 5, otherBook to 3),
+                readChapters = setOf(skipped, otherRead),
+                settings = settings,
+            ),
+        )
+        val session = player.play(key)
+        repeat(30) { player.tick(session) }
+        track.head = 1
+        player.tick(session)
+        assertEquals(Phase.Playing, player.state.phase)
+        assertEquals(key, player.state.activeChapter)
+
+        // Failed persistence pauses the active book without wiping in-memory state.
+        rejectReset = true
+        assertFailsWith<IllegalStateException> { player.resetBookProgress(key.book) }
+        assertEquals(Phase.Paused, player.state.phase)
+        assertNull(player.state.activeChapter)
+        assertEquals(key, player.state.lastPlayed)
+        assertTrue(skipped in player.state.readChapters)
+        assertTrue(resetBooks.isEmpty())
+
+        // Successful reset clears bookmarks, readChapters, unsavedChapters, lastPlayed, passage, startupError for book only.
+        rejectReset = false
+        rejectCheckpoint = true
+        player.seek(destination, 5)
+        assertTrue(destination in player.state.unsavedChapters)
+        rejectCheckpoint = false
+
+        player.resetBookProgress(key.book)
+        assertEquals(listOf(key.book), resetBooks)
+        assertNull(player.state.lastPlayed)
+        assertNull(player.state.passage)
+        assertNull(player.state.startupError)
+        assertEquals(mapOf(otherBook to 3), player.state.bookmarks)
+        assertEquals(setOf(otherRead), player.state.readChapters)
+        assertTrue(player.state.unsavedChapters.isEmpty())
+
+        // Resetting a non-playing book leaves playback on another book running uninterrupted.
+        val otherSession = player.play(otherBook)
+        repeat(30) { player.tick(otherSession) }
+        track.head = 1
+        player.tick(otherSession)
+        assertEquals(Phase.Playing, player.state.phase)
+        assertEquals(otherBook, player.state.activeChapter)
+
+        player.restoreRepaired(ReadingSnapshot(bookmarks = mapOf(key to 2), readChapters = setOf(skipped)))
+        player.resetBookProgress(key.book)
+        assertEquals(Phase.Playing, player.state.phase)
+        assertEquals(otherBook, player.state.activeChapter)
+        assertEquals(otherBook, player.state.lastPlayed)
+        assertNull(player.state.bookmarks[key])
+        assertFalse(skipped in player.state.readChapters)
     }
 
     private class FakeOutput : PcmOutput {

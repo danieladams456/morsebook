@@ -84,6 +84,7 @@ interface ReadingWriter {
     fun setRead(chapter: ChapterKey, read: Boolean)
     fun started(chapter: ChapterKey, offset: Int)
     fun checkpoint(chapter: ChapterKey, offset: Int)
+    fun resetBook(bookId: String) = Unit
 }
 
 interface AudioDevice {
@@ -170,6 +171,29 @@ class PlaybackController(
     fun setRead(chapter: ChapterKey, read: Boolean) {
         if (state.phase != Phase.Paused && state.activeChapter == chapter) pause()
         updateRead(chapter, read)
+    }
+
+    /**
+     * Clears all reading history (`ChapterReading` and `LastPlayed`) for [bookId], pausing active
+     * playback if this book is currently playing or starting, while leaving all other books intact.
+     */
+    fun resetBookProgress(bookId: String) {
+        if (state.phase != Phase.Paused && state.activeChapter?.book == bookId) {
+            pause()
+        }
+        reading?.resetBook(bookId)
+        if (activeStream?.chapter?.book == bookId) {
+            activeStream = null
+        }
+        state = state.copy(
+            activeChapter = state.activeChapter?.takeUnless { it.book == bookId },
+            lastPlayed = state.lastPlayed?.takeUnless { it.book == bookId },
+            passage = state.passage?.takeUnless { it.chapter.book == bookId },
+            startupError = state.startupError?.takeUnless { it.chapter.book == bookId },
+            unsavedChapters = state.unsavedChapters.filterTo(mutableSetOf()) { it.book != bookId },
+            bookmarks = state.bookmarks.filterKeys { it.book != bookId },
+            readChapters = state.readChapters.filterTo(mutableSetOf()) { it.book != bookId },
+        )
     }
 
     private fun updateRead(chapter: ChapterKey, read: Boolean, clearPassage: Boolean = true) {

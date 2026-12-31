@@ -64,6 +64,10 @@ abstract class ReadingDao : ReadingWriter {
     override fun checkpoint(chapter: ChapterKey, offset: Int) {
         save(ChapterReading(chapter.book, chapter.chapter, offset))
     }
+
+    override fun resetBook(bookId: String) {
+        deleteBook(bookId)
+    }
 }
 
 @Database(entities = [ChapterReading::class, LastPlayed::class], version = 1, exportSchema = false)

@@ -42,6 +42,7 @@ interface PlaybackControls {
     }
     fun seek(chapter: ChapterKey, sourceOffset: Int): Long
     fun seekBy(chapter: ChapterKey, offset: Duration)
+    fun resetBookProgress(bookId: String) = Unit
     fun adjustSettings(wpmDelta: Int = 0, toneDelta: Int = 0)
     fun setTextMode(mode: PlaybackTextMode)
 }
@@ -325,6 +326,33 @@ class PlaybackRuntime internal constructor(
     override fun seekBy(chapter: ChapterKey, offset: Duration) {
         execute {
             if (available(chapter.book)) tickSession = controller.seekBy(chapter, offset)
+        }
+    }
+
+    override fun resetBookProgress(bookId: String) {
+        val ticket = request.get()
+        execute {
+            if (!available(bookId)) {
+                reportStatusFailure("Reading progress unchanged. Try again when the book is available.")
+                return@execute
+            }
+            val fallbackBook = (controller.state.activeChapter ?: controller.state.lastPlayed)?.book
+            synchronized(request) {
+                val targetsBook = when (val pending = pendingPlay) {
+                    is PendingPlay.Chapter -> pending.key.book == bookId
+                    PendingPlay.Chapterless -> fallbackBook == bookId
+                    null -> false
+                }
+                if (targetsBook && request.compareAndSet(ticket, ticket + 1)) {
+                    pendingPlay = null
+                }
+            }
+            try {
+                controller.resetBookProgress(bookId)
+            } catch (error: RuntimeException) {
+                Log.w("PlaybackRuntime", "Couldn’t reset reading progress", error)
+                reportStatusFailure("Reading progress couldn’t be reset")
+            }
         }
     }
 
