@@ -6,6 +6,7 @@ import com.github.danieladams456.morsebook.WPM_RANGE
 import com.github.danieladams456.morsebook.app.data.PlaybackPreferences
 import com.github.danieladams456.morsebook.app.data.PlaybackSettings
 import com.github.danieladams456.morsebook.app.catalog.LibraryPlayback
+import com.github.danieladams456.morsebook.app.ui.CoverFileResolver
 import java.io.IOException
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.CancellationException
@@ -42,6 +43,10 @@ interface PlaybackControls {
     }
     fun seek(chapter: ChapterKey, sourceOffset: Int): Long
     fun seekBy(chapter: ChapterKey, offset: Duration)
+    fun seekCurrentBy(offset: Duration) {
+        val target = state.value.activeChapter ?: state.value.lastPlayed ?: return
+        seekBy(target, offset)
+    }
     fun resetBookProgress(bookId: String) = Unit
     fun adjustSettings(wpmDelta: Int = 0, toneDelta: Int = 0)
     fun setTextMode(mode: PlaybackTextMode)
@@ -63,7 +68,23 @@ class PlaybackRuntime internal constructor(
 
     private val mutableState = MutableStateFlow(PlaybackState(historyStatus = HistoryStatus.Loading))
     override val state: StateFlow<PlaybackState> = mutableState
-    internal val media by lazy { PlaybackMedia(context, this) { id -> books.find { it.id == id } } }
+    private val mediaLazy = lazy {
+        PlaybackMedia(
+            context = context,
+            controls = this,
+            lookupBook = { id -> books.find { it.id == id } },
+            booksFlow = { catalog.books },
+            coverBitmaps = app.coverBitmaps,
+            resolveCoverFile = CoverFileResolver { meta, installed -> app.covers.resolveCoverFile(meta, installed) },
+        )
+    }
+    internal val media: PlaybackMedia get() = mediaLazy.value
+
+    internal fun closeMedia() {
+        if (mediaLazy.isInitialized()) {
+            media.close()
+        }
+    }
     private val app = context.applicationContext as MorseApplication
     private val catalog get() = app.library
     private val books get() = catalog.books.value
@@ -277,12 +298,20 @@ class PlaybackRuntime internal constructor(
         }
     }
 
-    override fun pause() {
+    override fun pause() = pause(onComplete = null)
+
+    internal fun pause(onComplete: (() -> Unit)?) {
         synchronized(request) {
             pendingPlay = null
             request.incrementAndGet()
         }
-        execute { controller.pause() }
+        execute(rejected = { onComplete?.invoke() }) {
+            try {
+                controller.pause()
+            } finally {
+                onComplete?.invoke()
+            }
+        }
     }
 
     override fun pauseIfNot(chapter: ChapterKey) {
@@ -326,6 +355,19 @@ class PlaybackRuntime internal constructor(
     override fun seekBy(chapter: ChapterKey, offset: Duration) {
         execute {
             if (available(chapter.book)) tickSession = controller.seekBy(chapter, offset)
+        }
+    }
+
+    override fun seekCurrentBy(offset: Duration) = seekCurrentBy(offset, onComplete = null)
+
+    internal fun seekCurrentBy(offset: Duration, onComplete: (() -> Unit)?) {
+        execute(rejected = { onComplete?.invoke() }) {
+            try {
+                val target = controller.state.activeChapter ?: controller.state.lastPlayed ?: return@execute
+                if (available(target.book)) tickSession = controller.seekBy(target, offset)
+            } finally {
+                onComplete?.invoke()
+            }
         }
     }
 
@@ -382,6 +424,7 @@ class PlaybackRuntime internal constructor(
             synchronized(request) {
                 if (request.get() == ticket) pendingPlay = null
             }
+            val alreadyActiveSame = controller.state.phase != Phase.Paused && controller.state.activeChapter == target
             ticks?.cancel(false)
             tickSession = controller.play(target)
             if (controller.state.phase == Phase.Paused) {
@@ -392,6 +435,12 @@ class PlaybackRuntime internal constructor(
             }
             activeOwner = owner
             stopActiveService = stopped
+            if (alreadyActiveSame) {
+                // controller.play() is a no-op when target is already active, so PlaybackState
+                // does not re-emit; resync media to clear the foreground-start override and keep
+                // artwork/reactive cover observation active.
+                rejectedWhileActive()
+            }
             ticks = worker.scheduleWithFixedDelay({
                 try {
                     tickSession = controller.tick(tickSession)

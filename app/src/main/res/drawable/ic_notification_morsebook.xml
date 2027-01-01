@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Left leaf with one bold Morse dash cutout (half of − −, forming M for Morse) -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M11.51,5.79 C9.61,4.27 6.28,3.97 3.06,4.61 C2.42,4.76 2.00,5.29 2.00,5.98 L2.00,16.09 C2.00,16.70 2.49,17.15 3.10,17.04 C6.09,16.47 9.27,16.70 11.51,17.91 Z M5.40,9.80 L8.10,9.80 A1.20,1.20 0 0,1 8.10,12.20 L5.40,12.20 A1.20,1.20 0 0,1 5.40,9.80 Z" />
+
+    <!-- Right leaf with one bold Morse dash cutout -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M12.49,5.79 C14.39,4.27 17.72,3.97 20.94,4.61 C21.58,4.76 22.00,5.29 22.00,5.98 L22.00,16.09 C22.00,16.70 21.51,17.15 20.90,17.04 C17.91,16.47 14.73,16.70 12.49,17.91 Z M15.90,9.80 L18.60,9.80 A1.20,1.20 0 0,1 18.60,12.20 L15.90,12.20 A1.20,1.20 0 0,1 15.90,9.80 Z" />
+
+    <!-- Binding cradle bar -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M2.68,17.91 C5.94,17.30 9.20,17.57 11.39,18.74 C11.73,18.93 12.27,18.93 12.61,18.74 C14.80,17.57 18.06,17.30 21.32,17.91 C21.66,17.99 21.89,18.29 21.81,18.59 C21.74,18.90 21.43,19.08 21.09,19.01 C18.02,18.44 14.92,18.71 12.87,19.77 C12.34,20.03 11.66,20.03 11.13,19.77 C9.08,18.71 5.98,18.44 2.91,19.01 C2.57,19.08 2.26,18.90 2.19,18.59 C2.11,18.29 2.34,17.99 2.68,17.91 Z" />
+</vector>

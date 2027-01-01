@@ -21,7 +21,8 @@ open class MorseApplication : Application() {
         reading.repairBook(book, reset, text)
     }) }
     internal val coordinator get() = playback.coordinator
-    val playback by lazy { createPlaybackRuntime() }
+    private val playbackLazy = lazy { createPlaybackRuntime() }
+    val playback: PlaybackRuntime get() = playbackLazy.value
     @Volatile private var coverFetcherDisabled = false
     internal val httpClient by lazy { createHttpClient() }
     internal val coverCache by lazy { CoverCache(cacheDir.resolve("covers")) }
@@ -51,6 +52,13 @@ open class MorseApplication : Application() {
         if (coverBitmapsLazy.isInitialized()) {
             coverBitmaps.evictAll()
         }
+    }
+
+    override fun onTerminate() {
+        if (playbackLazy.isInitialized()) {
+            playback.closeMedia()
+        }
+        super.onTerminate()
     }
 
     open fun createCoverFetcher(): CoverFetcher? = NetworkCoverFetcher(httpClient)
