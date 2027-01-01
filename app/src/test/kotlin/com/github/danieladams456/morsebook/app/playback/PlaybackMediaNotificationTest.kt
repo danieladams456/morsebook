@@ -23,12 +23,14 @@ import com.github.danieladams456.morsebook.app.ui.CoverFileResolver
 import com.github.danieladams456.morsebook.app.ui.MEDIA_ARTWORK_SIZE_PX
 import com.github.danieladams456.morsebook.catalog.NormalizedChapter
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
@@ -37,6 +39,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -113,8 +117,9 @@ class PlaybackMediaNotificationTest {
         )
         val controls = recordingControls(stateFlow)
         val artworkExecutor = Executors.newSingleThreadExecutor()
+        var media: PlaybackMedia? = null
         try {
-            trackMedia(
+            media = trackMedia(
                 PlaybackMedia(
                     context = app,
                     controls = controls,
@@ -189,6 +194,7 @@ class PlaybackMediaNotificationTest {
             assertEquals(SystemState.STATE_PAUSED, RecordingMediaSessionShadow.latestPlaybackState?.state)
             assertEquals(SystemState.PLAYBACK_POSITION_UNKNOWN, RecordingMediaSessionShadow.latestPlaybackState?.position)
         } finally {
+            media?.close()
             artworkExecutor.shutdownNow()
         }
     }
@@ -215,8 +221,10 @@ class PlaybackMediaNotificationTest {
                 runnable.run()
             }, "test-artwork-worker")
         }
+        val blockRender = CountDownLatch(1)
+        var media: PlaybackMedia? = null
         try {
-            trackMedia(
+            media = trackMedia(
                 PlaybackMedia(
                     context = app,
                     controls = recordingControls(stateFlow),
@@ -243,7 +251,6 @@ class PlaybackMediaNotificationTest {
             val downloadedCover = writeSolidCoverFile(AndroidColor.rgb(34, 150, 82))
             // Gate the worker thread briefly to verify existing procedural artwork is retained
             // (no blank/null artwork flicker) while the downloaded cover renders off-thread.
-            val blockRender = CountDownLatch(1)
             val enteredRender = CountDownLatch(1)
             renderThread.execute {
                 enteredRender.countDown()
@@ -274,6 +281,8 @@ class PlaybackMediaNotificationTest {
             )
             assertNotNull(shadowOf(notifications).getNotification(PlaybackMedia.ID)?.getLargeIcon())
         } finally {
+            blockRender.countDown()
+            media?.close()
             renderThread.shutdownNow()
         }
     }
@@ -294,8 +303,9 @@ class PlaybackMediaNotificationTest {
             PlaybackState(activeChapter = key, phase = Phase.Starting, historyStatus = HistoryStatus.Loading),
         )
         val artworkExecutor = Executors.newSingleThreadExecutor()
+        var media: PlaybackMedia? = null
         try {
-            val media = trackMedia(
+            media = trackMedia(
                 PlaybackMedia(
                     context = app,
                     controls = recordingControls(stateFlow),
@@ -334,6 +344,7 @@ class PlaybackMediaNotificationTest {
             assertEquals("Chapter I", upgraded.extras.getString(Notification.EXTRA_TITLE))
             assertEquals("The Call of the Wild · Jack London", upgraded.extras.getString(Notification.EXTRA_TEXT))
         } finally {
+            media?.close()
             artworkExecutor.shutdownNow()
         }
     }
@@ -535,8 +546,9 @@ class PlaybackMediaNotificationTest {
         val closeBlockedWhileRendering = AtomicBoolean(false)
         val artworkExecutor = Executors.newSingleThreadExecutor()
         val releaser = Executors.newSingleThreadExecutor()
+        var media: PlaybackMedia? = null
         try {
-            val media = trackMedia(
+            media = trackMedia(
                 PlaybackMedia(
                     context = app,
                     controls = recordingControls(stateFlow),
@@ -573,6 +585,7 @@ class PlaybackMediaNotificationTest {
             assertNull(RecordingMediaSessionShadow.latestMetadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART))
         } finally {
             releaseRender.countDown()
+            media?.close()
             releaser.shutdownNow()
             artworkExecutor.shutdownNow()
         }
@@ -594,6 +607,7 @@ class PlaybackMediaNotificationTest {
         val releaseGate = CountDownLatch(1)
         val resolveCalls = AtomicInteger(0)
         val renderThread = Executors.newSingleThreadExecutor()
+        var media: PlaybackMedia? = null
         try {
             renderThread.execute {
                 gateEntered.countDown()
@@ -601,7 +615,7 @@ class PlaybackMediaNotificationTest {
             }
             assertTrue(gateEntered.await(5, TimeUnit.SECONDS))
 
-            val media = trackMedia(
+            media = trackMedia(
                 PlaybackMedia(
                     context = app,
                     controls = recordingControls(stateFlow),
@@ -623,8 +637,250 @@ class PlaybackMediaNotificationTest {
             assertEquals(0, resolveCalls.get(), "Queued render must not execute after close()")
             assertNull(RecordingMediaSessionShadow.latestMetadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART))
         } finally {
+            media?.close()
             releaseGate.countDown()
             renderThread.shutdownNow()
+        }
+    }
+
+    @Test fun concurrentCloseWaitsForInFlightRenderBeforeReturning() {
+        val metadata = Metadata.newBuilder()
+            .setId("pg-215")
+            .setTitle("The Call of the Wild")
+            .addAuthors("Jack London")
+            .addChapters(Chapter.newBuilder().setId("01").setTitle("Chapter I").setTextLengthUtf16(500))
+            .build()
+        val book = Book(metadata)
+        val key = ChapterKey(book.id, "01")
+        val stateFlow = MutableStateFlow(
+            PlaybackState(lastPlayed = key, phase = Phase.Paused, historyStatus = HistoryStatus.Loaded),
+        )
+        val renderEntered = CountDownLatch(1)
+        val releaseRender = CountDownLatch(1)
+        val renderExited = AtomicBoolean(false)
+        val close1Started = CountDownLatch(1)
+        val close2Returned = AtomicBoolean(false)
+        val artworkExecutor = Executors.newSingleThreadExecutor()
+        val closers = Executors.newFixedThreadPool(2)
+        var media: PlaybackMedia? = null
+        try {
+            media = trackMedia(
+                PlaybackMedia(
+                    context = app,
+                    controls = recordingControls(stateFlow),
+                    lookupBook = { id -> book.takeIf { it.id == id } },
+                    artworkDispatcher = artworkExecutor.asCoroutineDispatcher(),
+                    renderArtwork = { _, _ ->
+                        renderEntered.countDown()
+                        releaseRender.await(5, TimeUnit.SECONDS)
+                        renderExited.set(true)
+                        Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+                    },
+                ),
+            )
+            assertTrue(renderEntered.await(5, TimeUnit.SECONDS), "Artwork render did not start")
+
+            val close1 = closers.submit {
+                close1Started.countDown()
+                media.close()
+            }
+            assertTrue(close1Started.await(5, TimeUnit.SECONDS))
+            Thread.sleep(50)
+
+            val close2 = closers.submit {
+                media.close()
+                close2Returned.set(true)
+            }
+            Thread.sleep(100)
+            val secondReturnedEarly = close2Returned.get()
+            releaseRender.countDown()
+            close1.get(5, TimeUnit.SECONDS)
+            close2.get(5, TimeUnit.SECONDS)
+
+            assertFalse(secondReturnedEarly, "Concurrent close() returned while in-flight artwork render was still running")
+            assertTrue(renderExited.get(), "In-flight render had not exited when concurrent close() calls completed")
+            assertNull(RecordingMediaSessionShadow.latestMetadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART))
+        } finally {
+            releaseRender.countDown()
+            media?.close()
+            closers.shutdownNow()
+            artworkExecutor.shutdownNow()
+        }
+    }
+
+    @Test fun closeDoesNotDispatchBackToMainDispatcherAfterQueuedOrInFlightRenderCancels() {
+        val metadata = Metadata.newBuilder()
+            .setId("pg-215")
+            .setTitle("The Call of the Wild")
+            .addAuthors("Jack London")
+            .addChapters(Chapter.newBuilder().setId("01").setTitle("Chapter I").setTextLengthUtf16(500))
+            .build()
+        val book = Book(metadata)
+        val key = ChapterKey(book.id, "01")
+        val afterClose = AtomicBoolean(false)
+        val dispatchesAfterClose = AtomicInteger(0)
+        val delegateMain = Dispatchers.Main.immediate
+        val countingMain = object : CoroutineDispatcher() {
+            override fun isDispatchNeeded(context: CoroutineContext): Boolean =
+                delegateMain.isDispatchNeeded(context)
+
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                if (afterClose.get()) dispatchesAfterClose.incrementAndGet()
+                delegateMain.dispatch(context, block)
+            }
+        }
+
+        // Case 1: queued render skipped on close()
+        val gateEntered = CountDownLatch(1)
+        val releaseGate = CountDownLatch(1)
+        val queuedExecutor = Executors.newSingleThreadExecutor()
+        var queuedMedia: PlaybackMedia? = null
+        try {
+            queuedExecutor.execute {
+                gateEntered.countDown()
+                releaseGate.await(5, TimeUnit.SECONDS)
+            }
+            assertTrue(gateEntered.await(5, TimeUnit.SECONDS))
+
+            val stateFlow = MutableStateFlow(
+                PlaybackState(lastPlayed = key, phase = Phase.Paused, historyStatus = HistoryStatus.Loaded),
+            )
+            queuedMedia = trackMedia(
+                PlaybackMedia(
+                    context = app,
+                    controls = recordingControls(stateFlow),
+                    lookupBook = { id -> book.takeIf { it.id == id } },
+                    coverBitmaps = CoverBitmapCache(),
+                    mainDispatcher = countingMain,
+                    artworkDispatcher = queuedExecutor.asCoroutineDispatcher(),
+                ),
+            )
+            queuedMedia.close()
+            afterClose.set(true)
+            releaseGate.countDown()
+            queuedExecutor.submit {}.get(5, TimeUnit.SECONDS)
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(
+                0,
+                dispatchesAfterClose.get(),
+                "Queued artwork render must not dispatch a stale resumption onto mainDispatcher after close()",
+            )
+        } finally {
+            queuedMedia?.close()
+            releaseGate.countDown()
+            queuedExecutor.shutdownNow()
+        }
+
+        // Case 2: in-flight render cancelled by close()
+        afterClose.set(false)
+        val renderEntered = CountDownLatch(1)
+        val releaseRender = CountDownLatch(1)
+        val activeExecutor = Executors.newSingleThreadExecutor()
+        val releaser = Executors.newSingleThreadExecutor()
+        var activeMedia: PlaybackMedia? = null
+        try {
+            val stateFlow = MutableStateFlow(
+                PlaybackState(lastPlayed = key, phase = Phase.Paused, historyStatus = HistoryStatus.Loaded),
+            )
+            activeMedia = trackMedia(
+                PlaybackMedia(
+                    context = app,
+                    controls = recordingControls(stateFlow),
+                    lookupBook = { id -> book.takeIf { it.id == id } },
+                    mainDispatcher = countingMain,
+                    artworkDispatcher = activeExecutor.asCoroutineDispatcher(),
+                    renderArtwork = { _, _ ->
+                        renderEntered.countDown()
+                        releaseRender.await(5, TimeUnit.SECONDS)
+                        Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+                    },
+                ),
+            )
+            assertTrue(renderEntered.await(5, TimeUnit.SECONDS), "In-flight render did not start")
+            afterClose.set(true)
+            val releaseTask = releaser.submit {
+                Thread.sleep(50)
+                releaseRender.countDown()
+            }
+            activeMedia.close()
+            releaseTask.get(5, TimeUnit.SECONDS)
+            activeExecutor.submit {}.get(5, TimeUnit.SECONDS)
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(
+                0,
+                dispatchesAfterClose.get(),
+                "Cancelled in-flight artwork render must not dispatch back onto mainDispatcher during/after close()",
+            )
+        } finally {
+            releaseRender.countDown()
+            activeMedia?.close()
+            releaser.shutdownNow()
+            activeExecutor.shutdownNow()
+        }
+    }
+
+    @Test fun artworkOutOfMemoryDegradesGracefullyAndAllowsLaterRenderRecovery() {
+        val metadata = Metadata.newBuilder()
+            .setId("pg-215")
+            .setTitle("The Call of the Wild")
+            .addAuthors("Jack London")
+            .addChapters(Chapter.newBuilder().setId("01").setTitle("Chapter I").setTextLengthUtf16(500))
+            .build()
+        val book = Book(metadata)
+        val key = ChapterKey(book.id, "01")
+        val stateFlow = MutableStateFlow(
+            PlaybackState(lastPlayed = key, phase = Phase.Paused, historyStatus = HistoryStatus.Loaded),
+        )
+        val uncaught = CopyOnWriteArrayList<Throwable>()
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        val attempts = AtomicInteger(0)
+        val firstAttemptDone = CountDownLatch(1)
+        val artworkExecutor = Executors.newSingleThreadExecutor()
+        var media: PlaybackMedia? = null
+        Thread.setDefaultUncaughtExceptionHandler { _, throwable ->
+            uncaught += throwable
+            firstAttemptDone.countDown()
+        }
+        try {
+            media = trackMedia(
+                PlaybackMedia(
+                    context = app,
+                    controls = recordingControls(stateFlow),
+                    lookupBook = { id -> book.takeIf { it.id == id } },
+                    artworkDispatcher = artworkExecutor.asCoroutineDispatcher(),
+                    renderArtwork = { _, _ ->
+                        if (attempts.incrementAndGet() == 1) {
+                            try {
+                                throw OutOfMemoryError("simulated low-memory render")
+                            } finally {
+                                firstAttemptDone.countDown()
+                            }
+                        }
+                        Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+                    },
+                ),
+            )
+            assertTrue(firstAttemptDone.await(5, TimeUnit.SECONDS), "Artwork attempt did not run")
+            artworkExecutor.submit {}.get(5, TimeUnit.SECONDS)
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertTrue(uncaught.isEmpty(), "Expected OOM during artwork render to degrade gracefully, got $uncaught")
+            assertNotNull(shadowOf(notifications).getNotification(PlaybackMedia.ID))
+            assertNull(RecordingMediaSessionShadow.latestMetadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART))
+
+            // A subsequent sync() should retry cleanly without being stuck on the failed request.
+            media.sync()
+            awaitCondition("artwork recovered on subsequent render") {
+                RecordingMediaSessionShadow.latestMetadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) != null
+            }
+            assertEquals(2, attempts.get())
+            assertTrue(uncaught.isEmpty(), "Expected zero uncaught exceptions after recovery, got $uncaught")
+        } finally {
+            media?.close()
+            Thread.setDefaultUncaughtExceptionHandler(previousHandler)
+            artworkExecutor.shutdownNow()
         }
     }
 

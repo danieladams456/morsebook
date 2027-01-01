@@ -13,6 +13,7 @@ import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState as SystemState
 import android.os.Bundle
+import android.util.Log
 import com.github.danieladams456.morsebook.app.MainActivity
 import com.github.danieladams456.morsebook.app.R
 import com.github.danieladams456.morsebook.app.data.Book
@@ -40,6 +41,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import morsebook.v1.Book as Metadata
 
 /**
  * Non-exported receiver for background notification actions (`Pause` and `Replay 15s`) so pausing
@@ -100,8 +102,11 @@ internal class PlaybackMedia(
     private val booksFlow: (() -> StateFlow<List<Book>>)? = null,
     private val coverBitmaps: CoverBitmapCache? = null,
     private val resolveCoverFile: CoverFileResolver? = null,
-    mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val artworkDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val renderArtwork: (Metadata, Bitmap?) -> Bitmap = { book, cover ->
+        renderMediaArtworkBitmap(book, cover)
+    },
 ) {
     constructor(
         context: Context,
@@ -183,6 +188,8 @@ internal class PlaybackMedia(
     private val renderLock = ReentrantLock()
     private val rendersDrained = renderLock.newCondition()
     private var activeRenders: Int = 0
+    private var closingThread: Thread? = null
+    private var closeCompleted: Boolean = false
     @Volatile private var closed: Boolean = false
 
     init {
@@ -206,25 +213,45 @@ internal class PlaybackMedia(
 
     /** Cancels background artwork/book observers, waits for in-flight renders, and releases the MediaSession. */
     fun close() {
-        renderLock.withLock {
-            if (closed) return
-            closed = true
+        val currentThread = Thread.currentThread()
+        val isOwner = renderLock.withLock {
+            when {
+                closeCompleted || closingThread === currentThread -> return
+                closed -> false
+                else -> {
+                    closed = true
+                    closingThread = currentThread
+                    true
+                }
+            }
         }
-        cancelBooksObservation()
-        cancelArtworkRender()
-        currentDisplay = null
-        cachedArtwork = null
-        scope.coroutineContext[Job]?.cancel()
-        awaitActiveRenders()
-        session.isActive = false
-        session.release()
+        if (!isOwner) {
+            awaitCloseCondition { closeCompleted }
+            return
+        }
+        try {
+            cancelBooksObservation()
+            cancelArtworkRender()
+            currentDisplay = null
+            cachedArtwork = null
+            scope.coroutineContext[Job]?.cancel()
+            awaitCloseCondition { activeRenders == 0 }
+            session.isActive = false
+            session.release()
+        } finally {
+            renderLock.withLock {
+                closingThread = null
+                closeCompleted = true
+                rendersDrained.signalAll()
+            }
+        }
     }
 
-    private fun awaitActiveRenders() {
+    private inline fun awaitCloseCondition(condition: () -> Boolean) {
         val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(CLOSE_RENDER_TIMEOUT_SECONDS)
         var interrupted = false
         renderLock.withLock {
-            while (activeRenders > 0) {
+            while (!condition()) {
                 val remainingNanos = deadlineNanos - System.nanoTime()
                 if (remainingNanos <= 0L) break
                 try {
@@ -326,32 +353,36 @@ internal class PlaybackMedia(
         artworkJob?.cancel()
         val gen = ++renderGeneration
         inFlightArtworkRequest = request
-        artworkJob = scope.launch {
-            val bitmap = withContext(artworkDispatcher) {
-                val entered = renderLock.withLock {
-                    if (closed || !isActive) false else {
-                        activeRenders++
-                        true
-                    }
+        artworkJob = scope.launch(artworkDispatcher) {
+            val entered = renderLock.withLock {
+                if (closed || !isActive) false else {
+                    activeRenders++
+                    true
                 }
-                if (!entered) return@withContext null
-                try {
-                    val source = decodeBookCover(book)
-                    if (closed || !isActive) return@withContext null
-                    renderMediaArtworkBitmap(book.metadata, source)
-                } finally {
-                    renderLock.withLock {
-                        activeRenders--
-                        if (activeRenders == 0) rendersDrained.signalAll()
-                    }
+            }
+            if (!entered) return@launch
+            val bitmap = try {
+                val source = decodeBookCover(book)
+                if (closed || !isActive) return@launch
+                renderArtwork(book.metadata, source)
+            } catch (e: OutOfMemoryError) {
+                Log.w(TAG, "Skipping media artwork render due to low memory", e)
+                null
+            } finally {
+                renderLock.withLock {
+                    activeRenders--
+                    if (activeRenders == 0) rendersDrained.signalAll()
                 }
             } ?: return@launch
-            if (!closed && gen == renderGeneration) {
-                inFlightArtworkRequest = null
-                cachedArtwork = RenderedArtwork(request, bitmap)
-                val latest = currentDisplay
-                if (latest != null && latest.book?.let(::mediaArtworkRequest) == request) {
-                    post(latest.key, latest.phase, latest.book, bitmap)
+            if (closed || !isActive) return@launch
+            withContext(mainDispatcher) {
+                if (!closed && gen == renderGeneration) {
+                    inFlightArtworkRequest = null
+                    cachedArtwork = RenderedArtwork(request, bitmap)
+                    val latest = currentDisplay
+                    if (latest != null && latest.book?.let(::mediaArtworkRequest) == request) {
+                        post(latest.key, latest.phase, latest.book, bitmap)
+                    }
                 }
             }
         }
@@ -383,6 +414,7 @@ internal class PlaybackMedia(
     // MediaSession notifications are exempt from Android 13 notification permission.
     @android.annotation.SuppressLint("NotificationPermission")
     private fun post(key: ChapterKey, phase: Phase, book: Book?, artwork: Bitmap?) {
+        if (closed) return
         manager.notify(ID, buildNotification(key, phase, book, artwork))
     }
 
@@ -441,7 +473,9 @@ internal class PlaybackMedia(
                 }
             }
             .build()
-        session.setMetadata(metadata)
+        if (!closed) {
+            session.setMetadata(metadata)
+        }
 
         val playbackState = SystemState.Builder()
             .setActions(
@@ -463,7 +497,9 @@ internal class PlaybackMedia(
                 if (active) 1f else 0f,
             )
             .build()
-        session.setPlaybackState(playbackState)
+        if (!closed) {
+            session.setPlaybackState(playbackState)
+        }
 
         val replayAction = Notification.Action.Builder(
             Icon.createWithResource(context, R.drawable.ic_notification_replay_15),
@@ -506,6 +542,7 @@ internal class PlaybackMedia(
         private const val REQUEST_PLAY = 1
         private const val REQUEST_PAUSE = 2
         private const val REQUEST_REPLAY_15 = 3
+        private const val TAG = "PlaybackMedia"
         private const val CLOSE_RENDER_TIMEOUT_SECONDS = 5L
     }
 }
