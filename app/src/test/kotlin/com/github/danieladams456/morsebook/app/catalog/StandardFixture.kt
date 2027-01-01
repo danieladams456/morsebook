@@ -1,12 +1,12 @@
 package com.github.danieladams456.morsebook.app.catalog
 
+import com.github.danieladams456.morsebook.app.git.RealGitRepo
+import com.github.danieladams456.morsebook.app.git.buildPktRequest
+import com.github.danieladams456.morsebook.app.git.readRequestBody
 import com.github.danieladams456.morsebook.catalog.CatalogBook
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 import morsebook.v1.Source
 import morsebook.v1.SourceType
 import okhttp3.Call
@@ -25,9 +25,66 @@ import okio.buffer
 import okio.source
 
 internal const val standardSlug = "author/alice"
-private const val path = "/ebooks/$standardSlug"
-private const val canonical = "https://standardebooks.org$path"
-private const val epubPath = "$path/downloads/author_alice.epub"
+private const val standardRepo = "author_alice"
+private const val canonical = "https://standardebooks.org/ebooks/$standardSlug"
+internal const val standardUploadPackUrl = "https://github.com/standardebooks/$standardRepo.git/git-upload-pack"
+
+private class RecordedGitFixture(
+    val headSha: String,
+    private val responses: Map<String, ByteArray>,
+) {
+    fun responseFor(request: Request): ByteArray {
+        val body = readRequestBody(request).decodeToString()
+        return responses[body] ?: error("Unexpected Git upload-pack request:\n$body")
+    }
+}
+
+private val recordedFixture: RecordedGitFixture by lazy {
+    val files = mapOf(
+        "images/cover.source.jpg" to ByteArray(4096) { 0x7F },
+        "src/META-INF/container.xml" to
+            """<container><rootfile full-path="epub/content.opf"/></container>""".toByteArray(),
+        "src/epub/content.opf" to """
+            <package><metadata><identifier>$canonical</identifier>
+            <meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata>
+            <manifest><item id="a" href="text/a.xhtml" media-type="application/xhtml+xml"/>
+            <item id="b" href="text/b.xhtml" media-type="application/xhtml+xml"/></manifest>
+            <spine><itemref idref="a"/><itemref idref="b"/></spine></package>
+        """.toByteArray(),
+        "src/epub/text/a.xhtml" to "<html><head><title>One</title></head><body><p>Alice.</p></body></html>".toByteArray(),
+        "src/epub/text/b.xhtml" to "<html><head><title>Two</title></head><body><p>Down the rabbit hole.</p></body></html>".toByteArray(),
+    )
+    RealGitRepo(files).use { repo ->
+        val lsRefsRequest = buildPktRequest("ls-refs", listOf("ref-prefix HEAD"))
+        val treeRequest = buildPktRequest(
+            command = "fetch",
+            args = listOf("no-progress", "ofs-delta", "deepen 1", "filter blob:none", "want ${repo.headSha}", "done"),
+        )
+        val matchedShas = files.keys
+            .filter(::includeStandardEbooksFile)
+            .map(repo.fileShas::getValue)
+            .toSortedSet()
+        val blobRequest = buildPktRequest(
+            command = "fetch",
+            args = buildList(matchedShas.size + 3) {
+                add("no-progress")
+                add("ofs-delta")
+                for (sha in matchedShas) add("want $sha")
+                add("done")
+            },
+        )
+        RecordedGitFixture(
+            headSha = repo.headSha,
+            responses = mapOf(
+                lsRefsRequest.decodeToString() to repo.uploadPack(lsRefsRequest),
+                treeRequest.decodeToString() to repo.uploadPack(treeRequest),
+                blobRequest.decodeToString() to repo.uploadPack(blobRequest),
+            ),
+        )
+    }
+}
+
+internal val fixtureStandardRevision: String get() = recordedFixture.headSha
 
 internal fun standardEntry(): CatalogBook {
     val pg = catalogBook(11, "Alice", "Author", "").metadata
@@ -116,35 +173,18 @@ internal fun fakeCallFactory(
     }
 }
 
-internal fun fixtureImporter() = ProviderImporter(standard = StandardEbooksImporter(fakeCallFactory { request, _ ->
-    val bytes = when (request.url.toString()) {
-        canonical -> """<a href="$epubPath">Compatible epub</a>""".toByteArray()
-        "https://standardebooks.org$epubPath" ->
-            """<meta http-equiv="refresh" content="0; url=$epubPath?download-token=123.abc"/>""".toByteArray()
-        "https://standardebooks.org$epubPath?download-token=123.abc" -> fixtureEpub()
-        else -> error("Unexpected request: ${request.url}")
-    }
-    fakeResponse(request, code = 200, body = bytes)
-}))
+internal fun fixtureImporter() = ProviderImporter(
+    standard = StandardEbooksImporter(
+        fakeCallFactory { request, _ ->
+            check(request.url.toString() == standardUploadPackUrl) { "Unexpected request: ${request.url}" }
+            fakeResponse(
+                request = request,
+                code = 200,
+                headers = mapOf("Content-Type" to "application/x-git-upload-pack-result"),
+                body = fixtureGitResponse(request),
+            )
+        },
+    ),
+)
 
-internal fun fixtureEpubBytes(): ByteArray = fixtureEpub()
-
-private fun fixtureEpub() = ByteArrayOutputStream().apply {
-    ZipOutputStream(this).use { zip ->
-        fun file(name: String, text: String) {
-            zip.putNextEntry(ZipEntry(name))
-            zip.write(text.toByteArray())
-            zip.closeEntry()
-        }
-        file("META-INF/container.xml", """<container><rootfile full-path="content.opf"/></container>""")
-        file("content.opf", """
-            <package><metadata><identifier>$canonical</identifier>
-            <meta property="dcterms:modified">2026-01-01T00:00:00Z</meta></metadata>
-            <manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
-            <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/></manifest>
-            <spine><itemref idref="a"/><itemref idref="b"/></spine></package>
-        """)
-        file("a.xhtml", "<html><head><title>One</title></head><body><p>Alice.</p></body></html>")
-        file("b.xhtml", "<html><head><title>Two</title></head><body><p>Down the rabbit hole.</p></body></html>")
-    }
-}.toByteArray()
+internal fun fixtureGitResponse(request: Request): ByteArray = recordedFixture.responseFor(request)

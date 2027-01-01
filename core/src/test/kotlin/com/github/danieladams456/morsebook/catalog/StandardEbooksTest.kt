@@ -65,18 +65,60 @@ class StandardEbooksTest {
         assertFails { readStandardEbook("invalid".byteInputStream(), url) }
     }
 
-    @Test fun resolvesStandardEbooksSlugAndCanonicalUrl() {
+    @Test fun readsFromFileMapAppliesRevisionOverrideMathAltTextAndEnforcesBounds() {
+        val files = mapOf(
+            "META-INF/container.xml" to """<container><rootfile full-path="epub/content.opf"/></container>""".toByteArray(),
+            "epub/content.opf" to """
+                <package><metadata><identifier>$url</identifier>
+                <meta property="dcterms:modified">2018-04-14T21:55:37Z</meta></metadata>
+                <manifest><item id="a" href="text/a.xhtml" media-type="application/xhtml+xml"/></manifest>
+                <spine><itemref idref="a"/></spine></package>
+            """.toByteArray(),
+            "epub/text/a.xhtml" to """
+                <html xmlns="http://www.w3.org/1999/xhtml" xmlns:m="http://www.w3.org/1998/Math/MathML">
+                <head><title>Math</title></head>
+                <body><p>A⸺B⸻C∶D <m:math alttext="x = 1 / 2"><m:mfrac><m:mn>1</m:mn><m:mn>2</m:mn></m:mfrac></m:math></p></body>
+                </html>
+            """.toByteArray(),
+        )
+        val sha = "c869b75c7c9c89bb5dcc26cfea1f819dd57709f2"
+        val result = readStandardEbook(files, url, revisionOverride = sha)
+        assertEquals(sha, result.revision)
+        assertEquals(listOf(NormalizedChapter("Math", "A--B---C:D x = 1 / 2")), result.chapters)
+
+        // Blank override falls back to OPF dcterms:modified.
+        assertEquals("2018-04-14T21:55:37Z", readStandardEbook(files, url, revisionOverride = "   ").revision)
+
+        // Rejects path traversal and oversized documents.
+        assertFailsWith<InvalidEpub> {
+            readStandardEbook(files + ("../escape.xhtml" to ByteArray(1)), url)
+        }
+        assertFailsWith<InvalidEpub> {
+            readStandardEbook(files + ("epub/text/big.xhtml" to ByteArray(4 * 1024 * 1024 + 1)), url)
+        }
+    }
+
+    @Test fun resolvesStandardEbooksSlugUrlAndRepository() {
         fun se(id: String, type: SourceType = SourceType.STANDARD_EBOOKS) = Book.newBuilder()
             .setId("se-1").setTitle("Title")
             .setSource(Source.newBuilder().setType(type).setExternalId(id)).build()
 
         assertEquals("author/title", se("author/title").standardEbooksSlug())
         assertEquals(url, se("author/title").standardEbooksUrl())
+        assertEquals("author_title", se("author/title").standardEbooksRepository())
         assertEquals("a/b/c", se("a/b/c").standardEbooksSlug())
+        assertEquals("a_b_c", se("a/b/c").standardEbooksRepository())
+        val longSlug = "hans-jakob-christoffel-von-grimmelshausen/the-adventurous-simplicissimus/alfred-thomas-scrope-goodrick"
+        assertEquals(
+            "hans-jakob-christoffel-von-grimmelshausen_the-adventurous-simplicissimus_alfred-thomas-scrope-goodri",
+            se(longSlug).standardEbooksRepository(),
+        )
         assertNull(se("author/title", SourceType.PROJECT_GUTENBERG).standardEbooksSlug())
+        assertNull(se("author/title", SourceType.PROJECT_GUTENBERG).standardEbooksRepository())
         for (bad in listOf("", "onlyone", "/a/b", "a/b/", "a//b", "A/b")) {
             assertNull(se(bad).standardEbooksSlug(), bad)
             assertNull(se(bad).standardEbooksUrl(), bad)
+            assertNull(se(bad).standardEbooksRepository(), bad)
         }
     }
 }

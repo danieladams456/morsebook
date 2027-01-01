@@ -190,63 +190,72 @@ class GutenbergCatalogTest {
 
         val entry = standardEntry().metadata
 
-        // Redirect response is rejected by StandardEbooksImporter
+        // Redirect and missing-repo responses are rejected by StandardEbooksImporter
         val redirecting = StandardEbooksImporter(
             fakeCallFactory { request, _ ->
-                fakeResponse(request, code = 302, headers = mapOf("Location" to "https://standardebooks.org/other"))
+                fakeResponse(request, code = 302, headers = mapOf("Location" to "https://github.com/other"))
             },
         )
         assertFailsWith<IOException> { redirecting.importBook(entry) }
 
-        // Second meta-refresh without EPUB fails
-        val doubleRefresh = StandardEbooksImporter(
+        val notFound = StandardEbooksImporter(
             fakeCallFactory { request, _ ->
-                val epubPath = "/ebooks/$standardSlug/downloads/author_alice.epub"
-                val bytes = when (request.url.toString()) {
-                    "https://standardebooks.org/ebooks/$standardSlug" ->
-                        """<a href="$epubPath">Compatible epub</a>""".toByteArray()
-                    "https://standardebooks.org$epubPath",
-                    "https://standardebooks.org$epubPath?download-token=tok1" ->
-                        """<meta http-equiv="refresh" content="0; url=$epubPath?download-token=tok1"/>""".toByteArray()
-                    else -> error("Unexpected URL: ${request.url}")
-                }
-                fakeResponse(request, code = 200, body = bytes)
+                fakeResponse(request, code = 401, body = "Repository not found.".toByteArray())
             },
         )
-        assertFailsWith<IOException> { doubleRefresh.importBook(entry) }
+        assertFailsWith<IOException> { notFound.importBook(entry) }
 
-        // Cancelling a Standard Ebooks import cancels the in-flight EPUB Call
-        val epubReadStarted = CompletableDeferred<Unit>()
-        val epubCanceled = CountDownLatch(1)
+        // Malformed Git protocol payload maps to ConversionFailure (allowing grouped edition fallback)
+        val corruptGit = StandardEbooksImporter(
+            fakeCallFactory { request, _ ->
+                fakeResponse(
+                    request,
+                    code = 200,
+                    headers = mapOf("Content-Type" to "application/x-git-upload-pack-result"),
+                    body = "not-a-pkt-line".toByteArray(),
+                )
+            },
+        )
+        assertFailsWith<ConversionFailure> { corruptGit.importBook(entry) }
+
+        // Cancelling a Standard Ebooks import cancels the in-flight Git upload-pack Call
+        val blobReadStarted = CompletableDeferred<Unit>()
+        val blobCanceled = CountDownLatch(1)
+        var step = 0
         val cancellableSe = StandardEbooksImporter(
-            fakeCallFactory(onCancel = { epubCanceled.countDown() }) { request, _ ->
-                val epubPath = "/ebooks/$standardSlug/downloads/author_alice.epub"
-                when (request.url.toString()) {
-                    "https://standardebooks.org/ebooks/$standardSlug" ->
-                        fakeResponse(request, code = 200, body = """<a href="$epubPath">Compatible epub</a>""".toByteArray())
-                    "https://standardebooks.org$epubPath" ->
-                        fakeResponse(
-                            request = request,
-                            code = 200,
-                            contentLength = -1L,
-                            inputStream = {
-                                object : InputStream() {
-                                    override fun read(): Int {
-                                        epubReadStarted.complete(Unit)
-                                        check(epubCanceled.await(5, TimeUnit.SECONDS))
-                                        return -1
-                                    }
+            fakeCallFactory(onCancel = { blobCanceled.countDown() }) { request, _ ->
+                assertEquals(standardUploadPackUrl, request.url.toString())
+                step++
+                if (step < 3) {
+                    fakeResponse(
+                        request = request,
+                        code = 200,
+                        headers = mapOf("Content-Type" to "application/x-git-upload-pack-result"),
+                        body = fixtureGitResponse(request),
+                    )
+                } else {
+                    fakeResponse(
+                        request = request,
+                        code = 200,
+                        headers = mapOf("Content-Type" to "application/x-git-upload-pack-result"),
+                        contentLength = -1L,
+                        inputStream = {
+                            object : InputStream() {
+                                override fun read(): Int {
+                                    blobReadStarted.complete(Unit)
+                                    check(blobCanceled.await(5, TimeUnit.SECONDS))
+                                    return -1
                                 }
-                            },
-                        )
-                    else -> error("Unexpected URL: ${request.url}")
+                            }
+                        },
+                    )
                 }
             },
         )
         val seJob = async(Dispatchers.IO) { cancellableSe.importBook(entry) }
-        epubReadStarted.await()
+        blobReadStarted.await()
         seJob.cancel()
-        assertTrue(epubCanceled.await(5, TimeUnit.SECONDS))
+        assertTrue(blobCanceled.await(5, TimeUnit.SECONDS))
         assertFailsWith<CancellationException> { seJob.await() }
     }
 }

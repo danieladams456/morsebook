@@ -19,12 +19,17 @@ fun Book.gutenbergNumber() = source.takeIf { it.type == SourceType.PROJECT_GUTEN
     ?.externalId?.toIntOrNull()?.takeIf { it > 0 }
 
 private const val STANDARD_EBOOKS_BASE_URL = "https://standardebooks.org/ebooks/"
+private const val STANDARD_EBOOKS_REPO_MAX_LENGTH = 100
 private val standardSlug = Regex("[a-z0-9_-]+(?:/[a-z0-9_-]+)+")
 
 fun Book.standardEbooksSlug(): String? = source.takeIf { it.type == SourceType.STANDARD_EBOOKS }
     ?.externalId?.takeIf(standardSlug::matches)
 
 fun Book.standardEbooksUrl(): String? = standardEbooksSlug()?.let { "$STANDARD_EBOOKS_BASE_URL$it" }
+
+fun Book.standardEbooksRepository(): String? = standardEbooksSlug()
+    ?.replace('/', '_')
+    ?.take(STANDARD_EBOOKS_REPO_MAX_LENGTH)
 
 fun Book.isSupportedEdition() = gutenbergNumber() != null || standardEbooksSlug() != null
 

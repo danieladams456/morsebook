@@ -183,7 +183,7 @@ class CatalogJourneyTest {
         val folder = temp.newFolder()
         val entry = standardEntry()
         val installed = LocalLibrary(folder).add(entry, importer = fixtureImporter())
-        assertEquals("2026-01-01T00:00:00Z", installed.metadata.revision)
+        assertEquals(fixtureStandardRevision, installed.metadata.revision)
         assertEquals(listOf("One", "Two"), installed.chapters.map { it.title })
         val key = ChapterKey(entry.id, "2")
         val offset = "Down the ".length
