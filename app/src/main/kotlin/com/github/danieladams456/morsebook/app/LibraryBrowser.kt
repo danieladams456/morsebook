@@ -1,13 +1,7 @@
 package com.github.danieladams456.morsebook.app
 
-import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,14 +27,17 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -60,6 +57,14 @@ import com.github.danieladams456.morsebook.app.ui.CoverBitmapCache
 import com.github.danieladams456.morsebook.app.ui.CoverFileResolver
 import com.github.danieladams456.morsebook.app.ui.LocalCoverBitmaps
 import com.github.danieladams456.morsebook.app.ui.LocalCoverFileResolver
+import com.github.danieladams456.morsebook.app.ui.calmCrossfadeTransform
+import com.github.danieladams456.morsebook.app.ui.expandedNowPlayingEnterTransform
+import com.github.danieladams456.morsebook.app.ui.expandedNowPlayingPopTransform
+import com.github.danieladams456.morsebook.app.ui.hierarchicalPopTransform
+import com.github.danieladams456.morsebook.app.ui.hierarchicalPushTransform
+import com.github.danieladams456.morsebook.app.ui.isPostInstallBookTransition
+import com.github.danieladams456.morsebook.app.ui.miniPlayerEnterTransition
+import com.github.danieladams456.morsebook.app.ui.miniPlayerExitTransition
 import kotlin.time.Duration.Companion.seconds
 
 @Composable
@@ -195,19 +200,43 @@ internal fun LibraryBrowser(
     val entryDecorators = remember(saveableDecorator, viewModelDecorator) {
         listOfNotNull(saveableDecorator, viewModelDecorator)
     }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
     CompositionLocalProvider(
         LocalCoverBitmaps provides resolvedCoverBitmaps,
         LocalCoverFileResolver provides resolvedCoverFileResolver,
     ) {
-        Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .semantics { testTagsAsResourceId = true },
+        ) {
             NavDisplay(
                 backStack = backStack,
                 onBack = handleBack,
                 entryDecorators = entryDecorators,
-                transitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
-                popTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
-                predictivePopTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
+                transitionSpec = {
+                    val fromKey = initialState.entries.lastOrNull()?.contentKey
+                    val toKey = targetState.entries.lastOrNull()?.contentKey
+                    if (isPostInstallBookTransition(fromKey, toKey)) {
+                        calmCrossfadeTransform()
+                    } else {
+                        hierarchicalPushTransform(rtl = rtl)
+                    }
+                },
+                popTransitionSpec = {
+                    val fromKey = initialState.entries.lastOrNull()?.contentKey
+                    val toKey = targetState.entries.lastOrNull()?.contentKey
+                    if (isPostInstallBookTransition(fromKey, toKey)) {
+                        calmCrossfadeTransform()
+                    } else {
+                        hierarchicalPopTransform(rtl = rtl)
+                    }
+                },
+                predictivePopTransitionSpec = {
+                    hierarchicalPopTransform(rtl = rtl)
+                },
                 entryProvider = entryProvider {
                     entry<Route.Library>(clazzContentKey = { routeContentKey(it) }) {
                         val libraryScroll = rememberLazyListState()
@@ -397,56 +426,83 @@ internal fun LibraryBrowser(
                     }
                 },
             )
-            val showMiniPlayer = miniPlayerTarget != null &&
-                !isOnNowPlaying &&
-                activeNowPlayingEntries == 0
-            if (showMiniPlayer) {
-                val (miniBook, miniChapter) = miniPlayerTarget
-                val miniKey = ChapterKey(miniBook.id, miniChapter.id)
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .fillMaxWidth(),
-                ) {
-                    SnackbarHost(
-                        hostState = snackbarHostState,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    ) { data ->
-                        Snackbar(
-                            snackbarData = data,
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
+
+            // Keep the Mini Player completely stationary across all 4 browse screens, and smoothly
+            // glide/fade it out and back in synced with Now Playing transitions; once hidden,
+            // AnimatedVisibility unmounts it so TalkBack/touch cannot leak through.
+            val miniPlayerVisible = miniPlayerTarget != null && !isOnNowPlaying
+            val currentMiniPlayerTarget by rememberUpdatedState(miniPlayerTarget)
+            var miniPlayerComposed by remember { mutableStateOf(false) }
+            var retainedMiniPlayerTarget by remember { mutableStateOf(miniPlayerTarget) }
+            if (miniPlayerTarget != null) {
+                retainedMiniPlayerTarget = miniPlayerTarget
+            } else if (!miniPlayerComposed) {
+                retainedMiniPlayerTarget = null
+            }
+            AnimatedVisibility(
+                visible = miniPlayerVisible,
+                enter = miniPlayerEnterTransition(),
+                exit = miniPlayerExitTransition(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .fillMaxWidth(),
+            ) {
+                DisposableEffect(Unit) {
+                    miniPlayerComposed = true
+                    onDispose {
+                        miniPlayerComposed = false
+                        if (currentMiniPlayerTarget == null) retainedMiniPlayerTarget = null
+                    }
+                }
+                val target = miniPlayerTarget ?: retainedMiniPlayerTarget
+                if (target != null) {
+                    val (miniBook, miniChapter) = target
+                    val miniKey = ChapterKey(miniBook.id, miniChapter.id)
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        SnackbarHost(
+                            hostState = snackbarHostState,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        ) { data ->
+                            Snackbar(
+                                snackbarData = data,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        MiniPlayer(
+                            book = miniBook,
+                            chapter = miniChapter,
+                            playbackState = playbackState,
+                            onOpenNowPlaying = {
+                                if (!miniPlayerVisible) return@MiniPlayer
+                                val currentTop = backStack.lastOrNull()
+                                if (currentTop != null && currentTop !is Route.NowPlaying) {
+                                    pushIfTop(
+                                        currentTop,
+                                        Route.NowPlaying(
+                                            bookId = miniBook.id,
+                                            chapterId = miniChapter.id,
+                                            presentation = NowPlayingPresentation.Expanded,
+                                            followActive = true,
+                                        ),
+                                    )
+                                }
+                            },
+                            onBack15 = {
+                                if (miniPlayerVisible) playback.seekBy(miniKey, (-15).seconds)
+                            },
+                            onPlayPause = {
+                                if (!miniPlayerVisible) return@MiniPlayer
+                                if (playbackState.phase != Phase.Paused && playbackState.activeChapter == miniKey) {
+                                    playback.pause()
+                                } else {
+                                    playback.requestPlay(miniKey)
+                                }
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         )
                     }
-                    MiniPlayer(
-                        book = miniBook,
-                        chapter = miniChapter,
-                        playbackState = playbackState,
-                        onOpenNowPlaying = {
-                            val currentTop = backStack.lastOrNull()
-                            if (currentTop != null && currentTop !is Route.NowPlaying) {
-                                pushIfTop(
-                                    currentTop,
-                                    Route.NowPlaying(
-                                        bookId = miniBook.id,
-                                        chapterId = miniChapter.id,
-                                        presentation = NowPlayingPresentation.Expanded,
-                                        followActive = true,
-                                    ),
-                                )
-                            }
-                        },
-                        onBack15 = { playback.seekBy(miniKey, (-15).seconds) },
-                        onPlayPause = {
-                            if (playbackState.phase != Phase.Paused && playbackState.activeChapter == miniKey) {
-                                playback.pause()
-                            } else {
-                                playback.requestPlay(miniKey)
-                            }
-                        },
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
                 }
             }
         }
@@ -454,31 +510,6 @@ internal fun LibraryBrowser(
 }
 
 private fun expandedNowPlayingTransitionMetadata(): Map<String, Any> =
-    NavDisplay.transitionSpec {
-        ContentTransform(
-            targetContentEnter = slideInVertically(
-                initialOffsetY = { it },
-                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
-            ),
-            initialContentExit = ExitTransition.KeepUntilTransitionsFinished,
-            targetContentZIndex = 1f,
-        )
-    } + NavDisplay.popTransitionSpec {
-        ContentTransform(
-            targetContentEnter = EnterTransition.None,
-            initialContentExit = slideOutVertically(
-                targetOffsetY = { it },
-                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-            ),
-            targetContentZIndex = -1f,
-        )
-    } + NavDisplay.predictivePopTransitionSpec {
-        ContentTransform(
-            targetContentEnter = EnterTransition.None,
-            initialContentExit = slideOutVertically(
-                targetOffsetY = { it },
-                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-            ),
-            targetContentZIndex = -1f,
-        )
-    }
+    NavDisplay.transitionSpec { expandedNowPlayingEnterTransform() } +
+        NavDisplay.popTransitionSpec { expandedNowPlayingPopTransform() } +
+        NavDisplay.predictivePopTransitionSpec { expandedNowPlayingPopTransform() }
