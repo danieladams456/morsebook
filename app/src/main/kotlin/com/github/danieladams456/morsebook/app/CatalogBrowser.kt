@@ -1,5 +1,7 @@
 package com.github.danieladams456.morsebook.app
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -24,13 +26,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.danieladams456.morsebook.app.catalog.CatalogBrowserModel
 import com.github.danieladams456.morsebook.app.ui.MorsebookIcons
 import com.github.danieladams456.morsebook.app.ui.MorsebookProgressIndicator
 import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
+import com.github.danieladams456.morsebook.app.ui.calmCrossfadeTransform
+import com.github.danieladams456.morsebook.app.ui.hierarchicalPopTransform
+import com.github.danieladams456.morsebook.app.ui.hierarchicalPushTransform
 import com.github.danieladams456.morsebook.catalog.CatalogSelection
 
 private val CatalogSelection.providerName: String
@@ -39,6 +46,12 @@ private val CatalogSelection.providerName: String
         morsebook.v1.SourceType.PROJECT_GUTENBERG -> "Project Gutenberg"
         else -> error("Unsupported provider")
     }
+
+private sealed interface CatalogPane {
+    data object FindBooks : CatalogPane
+    data object RepairLookup : CatalogPane
+    data class BookDetails(val entry: CatalogSelection) : CatalogPane
+}
 
 @Composable
 internal fun CatalogBrowser(
@@ -64,11 +77,6 @@ internal fun CatalogBrowser(
     }
     val scroll = key(model.query) { rememberLazyListState() }
     val repairActive = isRepair || model.repairId != null
-    val back = {
-        if (!model.adding && !(isRepair && model.repairId == null)) {
-            if (entry != null && !repairActive) model.select(null) else close()
-        }
-    }
     LaunchedEffect(model.openedBook, canOpen) {
         if (canOpen) model.openedBook?.let(open)
     }
@@ -95,42 +103,98 @@ internal fun CatalogBrowser(
         )
     }
 
-    if (entry != null) {
-        val installedBook = installedById[entry.id]
-        BookDetailsScreen(
-            entry = entry,
-            installedBook = installedBook,
-            isUnavailable = entry.id in unavailable,
-            isPendingDeletion = entry.id in pending,
-            adding = model.adding,
-            error = model.error,
-            onBack = back,
-            onPrimaryAction = { model.openOrAdd(entry) },
-            coverReloadKey = coverPreviewVersion,
-            bottomBarClearance = bottomBarClearance,
-        )
-    } else if (repairActive) {
-        RepairLookupScreen(
-            error = model.error,
-            backEnabled = model.repairId != null && !model.adding,
-            onBack = back,
-        )
-    } else {
-        FindBooksScreen(
-            query = model.query,
-            results = model.results,
-            searching = model.searching,
-            error = model.error,
-            installedById = installedById,
-            shouldRequestInitialFocus = !repairActive && !model.initialFocusConsumed && model.query.isBlank(),
-            onInitialFocusConsumed = { model.initialFocusConsumed = true },
-            onQueryChange = model::search,
-            onRetry = { model.search(model.query) },
-            onSelect = model::select,
-            onBack = back,
-            listState = scroll,
-            bottomBarClearance = bottomBarClearance,
-        )
+    val currentPane = when {
+        entry != null -> CatalogPane.BookDetails(entry)
+        repairActive -> CatalogPane.RepairLookup
+        else -> CatalogPane.FindBooks
+    }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+
+    AnimatedContent(
+        targetState = currentPane,
+        contentKey = { pane ->
+            when (pane) {
+                CatalogPane.FindBooks -> "find-books"
+                CatalogPane.RepairLookup -> "repair-lookup"
+                is CatalogPane.BookDetails -> "book-details:${pane.entry.id}"
+            }
+        },
+        transitionSpec = {
+            when {
+                initialState is CatalogPane.FindBooks && targetState is CatalogPane.BookDetails ->
+                    hierarchicalPushTransform(rtl = rtl)
+                initialState is CatalogPane.BookDetails && targetState is CatalogPane.FindBooks ->
+                    hierarchicalPopTransform(rtl = rtl)
+                else -> calmCrossfadeTransform()
+            }
+        },
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        label = "catalogBrowserPane",
+    ) { pane ->
+        when (pane) {
+            is CatalogPane.BookDetails -> {
+                val paneEntry = pane.entry
+                val installedBook = installedById[paneEntry.id]
+                BookDetailsScreen(
+                    entry = paneEntry,
+                    installedBook = installedBook,
+                    isUnavailable = paneEntry.id in unavailable,
+                    isPendingDeletion = paneEntry.id in pending,
+                    adding = model.adding,
+                    error = model.error,
+                    onBack = {
+                        // Guard against double-taps while BookDetails is fading out.
+                        if (model.selected?.id == paneEntry.id && !model.adding && !(isRepair && model.repairId == null)) {
+                            if (!repairActive) model.select(null) else close()
+                        }
+                    },
+                    onPrimaryAction = {
+                        if (model.selected?.id == paneEntry.id) model.openOrAdd(paneEntry)
+                    },
+                    coverReloadKey = if (entry?.id == paneEntry.id) coverPreviewVersion else 0,
+                    bottomBarClearance = bottomBarClearance,
+                )
+            }
+            CatalogPane.RepairLookup -> {
+                RepairLookupScreen(
+                    error = model.error,
+                    backEnabled = model.repairId != null && !model.adding,
+                    onBack = {
+                        if (model.selected == null && !model.adding && !(isRepair && model.repairId == null)) {
+                            close()
+                        }
+                    },
+                )
+            }
+            CatalogPane.FindBooks -> {
+                FindBooksScreen(
+                    query = model.query,
+                    results = model.results,
+                    searching = model.searching,
+                    error = model.error,
+                    installedById = installedById,
+                    shouldRequestInitialFocus = !repairActive &&
+                        model.selected == null &&
+                        !model.initialFocusConsumed &&
+                        model.query.isBlank(),
+                    onInitialFocusConsumed = { model.initialFocusConsumed = true },
+                    onQueryChange = model::search,
+                    onRetry = { model.search(model.query) },
+                    onSelect = { selectedBook ->
+                        if (model.selected == null) model.select(selectedBook)
+                    },
+                    onBack = {
+                        if (model.selected == null && !model.adding && !(isRepair && model.repairId == null)) {
+                            close()
+                        }
+                    },
+                    listState = scroll,
+                    bottomBarClearance = bottomBarClearance,
+                )
+            }
+        }
     }
 }
 
