@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -49,6 +50,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
@@ -64,9 +66,11 @@ import com.github.danieladams456.morsebook.app.ui.MorsebookProgressIndicator
 import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
 import com.github.danieladams456.morsebook.catalog.CatalogBook
 
+internal const val FIND_BOOKS_SCREEN_TEST_TAG = "find-books-screen"
 internal const val FIND_BOOKS_SEARCH_FIELD_TEST_TAG = "find-books-search-field"
 internal const val FIND_BOOKS_CLEAR_BUTTON_TEST_TAG = "find-books-clear-button"
 internal const val FIND_BOOKS_IN_LIBRARY_TAG_PREFIX = "find-books-in-library-"
+internal const val FIND_BOOKS_SEARCH_PLACEHOLDER = "Find books by title or author"
 
 @Composable
 internal fun FindBooksScreen(
@@ -116,15 +120,40 @@ internal fun FindBooksScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        modifier = Modifier
+            .testTag(FIND_BOOKS_SCREEN_TEST_TAG)
+            .semantics { paneTitle = "Find Books" },
         topBar = {
-            CatalogTopBar(
-                title = "Find Books",
-                backEnabled = true,
-                onBack = {
-                    dismissKeyboard()
-                    onBack()
-                },
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(start = 8.dp, end = 20.dp, top = 6.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(
+                    onClick = {
+                        dismissKeyboard()
+                        onBack()
+                    },
+                ) {
+                    Icon(
+                        imageVector = MorsebookIcons.Back,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                FindBooksSearchBar(
+                    query = query,
+                    onQueryChange = onQueryChange,
+                    onSearchAction = dismissKeyboard,
+                    onFocusChanged = { isSearchFocused = it },
+                    focusRequester = focusRequester,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 4.dp),
+                )
+            }
         },
     ) { insets ->
         Column(
@@ -135,17 +164,6 @@ internal fun FindBooksScreen(
                 .fillMaxSize()
                 .padding(horizontal = 20.dp),
         ) {
-            FindBooksSearchBar(
-                query = query,
-                onQueryChange = onQueryChange,
-                onSearchAction = dismissKeyboard,
-                onFocusChanged = { isSearchFocused = it },
-                focusRequester = focusRequester,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp, bottom = 8.dp),
-            )
-
             when {
                 query.isBlank() -> {
                     Text(
@@ -242,7 +260,7 @@ private fun FindBooksSearchBar(
         ),
         placeholder = {
             Text(
-                text = "Search by title or author",
+                text = FIND_BOOKS_SEARCH_PLACEHOLDER,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -291,8 +309,8 @@ private fun FindBooksSearchBar(
             .onFocusChanged { onFocusChanged(it.isFocused) }
             .testTag(FIND_BOOKS_SEARCH_FIELD_TEST_TAG)
             .semantics {
-                contentDescription = "Search by title or author"
-                text = AnnotatedString("Search by title or author")
+                contentDescription = FIND_BOOKS_SEARCH_PLACEHOLDER
+                text = AnnotatedString(FIND_BOOKS_SEARCH_PLACEHOLDER)
             },
     )
 }

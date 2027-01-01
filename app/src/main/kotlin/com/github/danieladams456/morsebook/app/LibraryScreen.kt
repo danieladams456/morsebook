@@ -2,6 +2,7 @@ package com.github.danieladams456.morsebook.app
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -20,12 +20,10 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +40,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -55,6 +54,7 @@ import com.github.danieladams456.morsebook.app.data.Book
 import com.github.danieladams456.morsebook.app.data.compareLibraryTitles
 import com.github.danieladams456.morsebook.app.playback.ChapterKey
 import com.github.danieladams456.morsebook.app.playback.HistoryStatus
+import com.github.danieladams456.morsebook.app.playback.Phase
 import com.github.danieladams456.morsebook.app.playback.PlaybackState
 import com.github.danieladams456.morsebook.app.playback.bookProgressFraction
 import com.github.danieladams456.morsebook.app.playback.bookProgressPercent
@@ -63,7 +63,9 @@ import com.github.danieladams456.morsebook.app.ui.CoverArtSize
 import com.github.danieladams456.morsebook.app.ui.CoverEdgeHighlightColor
 import com.github.danieladams456.morsebook.app.ui.MorsebookIcons
 import com.github.danieladams456.morsebook.app.ui.MorsebookLinearProgressBar
+import com.github.danieladams456.morsebook.app.ui.MorsebookPrimaryPillButton
 import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
+import com.github.danieladams456.morsebook.app.ui.PlaybackEqualizerIndicator
 import com.github.danieladams456.morsebook.app.ui.STARTED_MIN_VISUAL_PROGRESS
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -168,12 +170,16 @@ internal fun LibraryScreen(
     onOpenCatalog: (() -> Unit)?,
     onRepairBook: ((String) -> Unit)?,
     onDeleteBook: (suspend (String) -> Unit)?,
+    onResetProgress: ((String) -> Unit)? = null,
     bottomBarClearance: Dp = 0.dp,
     listState: LazyListState = rememberLazyListState(),
 ) {
     val entries = remember(books, unavailable, pending, playbackState.lastPlayed?.book) {
         orderedLibraryEntries(books, unavailable, pending, playbackState.lastPlayed?.book)
     }
+    var resetTargetId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleteTargetId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleteTargetTitle by rememberSaveable { mutableStateOf("") }
 
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { insets ->
         Column(
@@ -247,11 +253,25 @@ internal fun LibraryScreen(
                     items(entries, key = { it.stableKey }) { entry ->
                         when (entry) {
                             is LibraryListEntry.Installed -> {
+                                val installedBook = entry.book
+                                val canResetProgress = onResetProgress != null &&
+                                    bookHasProgressOrLastPlayed(installedBook, playbackState)
                                 InstalledBookCard(
-                                    book = entry.book,
+                                    book = installedBook,
                                     playbackState = playbackState,
-                                    isLastPlayed = playbackState.lastPlayed?.book == entry.book.id,
-                                    onClick = { onOpenBook(entry.book.id) },
+                                    isLastPlayed = playbackState.lastPlayed?.book == installedBook.id,
+                                    isPlaying = playbackState.phase == Phase.Playing &&
+                                        playbackState.activeChapter?.book == installedBook.id,
+                                    canResetProgress = canResetProgress,
+                                    canDelete = onDeleteBook != null,
+                                    onClick = { onOpenBook(installedBook.id) },
+                                    onRequestResetProgress = {
+                                        resetTargetId = installedBook.id
+                                    },
+                                    onRequestDeleteBook = {
+                                        deleteTargetId = installedBook.id
+                                        deleteTargetTitle = installedBook.title
+                                    },
                                 )
                             }
                             is LibraryListEntry.Unavailable -> {
@@ -274,6 +294,29 @@ internal fun LibraryScreen(
             }
         }
     }
+
+    val activeResetBook = resetTargetId?.let { id -> books.find { it.id == id } }
+    if (activeResetBook != null && onResetProgress != null) {
+        ResetBookProgressDialog(
+            bookTitle = activeResetBook.title,
+            onConfirm = {
+                resetTargetId = null
+                onResetProgress(activeResetBook.id)
+            },
+            onDismiss = { resetTargetId = null },
+        )
+    }
+
+    val activeDeleteId = deleteTargetId
+    if (activeDeleteId != null && onDeleteBook != null) {
+        val resolvedTitle = books.find { it.id == activeDeleteId }?.title ?: deleteTargetTitle
+        DeleteBookDialog(
+            bookId = activeDeleteId,
+            bookTitle = resolvedTitle,
+            onDeleteBook = onDeleteBook,
+            onDismiss = { deleteTargetId = null },
+        )
+    }
 }
 
 @Composable
@@ -281,8 +324,15 @@ private fun InstalledBookCard(
     book: Book,
     playbackState: PlaybackState,
     isLastPlayed: Boolean,
+    isPlaying: Boolean,
+    canResetProgress: Boolean,
+    canDelete: Boolean,
     onClick: () -> Unit,
+    onRequestResetProgress: () -> Unit,
+    onRequestDeleteBook: () -> Unit,
 ) {
+    var menuOpen by remember(book.id) { mutableStateOf(false) }
+    val hasMenu = canResetProgress || canDelete
     val progressKind = playbackState.bookProgressKind(book)
     val progressFraction = if (progressKind == BookProgressKind.Started) {
         playbackState.bookProgressFraction(book)
@@ -294,14 +344,21 @@ private fun InstalledBookCard(
     } else {
         0
     }
+    val cardShape = RoundedCornerShape(16.dp)
 
     Box(Modifier.fillMaxWidth().testTag("book-row-${book.id}")) {
         Surface(
-            onClick = onClick,
-            shape = RoundedCornerShape(16.dp),
+            shape = cardShape,
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             contentColor = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(cardShape)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = if (hasMenu) ({ menuOpen = true }) else null,
+                    onLongClickLabel = if (hasMenu) "Book options" else null,
+                ),
         ) {
             Row(
                 modifier = Modifier
@@ -332,10 +389,9 @@ private fun InstalledBookCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        if (isLastPlayed) {
-                            Icon(
-                                imageVector = MorsebookIcons.ActivePlayback,
-                                contentDescription = "Last played",
+                        if (isLastPlayed || isPlaying) {
+                            PlaybackEqualizerIndicator(
+                                isPlaying = isPlaying,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier
                                     .padding(top = 2.dp)
@@ -410,6 +466,26 @@ private fun InstalledBookCard(
                         )
                     }
                 }
+            }
+        }
+
+        if (hasMenu) {
+            DropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false },
+            ) {
+                BookActionMenuItems(
+                    canResetProgress = canResetProgress,
+                    canDelete = canDelete,
+                    onResetProgress = {
+                        menuOpen = false
+                        onRequestResetProgress()
+                    },
+                    onDeleteBook = {
+                        menuOpen = false
+                        onRequestDeleteBook()
+                    },
+                )
             }
         }
     }
@@ -609,21 +685,13 @@ private fun LibraryEmptyState(
             )
             if (onOpenCatalog != null) {
                 Spacer(Modifier.height(4.dp))
-                Button(
+                MorsebookPrimaryPillButton(
                     onClick = onOpenCatalog,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(LIBRARY_EMPTY_CTA_TEST_TAG),
+                    modifier = Modifier.testTag(LIBRARY_EMPTY_CTA_TEST_TAG),
                 ) {
                     Text(
                         text = "Find Books",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        modifier = Modifier.padding(horizontal = 12.dp),
                     )
                 }
             }

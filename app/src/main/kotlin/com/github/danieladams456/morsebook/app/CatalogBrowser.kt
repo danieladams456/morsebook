@@ -27,9 +27,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -211,9 +210,9 @@ private fun RepairLookupScreen(
 ) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        modifier = Modifier.semantics { paneTitle = "Repair book" },
         topBar = {
-            CatalogTopBar(
-                title = "Find Books",
+            BackOnlyTopBar(
                 backEnabled = backEnabled,
                 onBack = onBack,
             )
@@ -239,8 +238,7 @@ private fun RepairLookupScreen(
 }
 
 @Composable
-internal fun CatalogTopBar(
-    title: String,
+internal fun BackOnlyTopBar(
     backEnabled: Boolean,
     onBack: () -> Unit,
 ) {
@@ -258,16 +256,5 @@ internal fun CatalogTopBar(
                 tint = if (backEnabled) MaterialTheme.colorScheme.onSurface else MorsebookTheme.colors.mutedText,
             )
         }
-        Text(
-            text = title,
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .weight(1f)
-                .padding(start = 4.dp, end = 8.dp)
-                .semantics { heading() },
-        )
     }
 }

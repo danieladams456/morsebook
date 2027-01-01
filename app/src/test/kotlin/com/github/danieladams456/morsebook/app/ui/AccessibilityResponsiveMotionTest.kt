@@ -52,6 +52,7 @@ import com.github.danieladams456.morsebook.SynthesisOptions
 import com.github.danieladams456.morsebook.app.BACK_15_BUTTON_TEST_TAG
 import com.github.danieladams456.morsebook.app.BOOK_DETAILS_COMPACT_HEADER_TEST_TAG
 import com.github.danieladams456.morsebook.app.BOOK_DETAILS_CTA_TEST_TAG
+import com.github.danieladams456.morsebook.app.BOOK_DETAILS_SCREEN_TEST_TAG
 import com.github.danieladams456.morsebook.app.BOOK_HERO_ACTION_TEST_TAG
 import com.github.danieladams456.morsebook.app.BOOK_OVERFLOW_BUTTON_TEST_TAG
 import com.github.danieladams456.morsebook.app.BOOK_PROGRESS_PERCENT_TEST_TAG
@@ -62,7 +63,9 @@ import com.github.danieladams456.morsebook.app.CHAPTER_PASSAGE_TEST_TAG
 import com.github.danieladams456.morsebook.app.CHAPTER_PROGRESS_PERCENT_TEST_TAG
 import com.github.danieladams456.morsebook.app.COMPLETED_EMPTY_CARET_TEST_TAG
 import com.github.danieladams456.morsebook.app.FIND_BOOKS_CLEAR_BUTTON_TEST_TAG
+import com.github.danieladams456.morsebook.app.FIND_BOOKS_SCREEN_TEST_TAG
 import com.github.danieladams456.morsebook.app.FIND_BOOKS_SEARCH_FIELD_TEST_TAG
+import com.github.danieladams456.morsebook.app.FIND_BOOKS_SEARCH_PLACEHOLDER
 import com.github.danieladams456.morsebook.app.FindBooksScreen
 import com.github.danieladams456.morsebook.app.LIBRARY_EMPTY_CTA_TEST_TAG
 import com.github.danieladams456.morsebook.app.LibraryBrowser
@@ -75,6 +78,7 @@ import com.github.danieladams456.morsebook.app.MINI_PLAYER_TEST_TAG
 import com.github.danieladams456.morsebook.app.MainActivity
 import com.github.danieladams456.morsebook.app.MiniPlayer
 import com.github.danieladams456.morsebook.app.NOW_PLAYING_COVER_TEST_TAG
+import com.github.danieladams456.morsebook.app.NOW_PLAYING_OVERFLOW_BUTTON_TEST_TAG
 import com.github.danieladams456.morsebook.app.NOW_PLAYING_SCREEN_TEST_TAG
 import com.github.danieladams456.morsebook.app.NowPlayingScreen
 import com.github.danieladams456.morsebook.app.PLAYBACK_SETTINGS_TRIGGER_TEST_TAG
@@ -315,14 +319,14 @@ class AccessibilityResponsiveMotionTest {
         // Find Books -> Book Details also snaps immediately
         ui.mainClock.autoAdvance = true
         ui.onNodeWithContentDescription("Find Books").performClick()
-        ui.onNodeWithText("Search by title or author").performTextInput("alice")
+        ui.onNodeWithText(FIND_BOOKS_SEARCH_PLACEHOLDER).performTextInput("alice")
         ui.waitUntil(10_000) { ui.onAllNodesWithText("Alice").fetchSemanticsNodes().isNotEmpty() }
 
         ui.mainClock.autoAdvance = false
         ui.onNodeWithText("Alice").performClick()
         repeat(3) { ui.mainClock.advanceTimeByFrame() }
-        ui.onNodeWithText("Book Details").assertIsDisplayed()
-        ui.onNodeWithText("Find Books").assertDoesNotExist()
+        ui.onNodeWithTag(BOOK_DETAILS_SCREEN_TEST_TAG).assertIsDisplayed()
+        ui.onNodeWithTag(FIND_BOOKS_SCREEN_TEST_TAG).assertDoesNotExist()
         ui.mainClock.autoAdvance = true
     }
 
@@ -507,6 +511,7 @@ class AccessibilityResponsiveMotionTest {
             ui.waitForIdle()
 
             val backBtn = ui.onNodeWithContentDescription("Back").assertIsDisplayed()
+            val overflowBtn = ui.onNodeWithTag(NOW_PLAYING_OVERFLOW_BUTTON_TEST_TAG).assertIsDisplayed()
             val back15 = ui.onNodeWithTag(BACK_15_BUTTON_TEST_TAG).assertIsDisplayed()
             val playPause = ui.onNodeWithContentDescription("Pause").assertIsDisplayed()
             val settingsTrigger = ui.onNodeWithTag(PLAYBACK_SETTINGS_TRIGGER_TEST_TAG).assertIsDisplayed()
@@ -517,6 +522,8 @@ class AccessibilityResponsiveMotionTest {
             ui.onNodeWithTag(CHAPTER_PASSAGE_TEST_TAG).assertIsDisplayed()
 
             assertMinTouchTarget(backBtn, "Now Playing Back @ ${fontScale}x")
+            assertMinTouchTarget(overflowBtn, "Now Playing overflow @ ${fontScale}x")
+            assertWithinWidth(overflowBtn.fetchSemanticsNode().boundsInRoot, 400f, "Now Playing overflow @ ${fontScale}x")
             assertMinTouchTarget(back15, "Now Playing Back 15s @ ${fontScale}x")
             assertMinTouchTarget(playPause, "Now Playing Play/Pause @ ${fontScale}x")
             assertMinTouchTarget(settingsTrigger, "Playback settings trigger @ ${fontScale}x")

@@ -21,26 +21,24 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
@@ -64,12 +62,13 @@ import com.github.danieladams456.morsebook.app.ui.CoverArtSize
 import com.github.danieladams456.morsebook.app.ui.CoverBackdrop
 import com.github.danieladams456.morsebook.app.ui.MorsebookIcons
 import com.github.danieladams456.morsebook.app.ui.MorsebookLinearProgressBar
+import com.github.danieladams456.morsebook.app.ui.MorsebookPrimaryPillButton
+import com.github.danieladams456.morsebook.app.ui.MorsebookSecondaryPillButton
 import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
+import com.github.danieladams456.morsebook.app.ui.PlaybackEqualizerIndicator
 import com.github.danieladams456.morsebook.app.ui.STARTED_MIN_VISUAL_PROGRESS
 import com.github.danieladams456.morsebook.app.ui.rememberCoverArtBitmap
 import com.github.danieladams456.morsebook.app.ui.rememberCoverTint
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import morsebook.v1.Chapter
 
 internal const val BOOK_SCREEN_TEST_TAG = "book-screen"
@@ -180,9 +179,6 @@ internal fun BookScreen(
     var overflowOpen by remember { mutableStateOf(false) }
     var showResetConfirm by rememberSaveable(book.id) { mutableStateOf(false) }
     var showDeleteConfirm by rememberSaveable(book.id) { mutableStateOf(false) }
-    var deleteBusy by remember { mutableStateOf(false) }
-    var deleteFailed by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
 
     val heroIndex = if (playbackState.historyStatus == HistoryStatus.Unavailable) 1 else 0
     val stickyTitleAlpha by remember(listState, heroIndex) {
@@ -259,25 +255,18 @@ internal fun BookScreen(
                                 expanded = overflowOpen,
                                 onDismissRequest = { overflowOpen = false },
                             ) {
-                                if (canResetProgress) {
-                                    DropdownMenuItem(
-                                        text = { Text("Reset progress") },
-                                        onClick = {
-                                            overflowOpen = false
-                                            showResetConfirm = true
-                                        },
-                                    )
-                                }
-                                if (onDeleteBook != null) {
-                                    DropdownMenuItem(
-                                        text = { Text("Delete book") },
-                                        onClick = {
-                                            overflowOpen = false
-                                            deleteFailed = false
-                                            showDeleteConfirm = true
-                                        },
-                                    )
-                                }
+                                BookActionMenuItems(
+                                    canResetProgress = canResetProgress,
+                                    canDelete = onDeleteBook != null,
+                                    onResetProgress = {
+                                        overflowOpen = false
+                                        showResetConfirm = true
+                                    },
+                                    onDeleteBook = {
+                                        overflowOpen = false
+                                        showDeleteConfirm = true
+                                    },
+                                )
                             }
                         }
                     }
@@ -348,6 +337,7 @@ internal fun BookScreen(
                         val isRead = key in playbackState.readChapters
                         val isPartial = !isRead && key in playbackState.bookmarks
                         val isLastPlayed = playbackState.lastPlayed == key
+                        val isPlaying = playbackState.phase == Phase.Playing && playbackState.activeChapter == key
                         val progress = if (isPartial) {
                             playbackState.chapterProgressFraction(key, chapter.textLengthUtf16)
                         } else {
@@ -356,10 +346,13 @@ internal fun BookScreen(
                         ChapterRow(
                             chapter = chapter,
                             isLastPlayed = isLastPlayed,
+                            isPlaying = isPlaying,
                             isRead = isRead,
+                            isPartial = isPartial,
                             partialProgress = progress,
                             onClick = { onOpenChapter(key) },
-                            onToggleRead = { onSetChapterRead(key, !isRead) },
+                            onMarkRead = { onSetChapterRead(key, true) },
+                            onMarkUnread = { onSetChapterRead(key, false) },
                         )
                     }
                 }
@@ -368,62 +361,22 @@ internal fun BookScreen(
     }
 
     if (showResetConfirm && onResetProgress != null) {
-        AlertDialog(
-            onDismissRequest = { showResetConfirm = false },
-            title = { Text("Reset reading progress?") },
-            text = {
-                Text("This clears all bookmarks and read status for ${book.title}.")
+        ResetBookProgressDialog(
+            bookTitle = book.title,
+            onConfirm = {
+                showResetConfirm = false
+                onResetProgress()
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showResetConfirm = false
-                        onResetProgress()
-                    },
-                ) { Text("Reset") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showResetConfirm = false }) { Text("Cancel") }
-            },
+            onDismiss = { showResetConfirm = false },
         )
     }
 
     if (showDeleteConfirm && onDeleteBook != null) {
-        AlertDialog(
-            onDismissRequest = { if (!deleteBusy) showDeleteConfirm = false },
-            title = { Text("Delete ${book.title}?") },
-            text = {
-                Text(
-                    if (deleteFailed) {
-                        "Couldn’t delete this book. Try again."
-                    } else {
-                        "This removes the book and its reading progress from this device."
-                    },
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !deleteBusy,
-                    onClick = {
-                        deleteBusy = true
-                        scope.launch {
-                            try {
-                                onDeleteBook(book.id)
-                                showDeleteConfirm = false
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Exception) {
-                                deleteFailed = true
-                            } finally {
-                                deleteBusy = false
-                            }
-                        }
-                    },
-                ) { Text("Delete") }
-            },
-            dismissButton = {
-                TextButton(enabled = !deleteBusy, onClick = { showDeleteConfirm = false }) { Text("Cancel") }
-            },
+        DeleteBookDialog(
+            bookId = book.id,
+            bookTitle = book.title,
+            onDeleteBook = onDeleteBook,
+            onDismiss = { showDeleteConfirm = false },
         )
     }
 }
@@ -448,6 +401,7 @@ private fun BookHeroHeader(
                 book = book.metadata,
                 bitmap = coverBitmap,
                 size = BOOK_COMPACT_HERO_COVER_SIZE,
+                crossfadeUpgrade = true,
                 modifier = Modifier.testTag(BOOK_HERO_COVER_TEST_TAG),
             )
             Column(modifier = Modifier.weight(1f)) {
@@ -482,11 +436,11 @@ private fun BookHeroHeader(
                     )
                 }
                 if (action != null) {
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(10.dp))
                     BookHeroActionButton(
                         action = action,
+                        compact = true,
                         onClick = { onAction(action) },
-                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
                     )
                 }
             }
@@ -502,6 +456,7 @@ private fun BookHeroHeader(
             book = book.metadata,
             bitmap = coverBitmap,
             size = BOOK_HERO_COVER_SIZE,
+            crossfadeUpgrade = true,
             modifier = Modifier.testTag(BOOK_HERO_COVER_TEST_TAG),
         )
         Spacer(Modifier.height(14.dp))
@@ -540,9 +495,10 @@ private fun BookHeroHeader(
             )
         }
         if (action != null) {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(14.dp))
             BookHeroActionButton(
                 action = action,
+                compact = false,
                 onClick = { onAction(action) },
             )
         }
@@ -552,62 +508,76 @@ private fun BookHeroHeader(
 @Composable
 private fun BookHeroActionButton(
     action: BookHeroAction,
+    compact: Boolean,
     onClick: () -> Unit,
-    contentPadding: PaddingValues = androidx.compose.material3.ButtonDefaults.TextButtonContentPadding,
 ) {
-    TextButton(
-        onClick = onClick,
-        contentPadding = contentPadding,
-        modifier = Modifier.testTag(BOOK_HERO_ACTION_TEST_TAG),
-    ) {
-        when (action) {
-            is BookHeroAction.NowPlaying -> {
+    when (action) {
+        is BookHeroAction.NowPlaying -> {
+            MorsebookPrimaryPillButton(
+                onClick = onClick,
+                compact = compact,
+                modifier = Modifier.testTag(BOOK_HERO_ACTION_TEST_TAG),
+            ) {
                 Icon(
                     imageVector = MorsebookIcons.ActivePlayback,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = LocalContentColor.current,
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.size(8.dp))
                 Text(
                     text = "Now Playing",
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.primary,
                 )
             }
-            is BookHeroAction.StartListening -> {
+        }
+        is BookHeroAction.StartListening -> {
+            MorsebookPrimaryPillButton(
+                onClick = onClick,
+                compact = compact,
+                modifier = Modifier.testTag(BOOK_HERO_ACTION_TEST_TAG),
+            ) {
                 Icon(
                     imageVector = MorsebookIcons.Play,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = LocalContentColor.current,
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.size(6.dp))
                 Text(
                     text = "Start listening",
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.primary,
                 )
             }
-            is BookHeroAction.Continue -> {
+        }
+        is BookHeroAction.Continue -> {
+            MorsebookPrimaryPillButton(
+                onClick = onClick,
+                compact = compact,
+                modifier = Modifier.testTag(BOOK_HERO_ACTION_TEST_TAG),
+            ) {
                 Icon(
                     imageVector = MorsebookIcons.Play,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = LocalContentColor.current,
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.size(6.dp))
                 Text(
                     text = "Continue",
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.primary,
                 )
             }
-            BookHeroAction.ResetProgress -> {
+        }
+        BookHeroAction.ResetProgress -> {
+            MorsebookSecondaryPillButton(
+                onClick = onClick,
+                compact = compact,
+                modifier = Modifier.testTag(BOOK_HERO_ACTION_TEST_TAG),
+            ) {
                 Text(
                     text = "Reset progress",
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -618,10 +588,13 @@ private fun BookHeroActionButton(
 private fun ChapterRow(
     chapter: Chapter,
     isLastPlayed: Boolean,
+    isPlaying: Boolean,
     isRead: Boolean,
+    isPartial: Boolean,
     partialProgress: Float?,
     onClick: () -> Unit,
-    onToggleRead: () -> Unit,
+    onMarkRead: () -> Unit,
+    onMarkUnread: () -> Unit,
 ) {
     var menuOpen by remember(chapter.id) { mutableStateOf(false) }
     val containerColor = if (isLastPlayed) {
@@ -634,6 +607,7 @@ private fun ChapterRow(
         isRead -> MorsebookTheme.colors.mutedText
         else -> MaterialTheme.colorScheme.onSurface
     }
+    val rowShape = RoundedCornerShape(14.dp)
 
     Box(
         modifier = Modifier
@@ -642,12 +616,13 @@ private fun ChapterRow(
             .testTag("chapter-row-${chapter.id}"),
     ) {
         Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = rowShape,
             color = containerColor,
             contentColor = titleColor,
             modifier = Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 48.dp)
+                .clip(rowShape)
                 .combinedClickable(
                     onClick = onClick,
                     onLongClick = { menuOpen = true },
@@ -679,10 +654,9 @@ private fun ChapterRow(
                             modifier = Modifier.size(18.dp),
                         )
                     }
-                    if (isLastPlayed) {
-                        Icon(
-                            imageVector = MorsebookIcons.ActivePlayback,
-                            contentDescription = "Last played",
+                    if (isLastPlayed || isPlaying) {
+                        PlaybackEqualizerIndicator(
+                            isPlaying = isPlaying,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp),
                         )
@@ -705,11 +679,16 @@ private fun ChapterRow(
             expanded = menuOpen,
             onDismissRequest = { menuOpen = false },
         ) {
-            DropdownMenuItem(
-                text = { Text(if (isRead) "Mark as unread" else "Mark as read") },
-                onClick = {
+            ChapterActionMenuItems(
+                isRead = isRead,
+                isPartial = isPartial,
+                onMarkRead = {
                     menuOpen = false
-                    onToggleRead()
+                    onMarkRead()
+                },
+                onMarkUnread = {
+                    menuOpen = false
+                    onMarkUnread()
                 },
             )
         }

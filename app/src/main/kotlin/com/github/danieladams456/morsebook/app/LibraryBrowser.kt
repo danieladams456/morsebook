@@ -253,6 +253,7 @@ internal fun LibraryBrowser(
                             onOpenCatalog = if (catalogFactory != null) ({ pushIfTop(Route.Library, Route.Catalog()) }) else null,
                             onRepairBook = if (catalogFactory != null) ({ id -> pushIfTop(Route.Library, Route.Catalog(repairId = id)) }) else null,
                             onDeleteBook = deleteBook,
+                            onResetProgress = { id -> playback.resetBookProgress(id) },
                             bottomBarClearance = miniPlayerClearance,
                             listState = libraryScroll,
                         )

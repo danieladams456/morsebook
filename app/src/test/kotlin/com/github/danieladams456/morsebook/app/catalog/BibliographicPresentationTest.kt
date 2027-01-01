@@ -6,6 +6,7 @@ import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import com.github.danieladams456.morsebook.app.FIND_BOOKS_SEARCH_PLACEHOLDER
 import com.github.danieladams456.morsebook.app.LibraryBrowser
 import com.github.danieladams456.morsebook.app.data.Book
 import com.github.danieladams456.morsebook.app.playback.MorseApplication
@@ -59,7 +60,7 @@ class BibliographicPresentationTest {
         }
         ui.waitUntil(10000) { ui.onAllNodesWithText("Library").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithContentDescription("Find Books").performClick()
-        ui.onNodeWithText("Search by title or author").performTextInput("essays madison")
+        ui.onNodeWithText(FIND_BOOKS_SEARCH_PLACEHOLDER).performTextInput("essays madison")
         ui.waitUntil(10000) { ui.onAllNodesWithText("The Federalist Papers").fetchSemanticsNodes().isNotEmpty() }
         // Find Books condenses 3+ authors.
         ui.onNodeWithText("Alexander Hamilton, John Jay & 1 other").assertIsDisplayed()

@@ -1,19 +1,30 @@
 package com.github.danieladams456.morsebook.app.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import com.github.danieladams456.morsebook.app.LIBRARY_BOOK_COMPLETED_PREFIX
 import com.github.danieladams456.morsebook.app.LIBRARY_BOOK_PROGRESS_BAR_PREFIX
 import com.github.danieladams456.morsebook.app.LIBRARY_EMPTY_CTA_TEST_TAG
@@ -28,8 +39,10 @@ import com.github.danieladams456.morsebook.app.data.titleSortKey
 import com.github.danieladams456.morsebook.app.orderedLibraryEntries
 import com.github.danieladams456.morsebook.app.playback.ChapterKey
 import com.github.danieladams456.morsebook.app.playback.HistoryStatus
+import com.github.danieladams456.morsebook.app.playback.Phase
 import com.github.danieladams456.morsebook.app.playback.PlaybackState
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import morsebook.v1.Book as Metadata
 import org.junit.Rule
@@ -231,9 +244,123 @@ class LibraryScreenTest {
         ui.onNodeWithText("Reading history unavailable").assertIsDisplayed()
         ui.onNodeWithTag(LIBRARY_EMPTY_STATE_TEST_TAG).assertIsDisplayed()
         ui.onNodeWithText("Your library is empty").assertIsDisplayed()
-        ui.onNodeWithTag(LIBRARY_EMPTY_CTA_TEST_TAG).assertIsDisplayed().performClick()
+        ui.onNodeWithTag(LIBRARY_EMPTY_CTA_TEST_TAG)
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(MORSEBOOK_PILL_MIN_WIDTH)
+            .assertHeightIsAtLeast(MORSEBOOK_PILL_MIN_HEIGHT)
+            .performClick()
         ui.onNodeWithContentDescription("Find Books").assertIsDisplayed().performClick()
         assertEquals(2, catalogOpened)
+    }
+
+    @Test fun longPressOnInstalledBookMirrorsBookResetProgressAndDeleteConfirmations() {
+        val unread = book("unread", "The Odyssey", listOf("Homer"))
+        val started = book("started", "Riders of the Purple Sage", listOf("Zane Grey"))
+        val startedKey = ChapterKey("started", "01")
+        val opened = mutableListOf<String>()
+        val resets = mutableListOf<String>()
+        val deleted = mutableListOf<String>()
+
+        ui.setContent {
+            MorsebookTheme {
+                LibraryScreen(
+                    books = listOf(unread, started),
+                    unavailable = emptyMap(),
+                    pending = emptyMap(),
+                    playbackState = PlaybackState(
+                        lastPlayed = startedKey,
+                        bookmarks = mapOf(startedKey to 250),
+                    ),
+                    onOpenBook = { opened += it },
+                    onOpenCatalog = {},
+                    onRepairBook = {},
+                    onDeleteBook = { deleted += it },
+                    onResetProgress = { resets += it },
+                )
+            }
+        }
+
+        // Unread book long-press exposes Delete book only (no Reset progress) and doesn't open the book.
+        ui.onNodeWithText("The Odyssey").performTouchInput { longClick() }
+        ui.onNodeWithText("Reset progress").assertDoesNotExist()
+        ui.onNodeWithText("Delete book").assertIsDisplayed().performClick()
+        ui.onNodeWithText("Delete The Odyssey?").assertIsDisplayed()
+        ui.onNodeWithText("Cancel").performClick()
+        assertTrue(deleted.isEmpty())
+        assertTrue(opened.isEmpty())
+
+        // Started book long-press exposes Reset progress + Delete book with confirmations.
+        ui.onNodeWithText("Riders of the Purple Sage").performTouchInput { longClick() }
+        ui.onNodeWithText("Reset progress").assertIsDisplayed().performClick()
+        ui.onNodeWithText("Reset reading progress?").assertIsDisplayed()
+        ui.onNodeWithText("Reset").performClick()
+        assertEquals(listOf("started"), resets)
+
+        ui.onNodeWithText("Riders of the Purple Sage").performTouchInput { longClick() }
+        ui.onNodeWithText("Delete book").assertIsDisplayed().performClick()
+        ui.onNodeWithText("Delete Riders of the Purple Sage?").assertIsDisplayed()
+        ui.onNodeWithText("Delete").performClick()
+        assertEquals(listOf("started"), deleted)
+        assertTrue(opened.isEmpty())
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w400dp-h840dp-xxhdpi")
+    fun equalizerAnimatesOnlyWhileActivelyPlayingAndRespectsReducedMotion() {
+        val active = book("active", "Riders of the Purple Sage", listOf("Zane Grey"))
+        val key = ChapterKey("active", "01")
+        var state by mutableStateOf(PlaybackState(activeChapter = key, lastPlayed = key, phase = Phase.Playing))
+        var reducedMotion by mutableStateOf(false)
+
+        // Disable autoAdvance before mounting so Compose's test InfiniteAnimationPolicy allows
+        // rememberInfiniteTransition to run under manual test-clock control.
+        ui.mainClock.autoAdvance = false
+        ui.setContent {
+            MorsebookTheme(reducedMotion = reducedMotion) {
+                LibraryScreen(
+                    books = listOf(active),
+                    unavailable = emptyMap(),
+                    pending = emptyMap(),
+                    playbackState = state,
+                    onOpenBook = {},
+                    onOpenCatalog = {},
+                    onRepairBook = {},
+                    onDeleteBook = {},
+                )
+            }
+        }
+        repeat(2) { ui.mainClock.advanceTimeByFrame() }
+
+        val eq = ui.onNodeWithContentDescription("Last played", useUnmergedTree = true)
+        eq.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Playing"))
+
+        // While actively playing under normal motion, equalizer bar heights animate over time.
+        val playingT0 = eq.captureToImage().asAndroidBitmap()
+        ui.mainClock.advanceTimeBy(460L)
+        val playingT1 = eq.captureToImage().asAndroidBitmap()
+        assertFalse(playingT0.sameAs(playingT1), "Expected equalizer bars to animate while playing")
+
+        // Under reduced motion, equalizer remains static even while playing.
+        Snapshot.withMutableSnapshot { reducedMotion = true }
+        repeat(2) { ui.mainClock.advanceTimeByFrame() }
+        val reducedT0 = eq.captureToImage().asAndroidBitmap()
+        ui.mainClock.advanceTimeBy(460L)
+        val reducedT1 = eq.captureToImage().asAndroidBitmap()
+        assertTrue(reducedT0.sameAs(reducedT1), "Expected equalizer bars to stay static under reduced motion")
+
+        // When paused (lastPlayed), equalizer stays static even under normal motion.
+        Snapshot.withMutableSnapshot {
+            reducedMotion = false
+            state = PlaybackState(activeChapter = null, lastPlayed = key, phase = Phase.Paused)
+        }
+        repeat(2) { ui.mainClock.advanceTimeByFrame() }
+        eq.assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+        val pausedT0 = eq.captureToImage().asAndroidBitmap()
+        ui.mainClock.advanceTimeBy(460L)
+        val pausedT1 = eq.captureToImage().asAndroidBitmap()
+        assertTrue(pausedT0.sameAs(pausedT1), "Expected equalizer bars to stay static while paused")
+        ui.mainClock.autoAdvance = true
     }
 
     @Test fun unavailableBookDialogResetsDeleteErrorWhenReopened() {

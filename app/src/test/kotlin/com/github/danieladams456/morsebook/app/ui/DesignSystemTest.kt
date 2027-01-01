@@ -27,6 +27,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import com.github.danieladams456.morsebook.app.FIND_BOOKS_SCREEN_TEST_TAG
 import com.github.danieladams456.morsebook.app.MainActivity
 import com.github.danieladams456.morsebook.app.NOW_PLAYING_SCREEN_TEST_TAG
 import com.github.danieladams456.morsebook.app.R
@@ -188,7 +189,8 @@ class DesignSystemTest {
         }
 
         ui.onNodeWithContentDescription("Find Books").assertIsDisplayed().performClick()
-        ui.onNodeWithText("Find Books").assertIsDisplayed()
+        ui.onNodeWithTag(FIND_BOOKS_SCREEN_TEST_TAG).assertIsDisplayed()
+        ui.onNodeWithText("Find Books").assertDoesNotExist()
         ui.onNodeWithContentDescription("Back").assertIsDisplayed().performClick()
         ui.onNodeWithText("Library").assertIsDisplayed()
 

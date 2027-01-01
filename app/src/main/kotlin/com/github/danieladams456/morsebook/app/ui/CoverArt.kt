@@ -1,6 +1,9 @@
 package com.github.danieladams456.morsebook.app.ui
 
 import android.graphics.Bitmap
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -26,6 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -37,6 +41,7 @@ import morsebook.v1.Book as Metadata
 
 internal const val COVER_THUMBNAIL_TEST_TAG = "cover-thumbnail"
 internal const val COVER_FALLBACK_TEST_TAG = "cover-fallback"
+internal const val COVER_ART_UPGRADE_CROSSFADE_MS = COVER_BACKDROP_CROSSFADE_MS
 
 /** Whisper-thin 1px translucent edge highlight (`rgba(255, 255, 255, 0.09)`). */
 internal val CoverEdgeHighlightColor = Color(0x17FFFFFF)
@@ -89,6 +94,7 @@ internal fun BookCoverArt(
     size: CoverArtSize = CoverArtSize.Thumbnail,
     contentDescription: String? = null,
     fallback: CoverFallbackSlot? = null,
+    crossfadeUpgrade: Boolean = false,
 ) = BookCoverArt(
     book = book.metadata,
     bitmap = rememberCoverArtBitmap(book.metadata, book.coverFile, book, size),
@@ -96,6 +102,7 @@ internal fun BookCoverArt(
     size = size,
     contentDescription = contentDescription,
     fallback = fallback,
+    crossfadeUpgrade = crossfadeUpgrade,
 )
 
 /** Cache-backed 2:3 cover component resolving installed, Layer 1 cached, and embedded artwork off-thread. */
@@ -108,6 +115,7 @@ internal fun BookCoverArt(
     size: CoverArtSize = CoverArtSize.Thumbnail,
     contentDescription: String? = null,
     fallback: CoverFallbackSlot? = null,
+    crossfadeUpgrade: Boolean = false,
 ) = BookCoverArt(
     book = book,
     bitmap = rememberCoverArtBitmap(book, coverFile, installed, size),
@@ -115,11 +123,21 @@ internal fun BookCoverArt(
     size = size,
     contentDescription = contentDescription,
     fallback = fallback,
+    crossfadeUpgrade = crossfadeUpgrade,
 )
+
+private sealed interface CoverLayer {
+    data object Fallback : CoverLayer
+    data class Art(val bitmap: Bitmap) : CoverLayer
+}
 
 /**
  * Pure stateless 2:3 cover renderer: clean full-bleed real art (no overlay/sheen), subtle drop
  * shadow, 1px translucent edge highlight, and pluggable fallback slot when [bitmap] is `null`.
+ *
+ * When [crossfadeUpgrade] is true and reduced motion is off, upgrading an already-rendered cover
+ * for the same book (fallback or low-res thumbnail → full-resolution art) crossfades over
+ * [COVER_ART_UPGRADE_CROSSFADE_MS] while keeping cached initial renders instantaneous.
  */
 @Composable
 internal fun BookCoverArt(
@@ -129,9 +147,49 @@ internal fun BookCoverArt(
     size: CoverArtSize = CoverArtSize.Thumbnail,
     contentDescription: String? = null,
     fallback: CoverFallbackSlot? = null,
+    crossfadeUpgrade: Boolean = false,
 ) {
     val displayBitmap = bitmap?.takeUnless { it.isRecycled || it.width <= 0 || it.height <= 0 }
+    val currentLayer: CoverLayer = if (displayBitmap != null) CoverLayer.Art(displayBitmap) else CoverLayer.Fallback
+    val reducedMotion = LocalReducedMotion.current
+    val animateUpgrade = crossfadeUpgrade && !reducedMotion
+
+    var settledLayer by remember(book.id) { mutableStateOf(currentLayer) }
+    var activeTransition by remember(book.id) { mutableStateOf<Pair<CoverLayer, CoverLayer>?>(null) }
+    val incomingAlpha = remember(book.id) { Animatable(1f) }
+
+    LaunchedEffect(book.id, currentLayer, animateUpgrade) {
+        if (!animateUpgrade || currentLayer !is CoverLayer.Art) {
+            settledLayer = currentLayer
+            activeTransition = null
+            incomingAlpha.snapTo(1f)
+            return@LaunchedEffect
+        }
+        if (currentLayer == settledLayer) return@LaunchedEffect
+        val from = settledLayer
+        activeTransition = from to currentLayer
+        incomingAlpha.snapTo(0f)
+        incomingAlpha.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+                durationMillis = COVER_ART_UPGRADE_CROSSFADE_MS,
+                easing = FastOutSlowInEasing,
+            ),
+        )
+        settledLayer = currentLayer
+        activeTransition = null
+    }
+
     val shape = RoundedCornerShape(size.cornerRadius)
+    val fallbackSlot = fallback ?: LocalCoverFallback.current
+    val runningTransition = if (animateUpgrade) {
+        activeTransition?.takeIf { it.second == currentLayer }
+    } else {
+        null
+    }
+    val pendingUpgrade = animateUpgrade && runningTransition == null &&
+        currentLayer is CoverLayer.Art && currentLayer != settledLayer
+
     Box(
         modifier = modifier
             .size(size.width, size.height)
@@ -154,20 +212,91 @@ internal fun BookCoverArt(
                 }
             },
     ) {
-        if (displayBitmap != null) {
-            val imageBitmap = remember(displayBitmap) { displayBitmap.asImageBitmap() }
-            Image(
-                bitmap = imageBitmap,
-                contentDescription = contentDescription,
-                contentScale = ContentScale.Crop,
-                filterQuality = FilterQuality.Medium,
-                modifier = Modifier.fillMaxSize().testTag(COVER_THUMBNAIL_TEST_TAG),
-            )
-        } else {
-            val fallbackSlot = fallback ?: LocalCoverFallback.current
-            Box(Modifier.fillMaxSize().testTag(COVER_FALLBACK_TEST_TAG)) {
-                fallbackSlot(book, size, Modifier.fillMaxSize())
+        when {
+            runningTransition != null -> {
+                CoverLayerContent(
+                    layer = runningTransition.first,
+                    book = book,
+                    size = size,
+                    contentDescription = null,
+                    fallbackSlot = fallbackSlot,
+                    includeTestTag = false,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                CoverLayerContent(
+                    layer = runningTransition.second,
+                    book = book,
+                    size = size,
+                    contentDescription = contentDescription,
+                    fallbackSlot = fallbackSlot,
+                    includeTestTag = true,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = incomingAlpha.value },
+                )
             }
+            pendingUpgrade -> {
+                CoverLayerContent(
+                    layer = settledLayer,
+                    book = book,
+                    size = size,
+                    contentDescription = null,
+                    fallbackSlot = fallbackSlot,
+                    includeTestTag = false,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                CoverLayerContent(
+                    layer = currentLayer,
+                    book = book,
+                    size = size,
+                    contentDescription = contentDescription,
+                    fallbackSlot = fallbackSlot,
+                    includeTestTag = true,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = 0f },
+                )
+            }
+            else -> {
+                CoverLayerContent(
+                    layer = currentLayer,
+                    book = book,
+                    size = size,
+                    contentDescription = contentDescription,
+                    fallbackSlot = fallbackSlot,
+                    includeTestTag = true,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoverLayerContent(
+    layer: CoverLayer,
+    book: Metadata,
+    size: CoverArtSize,
+    contentDescription: String?,
+    fallbackSlot: CoverFallbackSlot,
+    includeTestTag: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val validBitmap = (layer as? CoverLayer.Art)?.bitmap?.takeUnless {
+        it.isRecycled || it.width <= 0 || it.height <= 0
+    }
+    if (validBitmap != null) {
+        val imageBitmap = remember(validBitmap) { validBitmap.asImageBitmap() }
+        Image(
+            bitmap = imageBitmap,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            filterQuality = FilterQuality.Medium,
+            modifier = if (includeTestTag) modifier.testTag(COVER_THUMBNAIL_TEST_TAG) else modifier,
+        )
+    } else {
+        Box(if (includeTestTag) modifier.testTag(COVER_FALLBACK_TEST_TAG) else modifier) {
+            fallbackSlot(book, size, Modifier.fillMaxSize())
         }
     }
 }

@@ -10,6 +10,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -224,6 +228,87 @@ class CoverArtTest {
         assertEquals(1, decodes.get())
         assertEquals(0, resolverCalls.get())
         assertEquals(missing to CoverArtSize.Compact, localCaptured.get())
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(qualifiers = "w400dp-h800dp-xxhdpi")
+    fun crossfadeUpgradeBlendsThumbAndFallbackToFullResAndSnapsWhenDisabledOrReducedMotion() {
+        val blue = AndroidColor.rgb(20, 60, 200)
+        val red = AndroidColor.rgb(220, 30, 30)
+        val green = AndroidColor.rgb(20, 180, 60)
+        val blueBmp = solid(80, 120, blue)
+        val redBmp = solid(300, 450, red)
+        val greenBmp = solid(300, 450, green)
+        val book = meta("se-fade", SourceType.STANDARD_EBOOKS, "a/b")
+
+        var bmp by mutableStateOf<Bitmap?>(blueBmp)
+        var crossfade by mutableStateOf(true)
+        var reduced by mutableStateOf(false)
+
+        ui.setContent {
+            MorsebookTheme(reducedMotion = reduced) {
+                BookCoverArt(
+                    book = book,
+                    bitmap = bmp,
+                    size = CoverArtSize.Hero,
+                    crossfadeUpgrade = crossfade,
+                    modifier = Modifier.testTag("cover-fade"),
+                )
+            }
+        }
+
+        fun centerColor(): Color = ui.onNodeWithTag("cover-fade").captureToImage().toPixelMap()
+            .let { it[it.width / 2, it.height / 2] }
+
+        // Initial cached bitmap renders immediately at full alpha (pure blue, no fade-in).
+        assertColorClose(Color(blue), centerColor(), "initial blue cover")
+
+        // Upgrade blue thumbnail -> red full-res blends smoothly mid-transition and settles to pure red.
+        ui.mainClock.autoAdvance = false
+        Snapshot.withMutableSnapshot { bmp = redBmp }
+        ui.mainClock.advanceTimeBy(COVER_ART_UPGRADE_CROSSFADE_MS / 2L)
+        val mid = centerColor()
+        assertTrue(mid.red > 0.25f && mid.blue > 0.15f, "Expected blended mid-crossfade color, got $mid")
+        ui.onNodeWithTag(COVER_THUMBNAIL_TEST_TAG, true).assertIsDisplayed()
+
+        ui.mainClock.advanceTimeBy(COVER_ART_UPGRADE_CROSSFADE_MS.toLong())
+        assertColorClose(Color(red), centerColor(), "settled red cover")
+
+        // Upgrade from procedural fallback (null) -> green full-res also crossfades and unmounts fallback after settling.
+        ui.mainClock.autoAdvance = true
+        ui.runOnIdle { bmp = null }
+        ui.waitForIdle()
+        ui.onNodeWithTag(COVER_FALLBACK_TEST_TAG, true).assertIsDisplayed()
+
+        ui.mainClock.autoAdvance = false
+        Snapshot.withMutableSnapshot { bmp = greenBmp }
+        ui.mainClock.advanceTimeBy(COVER_ART_UPGRADE_CROSSFADE_MS / 2L)
+        val midFromFallback = centerColor()
+        assertTrue(midFromFallback.green > 0.15f && midFromFallback.green < Color(green).green - 0.05f, "Expected mid-fade from fallback, got $midFromFallback")
+        ui.mainClock.advanceTimeBy(COVER_ART_UPGRADE_CROSSFADE_MS.toLong())
+        assertColorClose(Color(green), centerColor(), "settled green cover")
+        ui.onNodeWithTag(COVER_FALLBACK_TEST_TAG, true).assertDoesNotExist()
+
+        // Under reduced motion, upgrade snaps immediately without blending.
+        ui.mainClock.autoAdvance = true
+        ui.runOnIdle { reduced = true }
+        ui.waitForIdle()
+        ui.mainClock.autoAdvance = false
+        Snapshot.withMutableSnapshot { bmp = redBmp }
+        repeat(2) { ui.mainClock.advanceTimeByFrame() }
+        assertColorClose(Color(red), centerColor(), "reduced-motion instant snap")
+
+        // With crossfadeUpgrade = false (list thumbnails), upgrade snaps immediately even under normal motion.
+        ui.mainClock.autoAdvance = true
+        ui.runOnIdle {
+            reduced = false
+            crossfade = false
+        }
+        ui.waitForIdle()
+        ui.mainClock.autoAdvance = false
+        Snapshot.withMutableSnapshot { bmp = blueBmp }
+        repeat(2) { ui.mainClock.advanceTimeByFrame() }
+        assertColorClose(Color(blue), centerColor(), "non-crossfade instant snap")
+        ui.mainClock.autoAdvance = true
     }
 
     private fun assertColorClose(expected: Color, actual: Color, msg: String) {
