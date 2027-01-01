@@ -48,15 +48,16 @@ def checks(c, offline=False):
 
 @task
 def screenshots(c, offline=False):
-    """Verify Compose screenshots independently (paused from host/CI until #104)."""
+    """Verify Compose screenshots independently."""
     gradle(c, ":app:testDebugScreenshotTestDefaultTestSuite", offline)
 
 
 @task
 def host(c, offline=False):
-    """Run all active host checks without a device. Use --offline with warm caches."""
+    """Run all host checks without a device. Use --offline with warm caches."""
     fixtures(c, offline)
     checks(c, offline)
+    screenshots(c, offline)
 
 
 def output(c, command):

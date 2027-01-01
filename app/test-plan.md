@@ -79,12 +79,10 @@ Use Compose Testing APIs with Robolectric and a ComponentActivity in `app/src/te
 
 Landscape (`610×400`, `610×500`, `900×400`, `900×500`) and large-tablet (`900×1000`) screenshot specs are permanently dropped because UI 2.0 (`#104`) locks this release to portrait-only; only introduce landscape/tablet previews if a future milestone supports them. The `DesignSystem` screenshot test is also permanently dropped because `DesignSystemTest.kt` already asserts color tokens, WCAG ≥ 4.5:1 contrast ratios, serif/sans typography + `tnum`, 24 dp icon viewports/paths, dark system bars, and adaptive launcher icon rendering in fast JVM tests.
 
-Committed screenshot baselines under `app/src/screenshotTestDefaultDebug/reference/` and the PR CI / `invoke host` screenshot verification gate are **temporarily paused during UI 2.0 redesign churn (`#93`–`#103`)** so intermediate visual revisions do not accumulate dead binary PNG history in Git. During `#93`–`#103`, verify UI changes with Robolectric Compose behavior tests (using `DeviceConfigurationOverride` for viewport and font-scale checks) plus local visual inspection. The AGP `screenshotTests` configuration in `app/build.gradle.kts` and standalone `invoke screenshots` task (`:app:testDebugScreenshotTestDefaultTestSuite`) remain in place for `#104`.
-
-When re-enabling committed baselines once in `#104`:
-- Use 3–4 portrait phone viewports (e.g., compact phone, standard phone, compact-height for Book Details’ horizontal fallback, and large font scale `1.5×`/`2.0×`) with an explicit lower density (`device = "spec:width=...dp,height=...dp,dpi=240"`), cutting pixel count ~3.1× versus default 420 dpi while preserving exact `dp`/`sp` layout.
-- Apply the multi-viewport portrait annotation only to 1 canonical state per screen; test state/component variations (`#93`, `#94`, `#95`, `#97`, `#99`, `#100`, `#101`) at a single tight viewport.
-- Use clean, deterministic, low-entropy synthetic cover fixtures in previews (keeping full bitmap/WebP decoding tests in `app/src/test`).
+Committed screenshot baselines under `app/src/screenshotTestDefaultDebug/reference/` are active in `invoke host` and PR/main CI via the lean portrait Compose screenshot suite (`:app:testDebugScreenshotTestDefaultTestSuite`):
+- `@PortraitScreenSizes` uses 4 portrait viewports at explicit lower density (`dpi=240`): compact phone (`360×640`), standard phone (`400×840`), compact-height portrait/split-screen (`360×440`, exercising Book Details’ `<460dp` horizontal fallback and Book’s compact hero), and worst-case large font scale (`400×840, fontScale=2.0f`).
+- `@PortraitScreenSizes` is applied only to 1 canonical state per screen across all 5 screens (**Library**, **Book**, **Now Playing**, **Find Books**, **Book Details**); state and component variations (`#93`, `#94`, `#95`, `#97`, `#99`, `#100`, `#101`, plus `2.0×` `PlaybackSettingsDrawer`) render at a single tight `dpi=240` viewport.
+- Previews use clean, deterministic, low-entropy synthetic cover fixtures (keeping full bitmap/WebP decoding tests in `app/src/test`).
 - Pin the renderer, fonts and locale, review expected/actual/diff images before accepting any changed baseline, and squash-merge PRs that add or update screenshot baselines so review-loop tweaks do not permanently store multiple full PNG revisions on `main`.
 
 Reserve device screenshots for system surfaces such as the playback notification if a visual requirement arises. [Suite setup and task names](https://developer.android.com/studio/preview/compose-screenshot-testing-with-testsuites)
@@ -140,9 +138,9 @@ Run commands from the repository root. Follow the [host setup and test matrix](.
 
 | When | Command or gate |
 | --- | --- |
-| On each change | `invoke host --offline` runs the active offline host suite (`fixtures` and `checks`; Compose screenshots are paused during UI 2.0 until `#104`). For a fast synthesis-only iteration use `./gradlew :core:test`. |
-| Each app change | `./gradlew :app:testDebugUnitTest` runs controller, ViewModel and Robolectric tests. Standalone `invoke screenshots --offline` remains available when working on previews or re-enabling baselines in `#104`. Apply JaCoCo to tested modules and publish line/branch reports for changes to playback and recovery logic. Review uncovered transitions alongside the behavioral cases above. |
-| Before merge | Run `invoke full` on a disposable emulator and review captured audio measurements and device results (plus preview diffs once screenshot baselines are re-enabled in `#104`). |
+| On each change | `invoke host --offline` runs the offline host suite (`fixtures`, `checks`, and `screenshots`). For a fast synthesis-only iteration use `./gradlew :core:test`. |
+| Each app change | `./gradlew :app:testDebugUnitTest` runs controller, ViewModel and Robolectric tests. Run `invoke screenshots --offline` to isolate preview changes. Apply JaCoCo to tested modules and publish line/branch reports for changes to playback and recovery logic. Review uncovered transitions alongside the behavioral cases above. |
+| Before merge | Run `invoke full` on a disposable emulator and review preview diffs, captured audio measurements and device results. |
 | After merge or nightly | Run all debug Maestro flows and the external process-loss/lock driver. Rotate emulator jobs across the minimum supported API and the current target API once those are chosen. Archive API, APK revision, logs and timestamped checkpoint evidence for failures. |
 | Release candidate | Install the signed, optimized APK on a clean emulator and physical phone. Run the manual checks below on both devices and complete the Pixel 11 listening check above. |
 

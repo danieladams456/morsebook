@@ -53,7 +53,7 @@ Run `invoke --list` from the repository root to see the [test tasks](tasks.py).
 
 | Command | What runs |
 | --- | --- |
-| `invoke host --offline` | All active host stages with Gradle offline (`fixtures` and `checks`; Compose screenshots are paused during UI 2.0). No Maestro or device required. |
+| `invoke host --offline` | All host stages with Gradle offline (`fixtures`, `checks`, and `screenshots`). No Maestro or device required. |
 | `invoke host` | The same stages with dependency downloads enabled. |
 | `invoke device` | Only the disposable emulator journeys. |
 | `invoke full` | Host checks followed by device journeys. |
@@ -106,7 +106,7 @@ invoke host
 ```
 
 Reactivate the environment in new shells. To retry one stage offline, use
-`invoke checks --offline`, substituting `fixtures` or standalone `screenshots`
+`invoke checks --offline`, substituting `fixtures` or `screenshots`
 as needed.
 The comparison reads the resolved asset and committed Standard Ebooks
 snapshot directly. It needs no provider refresh, CSV or OPF cache.
@@ -115,7 +115,7 @@ snapshot directly. It needs no provider refresh, CSV or OPF cache.
 | --- | --- | --- |
 | `fixtures` | Runner tests, buildSrc tests and Python catalog tests | Once before refresh |
 | `checks` | Gradle check (including validator and CLI audio), reader validation, debug APK and snapshot comparison | Separate candidate verification, reader, catalog tests and APK gates |
-| `screenshots` | Paused from `host` and PR/main CI during UI 2.0 (`#93`–`#103`); standalone `invoke screenshots` remains available for `#104` | Skipped |
+| `screenshots` | Lean portrait Compose screenshot suite (`@PortraitScreenSizes` at `dpi=240` plus single-viewport state/component baselines) | Skipped |
 | Device journeys | Local `invoke device` manages the emulator. CI provisions its own emulator. Both use `invoke instrumentation` and `invoke audio`, then check process loss and run Maestro. | Candidate offline search journey |
 
 PR CI also checks schema compatibility with Buf when relevant. CI collects
