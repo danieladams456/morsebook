@@ -235,7 +235,10 @@ internal object MorsebookTheme {
 }
 
 @Composable
-internal fun MorsebookTheme(content: @Composable () -> Unit) {
+internal fun MorsebookTheme(
+    reducedMotion: Boolean = rememberSystemReducedMotion(),
+    content: @Composable () -> Unit,
+) {
     MaterialTheme(
         colorScheme = MorsebookColorScheme,
         typography = MorsebookTypography,
@@ -243,6 +246,7 @@ internal fun MorsebookTheme(content: @Composable () -> Unit) {
     ) {
         CompositionLocalProvider(
             LocalMorsebookColors provides MorsebookExtendedColors(),
+            LocalReducedMotion provides reducedMotion,
             // Keep unstyled chrome text in Sans + tnum while bodyLarge remains Serif for reading prose.
             LocalTextStyle provides MorsebookTypography.bodyMedium,
             content = content,

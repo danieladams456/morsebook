@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import com.github.danieladams456.morsebook.app.playback.*
+import com.github.danieladams456.morsebook.app.ui.LocalReducedMotion
 import com.github.danieladams456.morsebook.app.ui.MorsebookIcons
 import com.github.danieladams456.morsebook.app.ui.MorsebookPalette
 import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
@@ -237,7 +238,8 @@ internal fun PassageWindow(
         passage.word?.takeIf { it.start < displayText.length }
     }
 
-    val caretAlpha by if (completedOnly && phase == Phase.Playing) {
+    val reducedMotion = LocalReducedMotion.current
+    val caretAlpha by if (completedOnly && phase == Phase.Playing && !reducedMotion) {
         val transition = rememberInfiniteTransition(label = "completedListeningCaret")
         transition.animateFloat(
             initialValue = 0.95f,
@@ -249,7 +251,7 @@ internal fun PassageWindow(
             label = "caretPulseAlpha",
         )
     } else {
-        rememberUpdatedState(0.55f)
+        rememberUpdatedState(if (phase == Phase.Playing) 0.78f else 0.55f)
     }
     val showCaret = completedOnly && !chapterCompleted
 
@@ -322,11 +324,15 @@ internal fun PassageWindow(
                 count--
             }
             count.coerceIn(1, layout.lineCount)
+        } else if (density.fontScale >= 1.5f) {
+            7
         } else {
             VisibleLines
         }
         val followLine = if (fillAvailableHeight && constraints.hasBoundedHeight) {
             (visibleLines / 2).coerceAtLeast(0)
+        } else if (density.fontScale >= 1.5f) {
+            visibleLines / 2
         } else {
             FollowLine
         }
@@ -398,18 +404,31 @@ internal fun PassageWindow(
         val currentLayout by rememberUpdatedState(layout)
         val currentDisplayLength by rememberUpdatedState(displayText.length)
         val currentOffset by rememberUpdatedState(clampedOffset)
-        LaunchedEffect(offsetKey, mode, target) {
+        LaunchedEffect(offsetKey, mode, target, reducedMotion) {
             if (mode != FollowMode.Following) return@LaunchedEffect
             val adjacent = first == previous + 1
             previous = first
             if (offset != target) {
-                animate(offset, target, animationSpec = tween(if (adjacent) 120 else 240)) { value, _ ->
-                    if (mode == FollowMode.Following) offset = value
+                if (reducedMotion) {
+                    offset = target
+                } else {
+                    animate(offset, target, animationSpec = tween(if (adjacent) 120 else 240)) { value, _ ->
+                        if (mode == FollowMode.Following) offset = value
+                    }
                 }
             }
         }
-        LaunchedEffect(offsetKey, mode) {
+        LaunchedEffect(offsetKey, mode, reducedMotion) {
             val request = syncing ?: return@LaunchedEffect
+            if (reducedMotion) {
+                offset = liveTarget
+                if (seekPending) {
+                    snapshotFlow { seekPending }.first { !it }
+                    if (mode == request) offset = liveTarget
+                }
+                if (mode == request) mode = FollowMode.Following
+                return@LaunchedEffect
+            }
             val start = offset
             // Keep the animation running as playback moves its destination.
             animate(0f, 1f, animationSpec = tween(240)) { fraction, _ ->

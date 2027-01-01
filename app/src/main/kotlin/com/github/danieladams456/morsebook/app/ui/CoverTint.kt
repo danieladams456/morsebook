@@ -10,11 +10,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal const val COVER_PALETTE_MAX_COLORS = 16
+private const val BLACK_MAX_LIGHTNESS = 0.05f
+private const val WHITE_MIN_LIGHTNESS = 0.95f
 private const val MAX_TINT_SATURATION = 0.48f
 private const val MIN_TINT_LIGHTNESS = 0.11f
 private const val MAX_TINT_LIGHTNESS = 0.22f
 private const val TINT_BLEND_RATIO = 0.60f
 private const val MIN_TEXT_CONTRAST_RATIO = 4.5
+
+/**
+ * Keeps AndroidX Palette's near-black/near-white rejection while omitting its skin-tone I-line
+ * filter (`hue 10°..37°, sat <= 0.82`) so warm sepia, leather, and amber book covers retain
+ * their authentic warm hue instead of falling back to a cold default.
+ */
+private val BOOK_COVER_PALETTE_FILTER = Palette.Filter { _, hsl ->
+    hsl[2] > BLACK_MAX_LIGHTNESS && hsl[2] < WHITE_MIN_LIGHTNESS
+}
 
 internal val DefaultCoverTint: Color = MorsebookPalette.SurfaceContainerLow
 
@@ -41,6 +52,8 @@ internal fun extractCoverTintSync(
     if (bitmap.config == Bitmap.Config.HARDWARE) return defaultTint
     val palette = Palette.from(bitmap)
         .maximumColorCount(COVER_PALETTE_MAX_COLORS)
+        .clearFilters()
+        .addFilter(BOOK_COVER_PALETTE_FILTER)
         .generate()
     val seedRgb = selectSeedRgb(palette) ?: return defaultTint
     return calibrateCoverTint(Color(seedRgb))

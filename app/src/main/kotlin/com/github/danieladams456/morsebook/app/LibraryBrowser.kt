@@ -33,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -57,6 +58,7 @@ import com.github.danieladams456.morsebook.app.ui.CoverBitmapCache
 import com.github.danieladams456.morsebook.app.ui.CoverFileResolver
 import com.github.danieladams456.morsebook.app.ui.LocalCoverBitmaps
 import com.github.danieladams456.morsebook.app.ui.LocalCoverFileResolver
+import com.github.danieladams456.morsebook.app.ui.LocalReducedMotion
 import com.github.danieladams456.morsebook.app.ui.calmCrossfadeTransform
 import com.github.danieladams456.morsebook.app.ui.expandedNowPlayingEnterTransform
 import com.github.danieladams456.morsebook.app.ui.expandedNowPlayingPopTransform
@@ -132,7 +134,8 @@ internal fun LibraryBrowser(
         val chapter = book.chapters.find { it.id == key.chapter } ?: return@remember null
         book to chapter
     }
-    val miniPlayerClearance = if (miniPlayerTarget != null) MINI_PLAYER_CLEARANCE else 0.dp
+    val fontScale = LocalDensity.current.fontScale
+    val miniPlayerClearance = if (miniPlayerTarget != null) miniPlayerClearanceForFontScale(fontScale) else 0.dp
     var activeNowPlayingEntries by remember { mutableIntStateOf(0) }
     val snackbarHostState = remember { SnackbarHostState() }
     var lastHandledErrorId by rememberSaveable { mutableLongStateOf(playbackState.startupError?.id ?: 0L) }
@@ -201,6 +204,7 @@ internal fun LibraryBrowser(
         listOfNotNull(saveableDecorator, viewModelDecorator)
     }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val reducedMotion = LocalReducedMotion.current
 
     CompositionLocalProvider(
         LocalCoverBitmaps provides resolvedCoverBitmaps,
@@ -220,22 +224,22 @@ internal fun LibraryBrowser(
                     val fromKey = initialState.entries.lastOrNull()?.contentKey
                     val toKey = targetState.entries.lastOrNull()?.contentKey
                     if (isPostInstallBookTransition(fromKey, toKey)) {
-                        calmCrossfadeTransform()
+                        calmCrossfadeTransform(reducedMotion = reducedMotion)
                     } else {
-                        hierarchicalPushTransform(rtl = rtl)
+                        hierarchicalPushTransform(rtl = rtl, reducedMotion = reducedMotion)
                     }
                 },
                 popTransitionSpec = {
                     val fromKey = initialState.entries.lastOrNull()?.contentKey
                     val toKey = targetState.entries.lastOrNull()?.contentKey
                     if (isPostInstallBookTransition(fromKey, toKey)) {
-                        calmCrossfadeTransform()
+                        calmCrossfadeTransform(reducedMotion = reducedMotion)
                     } else {
-                        hierarchicalPopTransform(rtl = rtl)
+                        hierarchicalPopTransform(rtl = rtl, reducedMotion = reducedMotion)
                     }
                 },
                 predictivePopTransitionSpec = {
-                    hierarchicalPopTransform(rtl = rtl)
+                    hierarchicalPopTransform(rtl = rtl, reducedMotion = reducedMotion)
                 },
                 entryProvider = entryProvider {
                     entry<Route.Library>(clazzContentKey = { routeContentKey(it) }) {
@@ -314,7 +318,7 @@ internal fun LibraryBrowser(
                         clazzContentKey = { routeContentKey(it) },
                         metadata = { route ->
                             if (route.presentation == NowPlayingPresentation.Expanded) {
-                                expandedNowPlayingTransitionMetadata()
+                                expandedNowPlayingTransitionMetadata(reducedMotion = reducedMotion)
                             } else {
                                 emptyMap()
                             }
@@ -441,8 +445,8 @@ internal fun LibraryBrowser(
             }
             AnimatedVisibility(
                 visible = miniPlayerVisible,
-                enter = miniPlayerEnterTransition(),
-                exit = miniPlayerExitTransition(),
+                enter = miniPlayerEnterTransition(reducedMotion = reducedMotion),
+                exit = miniPlayerExitTransition(reducedMotion = reducedMotion),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
@@ -509,7 +513,7 @@ internal fun LibraryBrowser(
     }
 }
 
-private fun expandedNowPlayingTransitionMetadata(): Map<String, Any> =
-    NavDisplay.transitionSpec { expandedNowPlayingEnterTransform() } +
-        NavDisplay.popTransitionSpec { expandedNowPlayingPopTransform() } +
-        NavDisplay.predictivePopTransitionSpec { expandedNowPlayingPopTransform() }
+private fun expandedNowPlayingTransitionMetadata(reducedMotion: Boolean): Map<String, Any> =
+    NavDisplay.transitionSpec { expandedNowPlayingEnterTransform(reducedMotion = reducedMotion) } +
+        NavDisplay.popTransitionSpec { expandedNowPlayingPopTransform(reducedMotion = reducedMotion) } +
+        NavDisplay.predictivePopTransitionSpec { expandedNowPlayingPopTransform(reducedMotion = reducedMotion) }
