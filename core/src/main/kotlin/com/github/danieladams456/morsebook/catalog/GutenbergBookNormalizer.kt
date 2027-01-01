@@ -8,6 +8,7 @@ internal fun normalizeMorseText(text: String) = Normalizer.normalize(text, Norma
     .replace("æ", "ae").replace("Æ", "AE")
     .replace(Regex("\\p{M}+"), "").replace('‘', '\'').replace('’', '\'')
     .replace('“', '"').replace('”', '"').replace('—', '-').replace('–', '-')
+    .replace("⸺", "--").replace("⸻", "---").replace('∶', ':')
 
 class GutenbergBookNormalizer {
     private val start = Regex("""(?im)^[ \t]*\*{3}[ \t]*START OF (?:THE|THIS) PROJECT GUTENBERG[^\n]*""")

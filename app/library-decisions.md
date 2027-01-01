@@ -66,17 +66,33 @@ Adding a Gutenberg edition needs a network connection. The app requests Gutenber
 
 ## Standard Ebooks
 
-The app follows the compatible EPUB link on the public book page and accepts
-one download-token refresh on the same path. Each request has a two-minute
-deadline. Limits are 64 MiB compressed, 128 MiB expanded including images,
-4,096 entries, 16 MiB of XML, 4 MiB per document and 96 levels of XML
-nesting. The reader matches the
-OPF identifier to the selected URL and saves the modification timestamp as
-the revision when present.
+Because `standardebooks.org/ebooks/<slug>/downloads/*.epub` requires interactive
+human verification (hCaptcha) for unauthenticated clients, the app fetches
+Standard Ebooks source directly from the public GitHub repository
+(`https://github.com/standardebooks/<repo>.git`, deriving `<repo>` by replacing
+`/` with `_` and taking the first 100 characters, matching `CoverRepository` and
+`tools/catalog/github.py`).
+
+Instead of downloading full GitHub repository archives (which bundle hundreds of
+megabytes of raw `images/cover.source.*` and `images/illustration-*.jpg` artwork
+before `src/`), `app.git.GitPartialClient` performs an in-memory Git Smart HTTP
+v2 partial clone against `git-upload-pack` (HTTPS-only, redirects disabled) in
+three requests: `ls-refs` for `HEAD`, a shallow `filter blob:none` tree fetch,
+and a single blob packfile fetch restricted to `src/META-INF/container.xml`,
+`src/epub/*.opf`, and `src/epub/**/*.xhtml` (skipping symlinks and submodules).
+Each request has a two-minute HTTP deadline. Limits are 64 KiB for
+`ls-refs`, 1 MiB / 256 objects / 16,384 tree entries for the tree pack, 16 MiB
+compressed / 16 MiB total text / 4 MiB per document / 4,096 files / 64 delta
+depth for the blob pack, and 96 levels of XML nesting, with SHA-1 verification
+of packfile trailers and resolved objects. The reader matches the OPF identifier
+to `https://standardebooks.org/ebooks/<slug>` and stores the 40-character Git
+`HEAD` commit SHA as `Book.revision` (since `dcterms:modified` in source
+`content.opf` stays fixed at the initial release date until `se build` runs).
 
 Each playable linear spine document becomes one chapter. Its XHTML title
 labels the chapter. Nested headings, literary introductions, letters,
-paragraphs and verse stay in the text. Navigation, publisher pages, notes,
+paragraphs and verse stay in the text; `<math>` elements emit their `alttext`
+attribute when present. Navigation, publisher pages, notes,
 note references and images are excluded. Both providers share Morse
 character normalization.
 
