@@ -29,17 +29,7 @@ private const val standardRepo = "author_alice"
 private const val canonical = "https://standardebooks.org/ebooks/$standardSlug"
 internal const val standardUploadPackUrl = "https://github.com/standardebooks/$standardRepo.git/git-upload-pack"
 
-private class RecordedGitFixture(
-    val headSha: String,
-    private val responses: Map<String, ByteArray>,
-) {
-    fun responseFor(request: Request): ByteArray {
-        val body = readRequestBody(request).decodeToString()
-        return responses[body] ?: error("Unexpected Git upload-pack request:\n$body")
-    }
-}
-
-private val recordedFixture: RecordedGitFixture by lazy {
+private val recordedFixture: Pair<String, Map<String, ByteArray>> by lazy {
     val files = mapOf(
         "images/cover.source.jpg" to ByteArray(4096) { 0x7F },
         "src/META-INF/container.xml" to
@@ -55,36 +45,17 @@ private val recordedFixture: RecordedGitFixture by lazy {
         "src/epub/text/b.xhtml" to "<html><head><title>Two</title></head><body><p>Down the rabbit hole.</p></body></html>".toByteArray(),
     )
     RealGitRepo(files).use { repo ->
-        val lsRefsRequest = buildPktRequest("ls-refs", listOf("ref-prefix HEAD"))
-        val treeRequest = buildPktRequest(
-            command = "fetch",
-            args = listOf("no-progress", "ofs-delta", "deepen 1", "filter blob:none", "want ${repo.headSha}", "done"),
+        val matched = files.keys.filter(::includeStandardEbooksFile).map(repo.fileShas::getValue).toSortedSet()
+        val requests = listOf(
+            buildPktRequest("ls-refs", listOf("ref-prefix HEAD")),
+            buildPktRequest("fetch", listOf("no-progress", "ofs-delta", "deepen 1", "filter blob:none", "want ${repo.headSha}", "done")),
+            buildPktRequest("fetch", listOf("no-progress", "ofs-delta") + matched.map { "want $it" } + "done"),
         )
-        val matchedShas = files.keys
-            .filter(::includeStandardEbooksFile)
-            .map(repo.fileShas::getValue)
-            .toSortedSet()
-        val blobRequest = buildPktRequest(
-            command = "fetch",
-            args = buildList(matchedShas.size + 3) {
-                add("no-progress")
-                add("ofs-delta")
-                for (sha in matchedShas) add("want $sha")
-                add("done")
-            },
-        )
-        RecordedGitFixture(
-            headSha = repo.headSha,
-            responses = mapOf(
-                lsRefsRequest.decodeToString() to repo.uploadPack(lsRefsRequest),
-                treeRequest.decodeToString() to repo.uploadPack(treeRequest),
-                blobRequest.decodeToString() to repo.uploadPack(blobRequest),
-            ),
-        )
+        repo.headSha to requests.associate { it.decodeToString() to repo.uploadPack(it) }
     }
 }
 
-internal val fixtureStandardRevision: String get() = recordedFixture.headSha
+internal val fixtureStandardRevision: String get() = recordedFixture.first
 
 internal fun standardEntry(): CatalogBook {
     val pg = catalogBook(11, "Alice", "Author", "").metadata
@@ -174,17 +145,17 @@ internal fun fakeCallFactory(
 }
 
 internal fun fixtureImporter() = ProviderImporter(
-    standard = StandardEbooksImporter(
-        fakeCallFactory { request, _ ->
-            check(request.url.toString() == standardUploadPackUrl) { "Unexpected request: ${request.url}" }
-            fakeResponse(
-                request = request,
-                code = 200,
-                headers = mapOf("Content-Type" to "application/x-git-upload-pack-result"),
-                body = fixtureGitResponse(request),
-            )
-        },
-    ),
+    standard = StandardEbooksImporter(fakeCallFactory { request, _ ->
+        check(request.url.toString() == standardUploadPackUrl) { "Unexpected request: ${request.url}" }
+        fakeResponse(
+            request,
+            headers = mapOf("Content-Type" to "application/x-git-upload-pack-result"),
+            body = fixtureGitResponse(request),
+        )
+    }),
 )
 
-internal fun fixtureGitResponse(request: Request): ByteArray = recordedFixture.responseFor(request)
+internal fun fixtureGitResponse(request: Request): ByteArray =
+    readRequestBody(request).decodeToString().let { body ->
+        recordedFixture.second[body] ?: error("Unexpected Git upload-pack request:\n$body")
+    }
