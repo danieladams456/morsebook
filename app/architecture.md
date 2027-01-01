@@ -1,6 +1,6 @@
 # Morsebook Android app architecture
 
-One activity presents the five [screens](../GLOSSARY.md). Playback and library state belong to the application process. A foreground service keeps active playback running while the activity is off screen.
+One portrait-locked (`android:screenOrientation="portrait"`, keeping `resizeableActivity` enabled for split-screen and Android 16 compact-height windows) activity presents the five [screens](../GLOSSARY.md). Playback and library state belong to the application process. A foreground service keeps active playback running while the activity is off screen. `MorsebookTheme` observes `Settings.Global.ANIMATOR_DURATION_SCALE == 0` via `LocalReducedMotion` to degrade screen transitions, Mini Player show/hide, `CoverBackdrop` tint swaps, Now Playing cover scale, Completed-mode listening caret, and `ChapterTextPane` scroll animations to instant zero-motion snaps.
 
 ## Modules and ownership
 

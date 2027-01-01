@@ -43,8 +43,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
@@ -131,7 +134,9 @@ internal fun PlaybackSettingsSheetContent(
                 fontWeight = FontWeight.SemiBold,
             ),
             color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(bottom = 16.dp),
+            modifier = Modifier
+                .padding(bottom = 16.dp)
+                .semantics { heading() },
         )
 
         StepperSettingRow(
@@ -202,7 +207,9 @@ private fun StepperSettingRow(
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
-                modifier = Modifier.widthIn(min = 68.dp),
+                modifier = Modifier
+                    .widthIn(min = 68.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
             )
             RepeatingStepperButton(
                 icon = MorsebookIcons.Add,
@@ -345,7 +352,7 @@ private fun ReadingTextModeRow(
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 4.dp)) {
         val stackRow = maxWidth < 310.dp || fontScale > 1.25f
-        val stackOptions = fontScale > 1.5f || maxWidth < 260.dp
+        val stackOptions = fontScale >= 1.5f || maxWidth < 280.dp
         if (stackRow) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -414,7 +421,7 @@ private fun ReadingTextModeSelector(
                     role = Role.RadioButton,
                     onClick = { onSelectTextMode(mode) },
                 )
-                .defaultMinSize(minHeight = 36.dp)
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                 .padding(horizontal = compactPadding, vertical = 7.dp),
             contentAlignment = Alignment.Center,
         ) {

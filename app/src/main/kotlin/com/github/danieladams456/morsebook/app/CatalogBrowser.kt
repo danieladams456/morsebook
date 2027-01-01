@@ -27,11 +27,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.github.danieladams456.morsebook.app.catalog.CatalogBrowserModel
+import com.github.danieladams456.morsebook.app.ui.LocalReducedMotion
 import com.github.danieladams456.morsebook.app.ui.MorsebookIcons
 import com.github.danieladams456.morsebook.app.ui.MorsebookProgressIndicator
 import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
@@ -109,6 +113,7 @@ internal fun CatalogBrowser(
         else -> CatalogPane.FindBooks
     }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val reducedMotion = LocalReducedMotion.current
 
     AnimatedContent(
         targetState = currentPane,
@@ -122,10 +127,10 @@ internal fun CatalogBrowser(
         transitionSpec = {
             when {
                 initialState is CatalogPane.FindBooks && targetState is CatalogPane.BookDetails ->
-                    hierarchicalPushTransform(rtl = rtl)
+                    hierarchicalPushTransform(rtl = rtl, reducedMotion = reducedMotion)
                 initialState is CatalogPane.BookDetails && targetState is CatalogPane.FindBooks ->
-                    hierarchicalPopTransform(rtl = rtl)
-                else -> calmCrossfadeTransform()
+                    hierarchicalPopTransform(rtl = rtl, reducedMotion = reducedMotion)
+                else -> calmCrossfadeTransform(reducedMotion = reducedMotion)
             }
         },
         modifier = Modifier
@@ -257,7 +262,12 @@ internal fun CatalogTopBar(
             text = title,
             style = MaterialTheme.typography.headlineMedium,
             color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(start = 4.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .padding(start = 4.dp, end = 8.dp)
+                .semantics { heading() },
         )
     }
 }

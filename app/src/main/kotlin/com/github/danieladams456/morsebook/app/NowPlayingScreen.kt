@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -69,6 +70,7 @@ import com.github.danieladams456.morsebook.app.playback.chapterProgressPercent
 import com.github.danieladams456.morsebook.app.ui.BookCoverArt
 import com.github.danieladams456.morsebook.app.ui.CoverArtSize
 import com.github.danieladams456.morsebook.app.ui.CoverBackdrop
+import com.github.danieladams456.morsebook.app.ui.LocalReducedMotion
 import com.github.danieladams456.morsebook.app.ui.MorsebookIcons
 import com.github.danieladams456.morsebook.app.ui.MorsebookProgressIndicator
 import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
@@ -141,14 +143,19 @@ internal fun NowPlayingScreen(
         (decoded ?: retained)?.takeUnless { it.isRecycled }
     }
     val backdropTint = rememberCoverTint(book.metadata, coverBitmap)
-    val coverScale by animateFloatAsState(
-        targetValue = if (isPlaying) COVER_SCALE_PLAYING else COVER_SCALE_PAUSED,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow,
-        ),
-        label = "nowPlayingCoverScale",
-    )
+    val reducedMotion = LocalReducedMotion.current
+    val coverScale = if (reducedMotion) {
+        COVER_SCALE_PLAYING
+    } else {
+        animateFloatAsState(
+            targetValue = if (isPlaying) COVER_SCALE_PLAYING else COVER_SCALE_PAUSED,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow,
+            ),
+            label = "nowPlayingCoverScale",
+        ).value
+    }
 
     val displayedStartupError = playbackState.startupErrorFor(key)
         ?: playbackState.startupError?.takeIf {
@@ -177,7 +184,8 @@ internal fun NowPlayingScreen(
                         .padding(horizontal = 20.dp),
                 ) {
                     val fontScale = LocalDensity.current.fontScale
-                    val compactViewport = maxHeight < 420.dp || fontScale >= 1.5f
+                    val minSplitHeight = (420f + ((fontScale - 1f).coerceAtLeast(0f) * 180f)).dp
+                    val compactViewport = maxHeight < minSplitHeight
                     val containerModifier = if (compactViewport) {
                         Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                     } else {
@@ -339,6 +347,7 @@ internal fun NowPlayingCompactHeader(
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() },
             )
             Text(
                 text = chapter.title,
@@ -382,6 +391,7 @@ internal fun NowPlayingHiddenCoverFocus(
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() },
             )
             Spacer(Modifier.height(4.dp))
             Text(
@@ -588,30 +598,33 @@ internal fun PlaybackSettingsTrigger(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier
-            .clip(MaterialTheme.shapes.small)
-            .clickable(
-                role = Role.Button,
-                onClickLabel = "Open playback settings",
-                onClick = onClick,
-            )
-            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-            .padding(horizontal = 8.dp, vertical = 6.dp)
-            .testTag(PLAYBACK_SETTINGS_TRIGGER_TEST_TAG)
-            .semantics(mergeDescendants = true) {
-                contentDescription = "Playback settings"
-            },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Icon(
-            imageVector = MorsebookIcons.PlaybackSettings,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp),
+    val compactLayout = LocalDensity.current.fontScale >= 1.5f
+    val triggerModifier = modifier
+        .clip(MaterialTheme.shapes.small)
+        .clickable(
+            role = Role.Button,
+            onClickLabel = "Open playback settings",
+            onClick = onClick,
         )
-        Column(horizontalAlignment = Alignment.Start) {
+        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+        .padding(horizontal = if (compactLayout) 4.dp else 8.dp, vertical = 6.dp)
+        .testTag(PLAYBACK_SETTINGS_TRIGGER_TEST_TAG)
+        .semantics(mergeDescendants = true) {
+            contentDescription = "Playback settings"
+        }
+
+    if (compactLayout) {
+        Column(
+            modifier = triggerModifier,
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Icon(
+                imageVector = MorsebookIcons.PlaybackSettings,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
             Text(
                 text = "$wpm WPM",
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -626,6 +639,35 @@ internal fun PlaybackSettingsTrigger(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    } else {
+        Row(
+            modifier = triggerModifier,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = MorsebookIcons.PlaybackSettings,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+            Column(horizontalAlignment = Alignment.Start) {
+                Text(
+                    text = "$wpm WPM",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "$toneHz Hz",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Normal),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

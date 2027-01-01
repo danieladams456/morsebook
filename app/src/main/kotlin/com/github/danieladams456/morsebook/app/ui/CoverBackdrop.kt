@@ -17,6 +17,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -64,17 +65,27 @@ internal fun rememberCoverTint(
 ): Color {
     val fallbackResolver = LocalCoverFallbackTint.current
     val dispatcher = LocalCoverTintDispatcher.current
+    val inspectionMode = LocalInspectionMode.current
     val fallbackTint = remember(book.id, book.title, fallbackResolver) { fallbackResolver(book) }
-    var tint by remember { mutableStateOf(fallbackTint) }
-
-    LaunchedEffect(book.id, bitmap, fallbackTint, dispatcher) {
-        tint = if (bitmap == null) {
-            fallbackTint
+    val initialTint = remember(book.id, bitmap, fallbackTint, inspectionMode) {
+        if (inspectionMode && bitmap != null) {
+            extractCoverTintSync(bitmap, defaultTint = fallbackTint)
         } else {
-            extractCoverTint(bitmap, defaultTint = fallbackTint, dispatcher = dispatcher)
+            fallbackTint
         }
     }
-    return tint
+    var tint by remember { mutableStateOf(initialTint) }
+
+    LaunchedEffect(book.id, bitmap, fallbackTint, dispatcher, inspectionMode) {
+        if (!inspectionMode) {
+            tint = if (bitmap == null) {
+                fallbackTint
+            } else {
+                extractCoverTint(bitmap, defaultTint = fallbackTint, dispatcher = dispatcher)
+            }
+        }
+    }
+    return if (inspectionMode) initialTint else tint
 }
 
 /**
@@ -88,17 +99,22 @@ internal fun CoverBackdrop(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val animatedTint = animateColorAsState(
-        targetValue = tint,
-        animationSpec = tween(durationMillis = COVER_BACKDROP_CROSSFADE_MS),
-        label = "coverBackdropTint",
-    )
+    val reducedMotion = LocalReducedMotion.current
+    val resolvedTint = if (reducedMotion) {
+        tint
+    } else {
+        animateColorAsState(
+            targetValue = tint,
+            animationSpec = tween(durationMillis = COVER_BACKDROP_CROSSFADE_MS),
+            label = "coverBackdropTint",
+        ).value
+    }
     Box(
         modifier = modifier
             .drawBehind {
                 drawRect(
                     brush = Brush.verticalGradient(
-                        colorStops = coverBackdropGradientStops(animatedTint.value),
+                        colorStops = coverBackdropGradientStops(resolvedTint),
                     ),
                 )
             }

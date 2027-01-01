@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -24,7 +25,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.github.danieladams456.morsebook.app.data.Book
@@ -44,6 +48,9 @@ internal const val MINI_PLAYER_BACK_15_TEST_TAG = "mini-player-back-15"
 internal const val MINI_PLAYER_PLAY_PAUSE_TEST_TAG = "mini-player-play-pause"
 internal const val MINI_PLAYER_PROGRESS_TEST_TAG = "mini-player-progress"
 internal val MINI_PLAYER_CLEARANCE = 96.dp
+
+internal fun miniPlayerClearanceForFontScale(fontScale: Float): Dp =
+    MINI_PLAYER_CLEARANCE + ((fontScale - 1f).coerceAtLeast(0f) * 44f).dp
 
 /**
  * Persistent floating Mini Player displayed across browse screens (`Library`, `Book`,
@@ -85,6 +92,7 @@ internal fun MiniPlayer(
                 Row(
                     modifier = Modifier
                         .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
                         .clickable(
                             role = Role.Button,
                             onClickLabel = "Open Now Playing",
@@ -156,6 +164,7 @@ internal fun MiniPlayer(
                     .fillMaxWidth()
                     .height(3.dp)
                     .progressSemantics(progress)
+                    .semantics { contentDescription = "Chapter progress" }
                     .testTag(MINI_PLAYER_PROGRESS_TEST_TAG),
             ) {
                 drawRect(color = trackColor, topLeft = Offset.Zero, size = size)

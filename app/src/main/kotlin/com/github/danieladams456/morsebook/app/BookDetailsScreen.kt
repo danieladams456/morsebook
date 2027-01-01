@@ -28,6 +28,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -163,6 +165,7 @@ internal fun BookDetailsScreen(
                                 letterSpacing = 1.2.sp,
                             ),
                             color = MorsebookTheme.colors.mutedText,
+                            modifier = Modifier.semantics { heading() },
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
@@ -205,6 +208,7 @@ private fun BookDetailsPortraitHeader(
             style = MaterialTheme.typography.headlineLarge,
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { heading() },
         )
         if (entry.subtitle.isNotBlank()) {
             Spacer(Modifier.height(4.dp))
@@ -279,6 +283,7 @@ private fun BookDetailsCompactHeader(
                 text = entry.title,
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() },
             )
             if (entry.subtitle.isNotBlank()) {
                 Spacer(Modifier.height(2.dp))
@@ -310,7 +315,7 @@ private fun BookDetailsCompactHeader(
                     label = ctaLabel,
                     enabled = !adding,
                     onClick = onPrimaryAction,
-                    modifier = Modifier.heightIn(min = 44.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
                 )
             }
         }

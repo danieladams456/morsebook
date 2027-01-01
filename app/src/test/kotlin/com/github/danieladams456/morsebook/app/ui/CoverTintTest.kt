@@ -202,4 +202,24 @@ class CoverTintTest {
             bitmap.recycle()
         }
     }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun extractCoverTintPreservesWarmSepiaAndBrownBookCovers() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val bitmap = Bitmap.createBitmap(120, 180, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        // Warm brown/sepia tones lie inside Palette.DEFAULT_FILTER's skin-tone I-line (hue 10..37, sat <= 0.82).
+        canvas.drawColor(AndroidColor.rgb(122, 74, 42))
+        val paint = Paint().apply { color = AndroidColor.rgb(66, 44, 30) }
+        canvas.drawRect(0f, 108f, 120f, 180f, paint)
+        try {
+            val tint = extractCoverTint(bitmap, defaultTint = DefaultCoverTint, dispatcher = dispatcher)
+            assertNotEquals(DefaultCoverTint, tint, "Warm sepia book cover must not fall back to DefaultCoverTint")
+            assertTrue(tint.red > tint.blue, "Expected warm red-leaning tint, got $tint")
+            assertReadableContrast(tint, "warmSepiaCover")
+        } finally {
+            bitmap.recycle()
+        }
+    }
 }

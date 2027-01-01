@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
@@ -282,5 +283,32 @@ class NowPlayingBackdropTest {
         val pixels = ui.onNodeWithTag(COVER_BACKDROP_TEST_TAG).captureToImage().toPixelMap()
         val topPixel = pixels[pixels.width / 2, 16]
         assertTrue(topPixel.green > topPixel.red, "Expected green-leaning fallback wash at top, got $topPixel")
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun rememberCoverTintExtractsSynchronouslyInInspectionModeForPreviews() {
+        val book = sampleBook("call", "The Call of the Wild", "Jack London", "Chapter I", "Prose")
+        val warmArt = solidBitmap(AndroidColor.rgb(122, 74, 42))
+        val coolArt = solidBitmap(AndroidColor.rgb(20, 74, 118))
+        var warmTint = Color.Unspecified
+        var coolTint = Color.Unspecified
+        var fallbackTint = Color.Unspecified
+
+        ui.setContent {
+            MorsebookTheme(reducedMotion = true) {
+                CompositionLocalProvider(LocalInspectionMode provides true) {
+                    warmTint = rememberCoverTint(book.metadata, warmArt)
+                    coolTint = rememberCoverTint(book.metadata, coolArt)
+                    fallbackTint = rememberCoverTint(book.metadata, null)
+                }
+            }
+        }
+        ui.waitForIdle()
+
+        assertTrue(warmTint.red > warmTint.blue, "Expected warm cover tint in inspection mode, got $warmTint")
+        assertTrue(coolTint.blue > coolTint.red, "Expected cool cover tint in inspection mode, got $coolTint")
+        assertTrue(warmTint != fallbackTint, "Expected warm cover tint to differ from procedural fallback")
+        assertTrue(coolTint != fallbackTint, "Expected cool cover tint to differ from procedural fallback")
     }
 }
