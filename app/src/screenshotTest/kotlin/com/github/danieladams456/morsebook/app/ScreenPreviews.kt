@@ -16,21 +16,35 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.android.tools.screenshot.PreviewTest
 import com.github.danieladams456.morsebook.app.data.Book
-import com.github.danieladams456.morsebook.app.playback.*
+import com.github.danieladams456.morsebook.app.playback.ChapterKey
+import com.github.danieladams456.morsebook.app.playback.ChapterPassage
+import com.github.danieladams456.morsebook.app.playback.Phase
+import com.github.danieladams456.morsebook.app.playback.PlaybackControls
+import com.github.danieladams456.morsebook.app.playback.PlaybackState
+import com.github.danieladams456.morsebook.app.playback.PlaybackTextMode
+import com.github.danieladams456.morsebook.app.playback.WordRange
 import com.github.danieladams456.morsebook.app.ui.BookCoverArt
 import com.github.danieladams456.morsebook.app.ui.CoverArtSize
+import com.github.danieladams456.morsebook.app.ui.CoverBitmapCache
+import com.github.danieladams456.morsebook.app.ui.CoverBitmapKey
+import com.github.danieladams456.morsebook.app.ui.CoverSourceKey
+import com.github.danieladams456.morsebook.app.ui.LocalCoverBitmaps
+import com.github.danieladams456.morsebook.app.ui.LocalCoverTintDispatcher
 import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
 import com.github.danieladams456.morsebook.catalog.CatalogBook
 import com.google.protobuf.ByteString
 import kotlin.time.Duration
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import morsebook.v1.Book as Metadata
 import morsebook.v1.Chapter
@@ -38,12 +52,15 @@ import morsebook.v1.CoverArt
 import morsebook.v1.Source
 import morsebook.v1.SourceType
 
-@Preview(widthDp = 400, heightDp = 400, locale = "en-US")
-@Preview(widthDp = 400, heightDp = 500, locale = "en-US")
-@Preview(widthDp = 400, heightDp = 1000, locale = "en-US")
-@Preview(widthDp = 610, heightDp = 1000, locale = "en-US")
-@Preview(widthDp = 400, heightDp = 500, fontScale = 1.5f, locale = "en-US")
-private annotation class ScreenSizes
+/**
+ * Lean 4-viewport portrait matrix at lower density (`dpi=240`) applied only to 1 canonical state
+ * per screen across Library, Book, Now Playing, Find Books, and Book Details.
+ */
+@Preview(name = "compact", device = "spec:width=360dp,height=640dp,dpi=240", locale = "en-US")
+@Preview(name = "standard", device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
+@Preview(name = "compactHeight", device = "spec:width=360dp,height=440dp,dpi=240", locale = "en-US")
+@Preview(name = "largeFont", device = "spec:width=400dp,height=840dp,dpi=240", fontScale = 2.0f, locale = "en-US")
+private annotation class PortraitScreenSizes
 
 private const val WrappedWord = "pneumonoultramicroscopicsilicovolcanoconiosis"
 private val excerpt = "$WrappedWord\nA long word can occupy more than one line.\n\n" +
@@ -51,52 +68,226 @@ private val excerpt = "$WrappedWord\nA long word can occupy more than one line.\
 private val first = ChapterKey("call", "01")
 private val second = ChapterKey("call", "02")
 private val third = ChapterKey("call", "03")
+private val warmCoverSentinel = ByteString.copyFromUtf8("preview-warm-cover")
+private val coolCoverSentinel = ByteString.copyFromUtf8("preview-cool-cover")
+
 private fun chapter(key: ChapterKey, title: String, length: Int) =
     Chapter.newBuilder().setId(key.chapter).setTitle(title).setTextLengthUtf16(length)
 
 private val books = listOf(
-    Book(Metadata.newBuilder().setId("call").setTitle("The Call of the Wild")
-        .addChapters(chapter(first, "Chapter I. Into the Primitive", 1200))
-        .addChapters(chapter(second, "Chapter II. The Law of Club and Fang", excerpt.length))
-        .addChapters(chapter(third, "Chapter III. The Dominant Primordial Beast", 1800)).build()),
-    Book(Metadata.newBuilder().setId("riders").setTitle("Riders of the Purple Sage").build())
+    Book(
+        Metadata.newBuilder()
+            .setId("call")
+            .setTitle("The Call of the Wild")
+            .addAuthors("Jack London")
+            .addChapters(chapter(first, "Chapter I. Into the Primitive", 1200))
+            .addChapters(chapter(second, "Chapter II. The Law of Club and Fang", excerpt.length))
+            .addChapters(chapter(third, "Chapter III. The Dominant Primordial Beast", 1800))
+            .build(),
+    ),
+    Book(
+        Metadata.newBuilder()
+            .setId("se-gatsby")
+            .setTitle("The Great Gatsby")
+            .addAuthors("F. Scott Fitzgerald")
+            .setCoverArt(CoverArt.newBuilder().setThumbnailWebp(coolCoverSentinel))
+            .addChapters(chapter(ChapterKey("se-gatsby", "01"), "Chapter I", 1000))
+            .addChapters(chapter(ChapterKey("se-gatsby", "02"), "Chapter II", 1000))
+            .build(),
+    ),
+    Book(
+        Metadata.newBuilder()
+            .setId("pg-1300")
+            .setTitle("Riders of the Purple Sage")
+            .addAuthors("Zane Grey")
+            .addChapters(chapter(ChapterKey("pg-1300", "01"), "Chapter I", 1000))
+            .build(),
+    ),
 )
+
+private val libraryPreviewBooks = listOf(
+    books[0].copy(
+        metadata = books[0].metadata.toBuilder()
+            .setCoverArt(CoverArt.newBuilder().setThumbnailWebp(warmCoverSentinel))
+            .build(),
+    ),
+    books[1],
+    books[2],
+)
+
 private val passage = ChapterPassage(second, excerpt, WordRange(0, WrappedWord.length))
-private val history = PlaybackState(lastPlayed = second, readChapters = setOf(first),
-    bookmarks = mapOf(second to 25), passage = passage)
+private val history = PlaybackState(
+    lastPlayed = second,
+    readChapters = setOf(first),
+    bookmarks = mapOf(second to 400),
+    passage = passage,
+)
+
+@Composable
+private fun PreviewHost(content: @Composable () -> Unit) {
+    val cache = remember {
+        CoverBitmapCache().apply {
+            put(CoverBitmapKey(CoverSourceKey.BytesSource(warmCoverSentinel), 160, 240), warmCoverArt())
+            put(CoverBitmapKey(CoverSourceKey.BytesSource(coolCoverSentinel), 160, 240), coolCoverArt())
+        }
+    }
+    MorsebookTheme(reducedMotion = true) {
+        CompositionLocalProvider(
+            LocalCoverBitmaps provides cache,
+            LocalCoverTintDispatcher provides Dispatchers.Unconfined,
+            content = content,
+        )
+    }
+}
+
+// --- 5 Canonical Screens (@PortraitScreenSizes) ---
 
 @PreviewTest
-@ScreenSizes
+@PortraitScreenSizes
 @Composable
 fun Library() {
-    Screen(history.copy(lastPlayed = null))
+    val state = history.copy(readChapters = setOf(first, ChapterKey("pg-1300", "01")))
+    PreviewHost {
+        val clearance = miniPlayerClearanceForFontScale(LocalDensity.current.fontScale)
+        Box(Modifier.fillMaxSize()) {
+            LibraryScreen(
+                books = libraryPreviewBooks,
+                unavailable = emptyMap(),
+                pending = emptyMap(),
+                playbackState = state,
+                onOpenBook = {},
+                onOpenCatalog = {},
+                onRepairBook = {},
+                onDeleteBook = {},
+                bottomBarClearance = clearance,
+            )
+            MiniPlayer(
+                book = libraryPreviewBooks.first(),
+                chapter = libraryPreviewBooks.first().chapters[1],
+                playbackState = state,
+                onOpenNowPlaying = {},
+                onBack15 = {},
+                onPlayPause = {},
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        }
+    }
 }
+
+@PreviewTest
+@PortraitScreenSizes
+@Composable
+fun Book() {
+    val cover = remember { warmCoverArt() }
+    PreviewHost {
+        val clearance = miniPlayerClearanceForFontScale(LocalDensity.current.fontScale)
+        BookScreen(
+            book = books.first(),
+            playbackState = history,
+            onBack = {},
+            onOpenChapter = {},
+            onHeroNowPlaying = {},
+            onHeroPlay = {},
+            onSetChapterRead = { _, _ -> },
+            onResetProgress = {},
+            onDeleteBook = {},
+            bottomBarClearance = clearance,
+            coverBitmapOverride = cover,
+        )
+    }
+}
+
+@PreviewTest
+@PortraitScreenSizes
+@Composable
+fun NowPlaying() {
+    val cover = remember { warmCoverArt() }
+    NowPlayingBackdropPreview(phase = Phase.Playing, bitmap = cover)
+}
+
+@PreviewTest
+@PortraitScreenSizes
+@Composable
+fun FindBooks() {
+    val withCover = CatalogBook(
+        Metadata.newBuilder()
+            .setId("se-pride")
+            .setTitle("Pride and Prejudice")
+            .addAuthors("Jane Austen")
+            .addSubjects("England -- Fiction")
+            .setSource(Source.newBuilder().setType(SourceType.STANDARD_EBOOKS).setExternalId("jane-austen/pride-and-prejudice"))
+            .setCoverArt(CoverArt.newBuilder().setThumbnailWebp(warmCoverSentinel))
+            .build(),
+    )
+    val installedMatch = CatalogBook(
+        Metadata.newBuilder()
+            .setId("call")
+            .setTitle("The Call of the Wild")
+            .addAuthors("Jack London")
+            .setSource(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG).setExternalId("215"))
+            .build(),
+    )
+    val proceduralOnly = CatalogBook(
+        Metadata.newBuilder()
+            .setId("pg-1404")
+            .setTitle("The Federalist Papers")
+            .addAuthors("Alexander Hamilton")
+            .addAuthors("James Madison")
+            .addAuthors("John Jay")
+            .setSource(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG).setExternalId("1404"))
+            .build(),
+    )
+    PreviewHost {
+        val clearance = miniPlayerClearanceForFontScale(LocalDensity.current.fontScale)
+        FindBooksScreen(
+            query = "classic",
+            results = listOf(withCover, installedMatch, proceduralOnly),
+            searching = false,
+            error = null,
+            installedById = mapOf(books.first().id to books.first()),
+            onQueryChange = {},
+            onRetry = {},
+            onSelect = {},
+            onBack = {},
+            bottomBarClearance = clearance,
+        )
+    }
+}
+
+@PreviewTest
+@PortraitScreenSizes
+@Composable
+fun BookDetails() {
+    val cover = remember { warmCoverArt() }
+    PreviewHost {
+        val clearance = miniPlayerClearanceForFontScale(LocalDensity.current.fontScale)
+        BookDetailsScreen(
+            entry = previewCatalogEntry(),
+            installedBook = null,
+            isUnavailable = false,
+            isPendingDeletion = false,
+            adding = false,
+            error = null,
+            onBack = {},
+            onPrimaryAction = {},
+            bottomBarClearance = clearance,
+            coverBitmapOverride = cover,
+        )
+    }
+}
+
+// --- Single-Viewport State & Component Variations (dpi=240) ---
 
 @PreviewTest
 @Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
 @Composable
-fun LibraryPopulatedStates() {
-    val gatsby = Book(
-        Metadata.newBuilder().setId("se-gatsby").setTitle("The Great Gatsby")
-            .addAuthors("F. Scott Fitzgerald")
-            .addChapters(chapter(ChapterKey("se-gatsby", "01"), "Chapter I", 1000))
-            .addChapters(chapter(ChapterKey("se-gatsby", "02"), "Chapter II", 1000))
-            .build(),
-    )
-    val riders = Book(
-        Metadata.newBuilder().setId("pg-1300").setTitle("Riders of the Purple Sage")
-            .addAuthors("Zane Grey")
-            .addChapters(chapter(ChapterKey("pg-1300", "01"), "Chapter I", 1000))
-            .build(),
-    )
-    val state = PlaybackState(
-        lastPlayed = second,
-        readChapters = setOf(first, ChapterKey("pg-1300", "01")),
-        bookmarks = mapOf(second to 400),
-    )
-    MorsebookTheme {
+fun LibraryRecoveryStates() {
+    val state = history.copy(readChapters = setOf(first, ChapterKey("pg-1300", "01")))
+    PreviewHost {
         LibraryScreen(
-            books = listOf(books.first(), gatsby, riders),
+            books = libraryPreviewBooks,
             unavailable = mapOf("pg-84" to "Frankenstein"),
             pending = mapOf("pg-11" to "Alice’s Adventures in Wonderland"),
             playbackState = state,
@@ -113,7 +304,7 @@ fun LibraryPopulatedStates() {
 @Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
 @Composable
 fun LibraryEmpty() {
-    MorsebookTheme {
+    PreviewHost {
         LibraryScreen(
             books = emptyList(),
             unavailable = emptyMap(),
@@ -131,10 +322,10 @@ fun LibraryEmpty() {
 @Preview(device = "spec:width=400dp,height=120dp,dpi=240", locale = "en-US")
 @Composable
 fun MiniPlayerBar() {
-    val book = books.first()
+    val book = libraryPreviewBooks.first()
     val chapter = book.chapters[1]
     val state = history.copy(activeChapter = second, phase = Phase.Playing)
-    MorsebookTheme {
+    PreviewHost {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize().padding(12.dp), contentAlignment = Alignment.Center) {
                 MiniPlayer(
@@ -153,29 +344,8 @@ fun MiniPlayerBar() {
 @PreviewTest
 @Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
 @Composable
-fun BookInProgress() {
-    MorsebookTheme {
-        BookScreen(
-            book = books.first(),
-            playbackState = history,
-            onBack = {},
-            onOpenChapter = {},
-            onHeroNowPlaying = {},
-            onHeroPlay = {},
-            onSetChapterRead = { _, _ -> },
-            onResetProgress = {},
-            onDeleteBook = {},
-            bottomBarClearance = MINI_PLAYER_CLEARANCE,
-            coverBitmapOverride = warmCoverArt(),
-        )
-    }
-}
-
-@PreviewTest
-@Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
-@Composable
 fun BookUnread() {
-    MorsebookTheme {
+    PreviewHost {
         BookScreen(
             book = books.first(),
             playbackState = PlaybackState(),
@@ -195,7 +365,8 @@ fun BookUnread() {
 @Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
 @Composable
 fun BookCompleted() {
-    MorsebookTheme {
+    val cover = remember { coolCoverArt() }
+    PreviewHost {
         BookScreen(
             book = books.first(),
             playbackState = PlaybackState(readChapters = setOf(first, second, third)),
@@ -206,30 +377,25 @@ fun BookCompleted() {
             onSetChapterRead = { _, _ -> },
             onResetProgress = {},
             onDeleteBook = {},
-            coverBitmapOverride = coolCoverArt(),
+            coverBitmapOverride = cover,
         )
     }
-}
-
-@PreviewTest
-@ScreenSizes
-@Composable
-fun NowPlaying() {
-    Screen(history.copy(activeChapter = second, phase = Phase.Playing))
 }
 
 @PreviewTest
 @Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
 @Composable
 fun NowPlayingWarmCoverPaused() {
-    NowPlayingBackdropPreview(phase = Phase.Paused, bitmap = warmCoverArt())
+    val cover = remember { warmCoverArt() }
+    NowPlayingBackdropPreview(phase = Phase.Paused, bitmap = cover)
 }
 
 @PreviewTest
 @Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
 @Composable
 fun NowPlayingCoolCoverStarting() {
-    NowPlayingBackdropPreview(phase = Phase.Starting, bitmap = coolCoverArt())
+    val cover = remember { coolCoverArt() }
+    NowPlayingBackdropPreview(phase = Phase.Starting, bitmap = cover)
 }
 
 @PreviewTest
@@ -243,6 +409,7 @@ fun NowPlayingCoverlessPlaying() {
 @Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
 @Composable
 fun NowPlayingCompletedMode() {
+    val cover = remember { warmCoverArt() }
     val completedText = "No unusual circumstance it was for Oldring and some of his men to visit Cottonwoods in the broad light of day. Moreover, to Venters the presence of the masked rider was unmistakable."
     val maskedStart = completedText.indexOf("masked")
     val completedPassage = ChapterPassage(
@@ -254,7 +421,7 @@ fun NowPlayingCompletedMode() {
     NowPlayingModePreview(
         phase = Phase.Playing,
         textMode = PlaybackTextMode.CompletedWords,
-        bitmap = warmCoverArt(),
+        bitmap = cover,
         overridePassage = completedPassage,
     )
 }
@@ -263,10 +430,11 @@ fun NowPlayingCompletedMode() {
 @Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
 @Composable
 fun NowPlayingCompletedModeEmptyPaused() {
+    val cover = remember { warmCoverArt() }
     NowPlayingModePreview(
         phase = Phase.Paused,
         textMode = PlaybackTextMode.CompletedWords,
-        bitmap = warmCoverArt(),
+        bitmap = cover,
         overridePassage = ChapterPassage(second, excerpt, WordRange(0, WrappedWord.length), completedWord = null),
     )
 }
@@ -275,10 +443,11 @@ fun NowPlayingCompletedModeEmptyPaused() {
 @Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
 @Composable
 fun NowPlayingHiddenModeRealCover() {
+    val cover = remember { coolCoverArt() }
     NowPlayingModePreview(
         phase = Phase.Playing,
         textMode = PlaybackTextMode.Hidden,
-        bitmap = coolCoverArt(),
+        bitmap = cover,
     )
 }
 
@@ -293,40 +462,11 @@ fun NowPlayingHiddenModeProceduralCover() {
     )
 }
 
-@Composable
-private fun NowPlayingModePreview(
-    phase: Phase,
-    textMode: PlaybackTextMode,
-    bitmap: Bitmap?,
-    overridePassage: ChapterPassage = passage,
-) {
-    val book = books.first()
-    val chapter = book.chapters[1]
-    val state = history.copy(
-        activeChapter = if (phase != Phase.Paused) second else null,
-        phase = phase,
-        textMode = textMode,
-        passage = overridePassage,
-    )
-    val controls = remember(state) { previewControls(state) }
-    MorsebookTheme {
-        NowPlayingScreen(
-            book = book,
-            chapter = chapter,
-            playbackState = state,
-            playback = controls,
-            anchor = null,
-            onBack = {},
-            coverBitmapOverride = bitmap,
-        )
-    }
-}
-
 @PreviewTest
 @Preview(device = "spec:width=400dp,height=320dp,dpi=240", locale = "en-US")
 @Composable
 fun PlaybackSettingsDrawer() {
-    MorsebookTheme {
+    PreviewHost {
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -343,47 +483,32 @@ fun PlaybackSettingsDrawer() {
     }
 }
 
+@PreviewTest
+@Preview(device = "spec:width=400dp,height=560dp,dpi=240", fontScale = 2.0f, locale = "en-US")
 @Composable
-private fun NowPlayingBackdropPreview(phase: Phase, bitmap: Bitmap?) {
-    val book = books.first()
-    val chapter = book.chapters[1]
-    val state = history.copy(
-        activeChapter = if (phase != Phase.Paused) second else null,
-        phase = phase,
-    )
-    val controls = remember(state) { previewControls(state) }
-    MorsebookTheme {
-        NowPlayingScreen(
-            book = book,
-            chapter = chapter,
-            playbackState = state,
-            playback = controls,
-            anchor = null,
-            onBack = {},
-            coverBitmapOverride = bitmap,
-        )
+fun PlaybackSettingsDrawerLargeFont() {
+    PreviewHost {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            Box(Modifier.padding(top = 16.dp)) {
+                PlaybackSettingsSheetContent(
+                    settings = history.settings,
+                    textMode = history.textMode,
+                    onAdjustSettings = { _, _ -> },
+                    onSelectTextMode = {},
+                )
+            }
+        }
     }
 }
 
-private fun warmCoverArt(): Bitmap = Bitmap.createBitmap(160, 240, Bitmap.Config.ARGB_8888).also { bmp ->
-    val canvas = Canvas(bmp)
-    val paint = Paint()
-    paint.color = AndroidColor.rgb(122, 74, 42); canvas.drawRect(0f, 0f, 160f, 140f, paint)
-    paint.color = AndroidColor.rgb(66, 44, 30); canvas.drawRect(0f, 140f, 160f, 240f, paint)
-}
-
-private fun coolCoverArt(): Bitmap = Bitmap.createBitmap(160, 240, Bitmap.Config.ARGB_8888).also { bmp ->
-    val canvas = Canvas(bmp)
-    val paint = Paint()
-    paint.color = AndroidColor.rgb(20, 74, 118); canvas.drawRect(0f, 0f, 160f, 150f, paint)
-    paint.color = AndroidColor.rgb(16, 40, 68); canvas.drawRect(0f, 150f, 160f, 240f, paint)
-}
-
 @PreviewTest
-@Preview(widthDp = 400, heightDp = 500, locale = "en-US")
+@Preview(device = "spec:width=400dp,height=500dp,dpi=240", locale = "en-US")
 @Composable
 fun ManuallyScrolledPassage() {
-    MorsebookTheme {
+    PreviewHost {
         Surface(Modifier.fillMaxSize()) {
             Box(Modifier.padding(horizontal = 20.dp)) {
                 val anchor = remember { mutableStateOf<Int?>(excerpt.indexOf("Line 7.")) }
@@ -398,7 +523,7 @@ fun ManuallyScrolledPassage() {
 @Composable
 fun CoverArtThumbnails() {
     val samples = remember { previewCoverSamples() }
-    MorsebookTheme {
+    PreviewHost {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text("Canvas (#0F131A) · Thumbnail 32×48", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -425,7 +550,7 @@ fun CoverArtThumbnails() {
 @Composable
 fun CoverArtHeroes() {
     val samples = remember { previewCoverSamples() }
-    MorsebookTheme {
+    PreviewHost {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text("Hero 160×240 · Canvas (#0F131A)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -457,7 +582,7 @@ fun ProceduralCovers() {
             PreviewCoverSample("Émile", Metadata.newBuilder().setId("pg-5427").setTitle("Émile").build(), null),
         )
     }
-    MorsebookTheme {
+    PreviewHost {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text("Procedural · Thumbnail 32×48", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -475,7 +600,7 @@ fun ProceduralCovers() {
 @Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
 @Composable
 fun FindBooksEmpty() {
-    MorsebookTheme {
+    PreviewHost {
         FindBooksScreen(
             query = "",
             results = emptyList(),
@@ -494,52 +619,93 @@ fun FindBooksEmpty() {
 @PreviewTest
 @Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
 @Composable
-fun FindBooksResults() {
-    val thumbBytes = remember {
-        ByteString.newOutput().apply {
-            warmCoverArt().compress(Bitmap.CompressFormat.WEBP_LOSSY, 80, this)
-        }.toByteString()
-    }
-    val withCover = CatalogBook(
-        Metadata.newBuilder()
-            .setId("se-pride")
-            .setTitle("Pride and Prejudice")
-            .addAuthors("Jane Austen")
-            .addSubjects("England -- Fiction")
-            .setSource(Source.newBuilder().setType(SourceType.STANDARD_EBOOKS).setExternalId("jane-austen/pride-and-prejudice"))
-            .setCoverArt(CoverArt.newBuilder().setThumbnailWebp(thumbBytes))
-            .build(),
-    )
-    val installedMatch = CatalogBook(
-        Metadata.newBuilder()
-            .setId("call")
-            .setTitle("The Call of the Wild")
-            .addAuthors("Jack London")
-            .setSource(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG).setExternalId("215"))
-            .build(),
-    )
-    val proceduralOnly = CatalogBook(
-        Metadata.newBuilder()
-            .setId("pg-1404")
-            .setTitle("The Federalist Papers")
-            .addAuthors("Alexander Hamilton")
-            .addAuthors("James Madison")
-            .addAuthors("John Jay")
-            .setSource(Source.newBuilder().setType(SourceType.PROJECT_GUTENBERG).setExternalId("1404"))
-            .build(),
-    )
-    MorsebookTheme {
-        FindBooksScreen(
-            query = "classic",
-            results = listOf(withCover, installedMatch, proceduralOnly),
-            searching = false,
+fun BookDetailsInstalled() {
+    val entry = previewCatalogEntry()
+    val cover = remember { coolCoverArt() }
+    PreviewHost {
+        BookDetailsScreen(
+            entry = entry,
+            installedBook = Book(entry.metadata),
+            isUnavailable = false,
+            isPendingDeletion = false,
+            adding = false,
             error = null,
-            installedById = mapOf(books.first().id to books.first()),
-            onQueryChange = {},
-            onRetry = {},
-            onSelect = {},
             onBack = {},
+            onPrimaryAction = {},
             bottomBarClearance = MINI_PLAYER_CLEARANCE,
+            coverBitmapOverride = cover,
+        )
+    }
+}
+
+@PreviewTest
+@Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
+@Composable
+fun BookDetailsRepairAdding() {
+    PreviewHost {
+        BookDetailsScreen(
+            entry = previewCatalogEntry(),
+            installedBook = null,
+            isUnavailable = true,
+            isPendingDeletion = false,
+            adding = true,
+            error = null,
+            onBack = {},
+            onPrimaryAction = {},
+            coverBitmapOverride = null,
+        )
+    }
+}
+
+// --- Shared Preview Helpers ---
+
+@Composable
+private fun NowPlayingModePreview(
+    phase: Phase,
+    textMode: PlaybackTextMode,
+    bitmap: Bitmap?,
+    overridePassage: ChapterPassage = passage,
+) {
+    val book = books.first()
+    val chapter = book.chapters[1]
+    val state = history.copy(
+        activeChapter = if (phase != Phase.Paused) second else null,
+        phase = phase,
+        textMode = textMode,
+        passage = overridePassage,
+    )
+    val controls = remember(state) { previewControls(state) }
+    PreviewHost {
+        NowPlayingScreen(
+            book = book,
+            chapter = chapter,
+            playbackState = state,
+            playback = controls,
+            anchor = null,
+            onBack = {},
+            coverBitmapOverride = bitmap,
+        )
+    }
+}
+
+@Composable
+private fun NowPlayingBackdropPreview(phase: Phase, bitmap: Bitmap?) {
+    val book = books.first()
+    val chapter = book.chapters[1]
+    val state = history.copy(
+        activeChapter = if (phase != Phase.Paused) second else null,
+        phase = phase,
+    )
+    val controls = remember(state) { previewControls(state) }
+    PreviewHost {
+        NowPlayingScreen(
+            book = book,
+            chapter = chapter,
+            playbackState = state,
+            playback = controls,
+            anchor = null,
+            onBack = {},
+            coverBitmapOverride = bitmap,
         )
     }
 }
@@ -556,83 +722,18 @@ private fun previewCatalogEntry() = CatalogBook(
         .build(),
 )
 
-@PreviewTest
-@Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
-@Composable
-fun BookDetailsAdd() {
-    MorsebookTheme {
-        BookDetailsScreen(
-            entry = previewCatalogEntry(),
-            installedBook = null,
-            isUnavailable = false,
-            isPendingDeletion = false,
-            adding = false,
-            error = null,
-            onBack = {},
-            onPrimaryAction = {},
-            bottomBarClearance = MINI_PLAYER_CLEARANCE,
-            coverBitmapOverride = warmCoverArt(),
-        )
-    }
+private fun warmCoverArt(): Bitmap = Bitmap.createBitmap(160, 240, Bitmap.Config.ARGB_8888).also { bmp ->
+    val canvas = Canvas(bmp)
+    val paint = Paint()
+    paint.color = AndroidColor.rgb(122, 74, 42); canvas.drawRect(0f, 0f, 160f, 140f, paint)
+    paint.color = AndroidColor.rgb(66, 44, 30); canvas.drawRect(0f, 140f, 160f, 240f, paint)
 }
 
-@PreviewTest
-@Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
-@Composable
-fun BookDetailsInstalled() {
-    val entry = previewCatalogEntry()
-    MorsebookTheme {
-        BookDetailsScreen(
-            entry = entry,
-            installedBook = Book(entry.metadata),
-            isUnavailable = false,
-            isPendingDeletion = false,
-            adding = false,
-            error = null,
-            onBack = {},
-            onPrimaryAction = {},
-            bottomBarClearance = MINI_PLAYER_CLEARANCE,
-            coverBitmapOverride = coolCoverArt(),
-        )
-    }
-}
-
-@PreviewTest
-@Preview(device = "spec:width=400dp,height=840dp,dpi=240", locale = "en-US")
-@Composable
-fun BookDetailsRepairAdding() {
-    MorsebookTheme {
-        BookDetailsScreen(
-            entry = previewCatalogEntry(),
-            installedBook = null,
-            isUnavailable = true,
-            isPendingDeletion = false,
-            adding = true,
-            error = null,
-            onBack = {},
-            onPrimaryAction = {},
-            coverBitmapOverride = null,
-        )
-    }
-}
-
-@PreviewTest
-@Preview(device = "spec:width=640dp,height=360dp,dpi=240", locale = "en-US")
-@Composable
-fun BookDetailsCompactHeight() {
-    MorsebookTheme {
-        BookDetailsScreen(
-            entry = previewCatalogEntry(),
-            installedBook = null,
-            isUnavailable = false,
-            isPendingDeletion = false,
-            adding = false,
-            error = null,
-            onBack = {},
-            onPrimaryAction = {},
-            coverBitmapOverride = warmCoverArt(),
-        )
-    }
+private fun coolCoverArt(): Bitmap = Bitmap.createBitmap(160, 240, Bitmap.Config.ARGB_8888).also { bmp ->
+    val canvas = Canvas(bmp)
+    val paint = Paint()
+    paint.color = AndroidColor.rgb(20, 74, 118); canvas.drawRect(0f, 0f, 160f, 150f, paint)
+    paint.color = AndroidColor.rgb(16, 40, 68); canvas.drawRect(0f, 150f, 160f, 240f, paint)
 }
 
 private data class PreviewCoverSample(val label: String, val book: Metadata, val bitmap: Bitmap?)
@@ -649,7 +750,6 @@ private fun CoverSampleRow(samples: List<PreviewCoverSample>, size: CoverArtSize
     }
 }
 
-// Clean, low-entropy flat-band synthetic covers for #104 screenshot baselines.
 private fun previewCoverSamples(): List<PreviewCoverSample> {
     fun meta(id: String, type: SourceType, ext: String) = Metadata.newBuilder()
         .setId(id).setTitle(id).setSource(Source.newBuilder().setType(type).setExternalId(ext)).build()
@@ -666,12 +766,6 @@ private fun previewCoverSamples(): List<PreviewCoverSample> {
         PreviewCoverSample("PG Jacket", meta("pg-1", SourceType.PROJECT_GUTENBERG, "1342"), art(AndroidColor.rgb(238, 228, 207), AndroidColor.rgb(228, 216, 194), AndroidColor.rgb(138, 56, 48))),
         PreviewCoverSample("Fallback", meta("pg-2", SourceType.PROJECT_GUTENBERG, "1300"), null),
     )
-}
-
-@Composable
-private fun Screen(playback: PlaybackState) {
-    val controls = remember(playback) { previewControls(playback) }
-    MorsebookTheme { LibraryBrowser(books, controls) }
 }
 
 private fun previewControls(playback: PlaybackState) = object : PlaybackControls {
