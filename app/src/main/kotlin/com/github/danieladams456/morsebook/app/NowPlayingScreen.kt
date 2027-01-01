@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -81,6 +82,7 @@ import morsebook.v1.Chapter
 
 internal const val NOW_PLAYING_SCREEN_TEST_TAG = "now-playing-screen"
 internal const val NOW_PLAYING_COVER_TEST_TAG = "now-playing-cover"
+internal const val NOW_PLAYING_OVERFLOW_BUTTON_TEST_TAG = "now-playing-overflow-button"
 internal const val PLAYBACK_STARTING_RING_TEST_TAG = "playback-starting-ring"
 internal const val BACK_15_BUTTON_TEST_TAG = "back-15-button"
 internal const val PLAYBACK_SETTINGS_TRIGGER_TEST_TAG = "playback-settings-trigger"
@@ -115,8 +117,11 @@ internal fun NowPlayingScreen(
     val isPlaying = isActiveChapter && playbackState.phase == Phase.Playing
     val isStarting = isActiveChapter && playbackState.phase == Phase.Starting
     val active = isActiveChapter && playbackState.phase != Phase.Paused
+    val isRead = key in playbackState.readChapters
+    val isPartial = !isRead && key in playbackState.bookmarks
     val isHiddenMode = playbackState.textMode == PlaybackTextMode.Hidden
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var overflowOpen by remember(key) { mutableStateOf(false) }
 
     // Retain an end-of-chapter completed passage only if playback finished during this screen visit;
     // reopening an already-read chapter from Book starts cleanly at offset 0.
@@ -213,6 +218,38 @@ internal fun NowPlayingScreen(
                                     },
                                     tint = MaterialTheme.colorScheme.onSurface,
                                 )
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Box(Modifier.offset(x = 12.dp)) {
+                                IconButton(
+                                    onClick = { overflowOpen = true },
+                                    modifier = Modifier.testTag(NOW_PLAYING_OVERFLOW_BUTTON_TEST_TAG),
+                                ) {
+                                    Icon(
+                                        imageVector = MorsebookIcons.MoreVert,
+                                        contentDescription = "More options",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = overflowOpen,
+                                    onDismissRequest = { overflowOpen = false },
+                                ) {
+                                    ChapterActionMenuItems(
+                                        isRead = isRead,
+                                        isPartial = isPartial,
+                                        onMarkRead = {
+                                            overflowOpen = false
+                                            anchor?.value = null
+                                            playback.setRead(key, true)
+                                        },
+                                        onMarkUnread = {
+                                            overflowOpen = false
+                                            anchor?.value = null
+                                            playback.setRead(key, false)
+                                        },
+                                    )
+                                }
                             }
                         }
 
@@ -330,6 +367,7 @@ internal fun NowPlayingCompactHeader(
             book = book.metadata,
             bitmap = coverBitmap,
             size = CoverArtSize.Compact,
+            crossfadeUpgrade = true,
             modifier = Modifier
                 .testTag(NOW_PLAYING_COVER_TEST_TAG)
                 .graphicsLayer {
@@ -420,6 +458,7 @@ internal fun NowPlayingHiddenCoverFocus(
             book = book.metadata,
             bitmap = coverBitmap,
             size = coverSize,
+            crossfadeUpgrade = true,
             modifier = Modifier
                 .testTag(NOW_PLAYING_COVER_TEST_TAG)
                 .graphicsLayer {

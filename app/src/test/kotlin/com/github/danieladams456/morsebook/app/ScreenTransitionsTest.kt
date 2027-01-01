@@ -107,14 +107,14 @@ class ScreenTransitionsTest {
 
         ui.onNodeWithContentDescription("Back").performClick()
         ui.onNodeWithContentDescription("Find Books").performClick()
-        ui.onNodeWithText("Find Books").assertIsDisplayed()
+        ui.onNodeWithTag(FIND_BOOKS_SCREEN_TEST_TAG).assertIsDisplayed()
         val boundsOnFindBooks = ui.onNodeWithTag(MINI_PLAYER_TEST_TAG).fetchSemanticsNode().boundsInRoot
         assertBoundsClose(boundsOnLibrary, boundsOnFindBooks)
 
-        ui.onNodeWithText("Search by title or author").performTextInput("alice")
+        ui.onNodeWithText(FIND_BOOKS_SEARCH_PLACEHOLDER).performTextInput("alice")
         ui.waitUntil(10_000) { ui.onAllNodesWithText("Alice").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("Alice").performClick()
-        ui.onNodeWithText("Book Details").assertIsDisplayed()
+        ui.onNodeWithTag(BOOK_DETAILS_SCREEN_TEST_TAG).assertIsDisplayed()
         val boundsOnBookDetails = ui.onNodeWithTag(MINI_PLAYER_TEST_TAG).fetchSemanticsNode().boundsInRoot
         assertBoundsClose(boundsOnLibrary, boundsOnBookDetails)
 
@@ -146,7 +146,7 @@ class ScreenTransitionsTest {
         ui.mainClock.autoAdvance = true
         ui.waitForIdle()
         ui.onNodeWithTag(NOW_PLAYING_SCREEN_TEST_TAG).assertDoesNotExist()
-        ui.onNodeWithText("Book Details").assertIsDisplayed()
+        ui.onNodeWithTag(BOOK_DETAILS_SCREEN_TEST_TAG).assertIsDisplayed()
         assertBoundsClose(boundsOnLibrary, ui.onNodeWithTag(MINI_PLAYER_TEST_TAG).fetchSemanticsNode().boundsInRoot)
     }
 
@@ -207,16 +207,16 @@ class ScreenTransitionsTest {
 
         // 2. Push Find Books, search & scroll, push Book Details, pop -> Find Books query & scroll preserved
         ui.onNodeWithContentDescription("Find Books").performClick()
-        ui.onNodeWithText("Search by title or author").performTextInput("Adventure")
+        ui.onNodeWithText(FIND_BOOKS_SEARCH_PLACEHOLDER).performTextInput("Adventure")
         ui.waitUntil(10_000) { ui.onAllNodesWithText("Adventure Book 01").fetchSemanticsNodes().isNotEmpty() }
         ui.onNode(hasScrollToIndexAction()).performScrollToIndex(15)
         ui.onNodeWithText("Adventure Book 18").assertIsDisplayed().performClick()
-        ui.onNodeWithText("Book Details").assertIsDisplayed()
+        ui.onNodeWithTag(BOOK_DETAILS_SCREEN_TEST_TAG).assertIsDisplayed()
 
         ui.onNodeWithContentDescription("Back").performClick()
-        ui.onNodeWithText("Find Books").assertIsDisplayed()
+        ui.onNodeWithTag(FIND_BOOKS_SCREEN_TEST_TAG).assertIsDisplayed()
         ui.onNodeWithText("Adventure Book 18").assertIsDisplayed()
-        ui.onNodeWithText("Book Details").assertDoesNotExist()
+        ui.onNodeWithTag(BOOK_DETAILS_SCREEN_TEST_TAG).assertDoesNotExist()
     }
 
     @Test
@@ -282,7 +282,7 @@ class ScreenTransitionsTest {
         // 3. Interrupt Find Books -> Book Details mid-transition via system Back -> settles cleanly on Find Books
         ui.onNodeWithContentDescription("Back").performClick()
         ui.onNodeWithContentDescription("Find Books").performClick()
-        ui.onNodeWithText("Search by title or author").performTextInput("alice")
+        ui.onNodeWithText(FIND_BOOKS_SEARCH_PLACEHOLDER).performTextInput("alice")
         ui.waitUntil(10_000) { ui.onAllNodesWithText("Alice").fetchSemanticsNodes().isNotEmpty() }
         ui.mainClock.autoAdvance = false
         ui.onNodeWithText("Alice").performClick()
@@ -290,19 +290,19 @@ class ScreenTransitionsTest {
         ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
         ui.mainClock.autoAdvance = true
         ui.waitForIdle()
-        ui.onNodeWithText("Find Books").assertIsDisplayed()
-        ui.onNodeWithText("Book Details").assertDoesNotExist()
+        ui.onNodeWithTag(FIND_BOOKS_SCREEN_TEST_TAG).assertIsDisplayed()
+        ui.onNodeWithTag(BOOK_DETAILS_SCREEN_TEST_TAG).assertDoesNotExist()
 
         // 4. Rapid double-tap Back on Book Details does not double-pop Find Books out to Library
         ui.onNodeWithText("Alice").performClick()
-        ui.onNodeWithText("Book Details").assertIsDisplayed()
+        ui.onNodeWithTag(BOOK_DETAILS_SCREEN_TEST_TAG).assertIsDisplayed()
         ui.mainClock.autoAdvance = false
         ui.onNodeWithContentDescription("Back").performClick()
         ui.onNodeWithContentDescription("Back").performClick()
         ui.mainClock.autoAdvance = true
         ui.waitForIdle()
-        ui.onNodeWithText("Find Books").assertIsDisplayed()
-        ui.onNodeWithText("Book Details").assertDoesNotExist()
+        ui.onNodeWithTag(FIND_BOOKS_SCREEN_TEST_TAG).assertIsDisplayed()
+        ui.onNodeWithTag(BOOK_DETAILS_SCREEN_TEST_TAG).assertDoesNotExist()
     }
 
     @Test fun postInstallRewriteTransitionsCleanlyFromBookDetailsToInstalledBook() {
@@ -331,15 +331,15 @@ class ScreenTransitionsTest {
 
         ui.waitUntil(10_000) { ui.onAllNodesWithText("Library").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithContentDescription("Find Books").performClick()
-        ui.onNodeWithText("Search by title or author").performTextInput("alice")
+        ui.onNodeWithText(FIND_BOOKS_SEARCH_PLACEHOLDER).performTextInput("alice")
         ui.waitUntil(10_000) { ui.onAllNodesWithText("Alice").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("Alice").performClick()
-        ui.onNodeWithText("Book Details").assertIsDisplayed()
+        ui.onNodeWithTag(BOOK_DETAILS_SCREEN_TEST_TAG).assertIsDisplayed()
 
         ui.onNodeWithText("Add to Library").performClick()
         ui.waitUntil(10_000) { ui.onAllNodesWithText("Two").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithTag(BOOK_SCREEN_TEST_TAG).assertIsDisplayed()
-        ui.onNodeWithText("Book Details").assertDoesNotExist()
+        ui.onNodeWithTag(BOOK_DETAILS_SCREEN_TEST_TAG).assertDoesNotExist()
 
         // Single Back goes directly to Library (catalog route was cleanly replaced)
         ui.onNodeWithContentDescription("Back").performClick()

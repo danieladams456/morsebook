@@ -9,15 +9,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -40,12 +36,14 @@ import com.github.danieladams456.morsebook.app.ui.BookCoverArt
 import com.github.danieladams456.morsebook.app.ui.CoverArtSize
 import com.github.danieladams456.morsebook.app.ui.CoverBackdrop
 import com.github.danieladams456.morsebook.app.ui.MorsebookIcons
+import com.github.danieladams456.morsebook.app.ui.MorsebookPrimaryPillButton
 import com.github.danieladams456.morsebook.app.ui.MorsebookProgressIndicator
 import com.github.danieladams456.morsebook.app.ui.MorsebookTheme
 import com.github.danieladams456.morsebook.app.ui.rememberCoverArtBitmap
 import com.github.danieladams456.morsebook.app.ui.rememberCoverTint
 import com.github.danieladams456.morsebook.catalog.CatalogSelection
 
+internal const val BOOK_DETAILS_SCREEN_TEST_TAG = "book-details-screen"
 internal const val BOOK_DETAILS_COVER_TEST_TAG = "book-details-cover"
 internal const val BOOK_DETAILS_PORTRAIT_HEADER_TEST_TAG = "book-details-portrait-header"
 internal const val BOOK_DETAILS_COMPACT_HEADER_TEST_TAG = "book-details-compact-header"
@@ -87,13 +85,15 @@ internal fun BookDetailsScreen(
 
     CoverBackdrop(
         tint = backdropTint,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag(BOOK_DETAILS_SCREEN_TEST_TAG)
+            .semantics { paneTitle = "Book Details" },
     ) {
         Scaffold(
             containerColor = Color.Transparent,
             topBar = {
-                CatalogTopBar(
-                    title = "Book Details",
+                BackOnlyTopBar(
                     backEnabled = !adding,
                     onBack = onBack,
                 )
@@ -200,6 +200,7 @@ private fun BookDetailsPortraitHeader(
             book = entry.metadata,
             bitmap = coverBitmap,
             size = CoverArtSize.Hero,
+            crossfadeUpgrade = true,
             modifier = Modifier.testTag(BOOK_DETAILS_COVER_TEST_TAG),
         )
         Spacer(Modifier.height(20.dp))
@@ -242,11 +243,8 @@ private fun BookDetailsPortraitHeader(
             BookDetailsPrimaryCta(
                 label = ctaLabel,
                 enabled = !adding,
+                compact = false,
                 onClick = onPrimaryAction,
-                modifier = Modifier
-                    .widthIn(max = 340.dp)
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp),
             )
         }
     }
@@ -273,6 +271,7 @@ private fun BookDetailsCompactHeader(
             book = entry.metadata,
             bitmap = coverBitmap,
             size = BOOK_DETAILS_COMPACT_COVER_SIZE,
+            crossfadeUpgrade = true,
             modifier = Modifier.testTag(BOOK_DETAILS_COVER_TEST_TAG),
         )
         Column(
@@ -314,8 +313,8 @@ private fun BookDetailsCompactHeader(
                 BookDetailsPrimaryCta(
                     label = ctaLabel,
                     enabled = !adding,
+                    compact = true,
                     onClick = onPrimaryAction,
-                    modifier = Modifier.heightIn(min = 48.dp),
                 )
             }
         }
@@ -346,19 +345,14 @@ private fun InstalledEditionCue() {
 private fun BookDetailsPrimaryCta(
     label: String,
     enabled: Boolean,
+    compact: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Button(
+    MorsebookPrimaryPillButton(
         onClick = onClick,
         enabled = enabled,
-        shape = CircleShape,
-        colors = ButtonDefaults.buttonColors(
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            disabledContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-            disabledContentColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.75f),
-        ),
+        compact = compact,
         modifier = modifier.testTag(BOOK_DETAILS_CTA_TEST_TAG),
     ) {
         Text(

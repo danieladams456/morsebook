@@ -25,8 +25,10 @@ import com.github.danieladams456.morsebook.DEFAULT_WPM
 import com.github.danieladams456.morsebook.MorsePcmStream
 import com.github.danieladams456.morsebook.StreamOptions
 import com.github.danieladams456.morsebook.SynthesisOptions
+import com.github.danieladams456.morsebook.app.BOOK_DETAILS_SCREEN_TEST_TAG
 import com.github.danieladams456.morsebook.app.CatalogBrowser
 import com.github.danieladams456.morsebook.app.FIND_BOOKS_SEARCH_FIELD_TEST_TAG
+import com.github.danieladams456.morsebook.app.FIND_BOOKS_SEARCH_PLACEHOLDER
 import com.github.danieladams456.morsebook.app.LibraryBrowser
 import com.github.danieladams456.morsebook.app.data.ReadingDatabase
 import com.github.danieladams456.morsebook.app.data.loadReading
@@ -96,7 +98,7 @@ class CatalogJourneyTest {
         }
         waitFor("Library")
         ui.onNodeWithContentDescription("Find Books").performClick()
-        ui.onNodeWithText("Search by title or author").performTextInput("author")
+        ui.onNodeWithText(FIND_BOOKS_SEARCH_PLACEHOLDER).performTextInput("author")
         waitFor("Alice")
         ui.waitUntil(10_000) {
             ui.onAllNodesWithTag("cover-thumbnail", useUnmergedTree = true)
@@ -157,10 +159,10 @@ class CatalogJourneyTest {
         }
         waitFor("Library")
         ui.onNodeWithContentDescription("Find Books").performClick()
-        ui.onNodeWithText("Search by title or author").performTextInput("author")
+        ui.onNodeWithText(FIND_BOOKS_SEARCH_PLACEHOLDER).performTextInput("author")
         waitFor("Alice")
         ui.onNodeWithText("Alice").performClick()
-        ui.onNodeWithText("Book Details").assertExists()
+        ui.onNodeWithTag(BOOK_DETAILS_SCREEN_TEST_TAG).assertExists()
         ui.onNodeWithText("Standard Ebooks").assertDoesNotExist()
         ui.onNodeWithText("Add to Library").performClick()
         waitFor("Two")
@@ -351,7 +353,7 @@ class CatalogJourneyTest {
                 StandardEbooksImporter(fakeCallFactory { _, _ -> throw IOException("Offline") })))
         model.select(entry)
         ui.setContent { MorsebookTheme { CatalogBrowser(model, {}, {}) } }
-        ui.onNodeWithText("Book Details").assertExists()
+        ui.onNodeWithTag(BOOK_DETAILS_SCREEN_TEST_TAG).assertExists()
         ui.onNodeWithText("Standard Ebooks").assertDoesNotExist()
         ui.onNodeWithText("This edition is in your Library.").assertDoesNotExist()
         ui.onNodeWithText("Add to Library").performClick()
@@ -475,14 +477,14 @@ class CatalogJourneyTest {
         assertEquals(0, loads.get())
         ui.onNodeWithContentDescription("Find Books").performClick()
         waitFor { loads.get() == 1 }
-        ui.onNodeWithText("Search by title or author").performTextInput("Writ")
+        ui.onNodeWithText(FIND_BOOKS_SEARCH_PLACEHOLDER).performTextInput("Writ")
         ui.mainClock.advanceTimeBy(200)
-        ui.onNodeWithText("Search by title or author").performTextInput("er")
+        ui.onNodeWithText(FIND_BOOKS_SEARCH_PLACEHOLDER).performTextInput("er")
         ready.countDown()
         waitFor("Title 200")
         ui.onNode(hasScrollToIndexAction()).performScrollToIndex(14)
         ui.onNodeWithText("Title 214").performClick()
-        ui.onNodeWithText("Book Details").assertExists()
+        ui.onNodeWithTag(BOOK_DETAILS_SCREEN_TEST_TAG).assertExists()
         scenario.recreate()
         render()
         ui.onNodeWithText("Title 214").assertExists()
@@ -501,7 +503,7 @@ class CatalogJourneyTest {
         ui.onNodeWithContentDescription("Find Books").performClick()
         waitFor { loads.get() == 2 }
         ui.onNodeWithText("Title 214").assertDoesNotExist()
-        ui.onNodeWithText("Search by title or author").performTextInput("215")
+        ui.onNodeWithText(FIND_BOOKS_SEARCH_PLACEHOLDER).performTextInput("215")
         waitFor("Title 215")
         ui.onNodeWithText("Title 215").performClick()
         ui.onNodeWithText("This edition is in your Library.").assertExists()
@@ -530,7 +532,7 @@ class CatalogJourneyTest {
         }
         waitFor("Library")
         ui.onNodeWithContentDescription("Find Books").performClick()
-        ui.onNodeWithText("Search by title or author").performTextInput("late")
+        ui.onNodeWithText(FIND_BOOKS_SEARCH_PLACEHOLDER).performTextInput("late")
         waitFor { started.count == 0L }
         val previous = browser
         val scope = previous.viewModelScope.coroutineContext.job
@@ -571,7 +573,7 @@ class CatalogJourneyTest {
         }
         waitFor("Library")
         ui.onNodeWithContentDescription("Find Books").performClick()
-        ui.onNodeWithText("Search by title or author").performTextInput("carroll alice")
+        ui.onNodeWithText(FIND_BOOKS_SEARCH_PLACEHOLDER).performTextInput("carroll alice")
         waitFor("Alice in Wonderland")
         ui.onNodeWithText("Alice in Wonderland").performClick()
         ui.onNodeWithText("Fantasy").assertExists()

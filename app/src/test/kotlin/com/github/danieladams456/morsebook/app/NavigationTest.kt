@@ -170,14 +170,14 @@ class NavigationTest {
         }
         ui.waitUntil(10_000) { ui.onAllNodesWithText("Library").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithContentDescription("Find Books").performClick()
-        ui.onNodeWithText("Search by title or author").performTextInput("alice")
+        ui.onNodeWithText(FIND_BOOKS_SEARCH_PLACEHOLDER).performTextInput("alice")
         ui.waitUntil(10_000) { ui.onAllNodesWithText("Alice").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("Alice").performClick()
-        ui.onNodeWithText("Book Details").assertIsDisplayed()
+        ui.onNodeWithTag(BOOK_DETAILS_SCREEN_TEST_TAG).assertIsDisplayed()
 
         // System Back on Book Details returns to Find Books without clearing CatalogBrowserModel
         ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
-        ui.onNodeWithText("Find Books").assertIsDisplayed()
+        ui.onNodeWithTag(FIND_BOOKS_SCREEN_TEST_TAG).assertIsDisplayed()
         assertEquals(0, cleared.get())
 
         // Reopen Book Details and start Add to Library; system Back must be blocked while adding
@@ -185,7 +185,7 @@ class NavigationTest {
         ui.onNodeWithText("Add to Library").performClick()
         ui.waitUntil(10_000) { importStarted.isCompleted }
         ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
-        ui.onNodeWithText("Book Details").assertIsDisplayed()
+        ui.onNodeWithTag(BOOK_DETAILS_SCREEN_TEST_TAG).assertIsDisplayed()
         assertEquals(0, cleared.get())
 
         // Release import failure -> system Back pops Book Details -> Find Books -> Library & clears ViewModel
@@ -195,7 +195,7 @@ class NavigationTest {
                 .fetchSemanticsNodes().isNotEmpty()
         }
         ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
-        ui.onNodeWithText("Find Books").assertIsDisplayed()
+        ui.onNodeWithTag(FIND_BOOKS_SCREEN_TEST_TAG).assertIsDisplayed()
         assertEquals(0, cleared.get())
 
         ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
@@ -520,7 +520,7 @@ class NavigationTest {
         // Visible on Find Books & Book Details; tapping expands Now Playing with chevron and preserves Catalog state
         ui.onNodeWithContentDescription("Find Books").performClick()
         ui.onNodeWithTag(MINI_PLAYER_TEST_TAG).assertIsDisplayed()
-        ui.onNodeWithText("Search by title or author").performTextInput("alice")
+        ui.onNodeWithText(FIND_BOOKS_SEARCH_PLACEHOLDER).performTextInput("alice")
         ui.waitUntil(10_000) { ui.onAllNodesWithText("Alice").fetchSemanticsNodes().isNotEmpty() }
 
         // Expand from Find Books -> Now Playing hides Mini Player and shows chevron (not Back arrow)
@@ -533,19 +533,19 @@ class NavigationTest {
 
         // Collapsing via chevron returns to Find Books with query & results intact
         ui.onNodeWithContentDescription("Collapse Now Playing").performClick()
-        ui.onNodeWithText("Find Books").assertIsDisplayed()
+        ui.onNodeWithTag(FIND_BOOKS_SCREEN_TEST_TAG).assertIsDisplayed()
         ui.onNodeWithText("Alice").assertIsDisplayed()
         ui.onNodeWithTag(MINI_PLAYER_TEST_TAG).assertIsDisplayed()
 
         // Open Book Details, expand from Mini Player, collapse via system Back -> Book Details intact
         ui.onNodeWithText("Alice").performClick()
-        ui.onNodeWithText("Book Details").assertIsDisplayed()
+        ui.onNodeWithTag(BOOK_DETAILS_SCREEN_TEST_TAG).assertIsDisplayed()
         ui.onNodeWithTag(MINI_PLAYER_TEST_TAG).assertIsDisplayed()
         ui.onNodeWithTag(MINI_PLAYER_BODY_TEST_TAG).performClick()
         ui.onNodeWithTag(NOW_PLAYING_SCREEN_TEST_TAG).assertIsDisplayed()
         ui.onNodeWithContentDescription("Collapse Now Playing").assertIsDisplayed()
         ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
-        ui.onNodeWithText("Book Details").assertIsDisplayed()
+        ui.onNodeWithTag(BOOK_DETAILS_SCREEN_TEST_TAG).assertIsDisplayed()
         ui.onNodeWithTag(MINI_PLAYER_TEST_TAG).assertIsDisplayed()
         assertEquals(0, cleared.get())
     }
@@ -707,10 +707,10 @@ class NavigationTest {
         ui.onNodeWithContentDescription("Back").performClick()
         ui.onNodeWithContentDescription("Back").performClick()
         ui.onNodeWithContentDescription("Find Books").performClick()
-        ui.onNodeWithText("Search by title or author").performTextInput("alice")
+        ui.onNodeWithText(FIND_BOOKS_SEARCH_PLACEHOLDER).performTextInput("alice")
         ui.waitUntil(10_000) { ui.onAllNodesWithText("Alice").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("Alice").performClick()
-        ui.onNodeWithText("Book Details").assertIsDisplayed()
+        ui.onNodeWithTag(BOOK_DETAILS_SCREEN_TEST_TAG).assertIsDisplayed()
 
         // Start Add to Library and expand Now Playing from Mini Player while model.adding == true
         ui.onNodeWithText("Add to Library").performClick()

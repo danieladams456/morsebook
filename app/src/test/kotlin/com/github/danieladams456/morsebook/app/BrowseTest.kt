@@ -102,11 +102,11 @@ class BrowseTest {
         ui.onNodeWithText("The Call of the Wild").assertHasNoClickAction()
         ui.onNodeWithText("Unable to load").assertDoesNotExist()
         ui.onNodeWithContentDescription("Find Books").performClick()
-        ui.onNodeWithText("Search by title or author").performTextInput("london wild call")
+        ui.onNodeWithText(FIND_BOOKS_SEARCH_PLACEHOLDER).performTextInput("london wild call")
         val title = "The Call of the Wild"
         ui.waitUntil(10000) { ui.onAllNodesWithText(title, ignoreCase = true).fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText(title, ignoreCase = true).performClick()
-        ui.onNodeWithText("Book Details").assertIsDisplayed()
+        ui.onNodeWithTag(BOOK_DETAILS_SCREEN_TEST_TAG).assertIsDisplayed()
         ui.onNodeWithText("Standard Ebooks").assertDoesNotExist()
         ui.onNodeWithText(message).assertDoesNotExist()
         ui.onNodeWithText("Add to Library").performScrollTo().assertIsDisplayed()

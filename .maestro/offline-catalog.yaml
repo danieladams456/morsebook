@@ -4,14 +4,15 @@ appId: com.github.danieladams456.morsebook
 # edition as installed. Offline fallback should reopen that copy by ID.
 - runFlow: subflows/open-fresh-library.yaml
 - tapOn: Find Books
-- tapOn: Search by title or author
+- tapOn: Find books by title or author
 - inputText: "london wild call"
 - hideKeyboard
 - extendedWaitUntil:
     visible: "(?is).*the call of the wild.*"
     timeout: 30000
 - tapOn: "(?is).*the call of the wild.*"
-- assertVisible: Book Details
+- assertVisible:
+    id: book-details-screen
 - scrollUntilVisible:
     element: Add to Library
     direction: DOWN

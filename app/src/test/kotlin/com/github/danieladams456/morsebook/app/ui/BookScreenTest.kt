@@ -4,11 +4,17 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasProgressBarRangeInfo
@@ -16,6 +22,7 @@ import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -46,6 +53,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -270,15 +278,26 @@ class BookScreenTest {
         ui.onNodeWithTag("chapter-row-04").performClick()
         assertEquals(listOf(ch4), opened)
 
+        // Unread chapter long-press offers Mark as read only (no Reset progress).
         ui.onNodeWithText("Chapter 04").performTouchInput { longClick() }
+        ui.onNodeWithText("Reset progress").assertDoesNotExist()
         ui.onNodeWithText("Mark as read").performClick()
         assertEquals(listOf(ch4 to true), toggled)
         assertEquals(listOf(ch4), opened)
 
+        // Partial chapter long-press offers both Mark as read and Reset progress.
+        ui.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Chapter 02"))
+        ui.onNodeWithText("Chapter 02").performTouchInput { longClick() }
+        ui.onNodeWithText("Mark as read").assertIsDisplayed()
+        ui.onNodeWithText("Reset progress").assertIsDisplayed().performClick()
+        assertEquals(listOf(ch4 to true, ch2 to false), toggled)
+
+        // Read chapter long-press offers Mark as unread only (no Reset progress).
         ui.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Chapter 01"))
         ui.onNodeWithText("Chapter 01").performTouchInput { longClick() }
+        ui.onNodeWithText("Reset progress").assertDoesNotExist()
         ui.onNodeWithText("Mark as unread").performClick()
-        assertEquals(listOf(ch4 to true, ch1 to false), toggled)
+        assertEquals(listOf(ch4 to true, ch2 to false, ch1 to false), toggled)
     }
 
     @Test fun heroActionsAndOverflowMenuHandleResetProgressAndDeleteConfirmations() {
@@ -359,5 +378,75 @@ class BookScreenTest {
         ui.onNodeWithText("Delete book").performClick()
         ui.onNodeWithText("Delete").performClick()
         assertEquals(listOf(book.id), deleted)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w400dp-h840dp-xxhdpi")
+    fun heroCtaUsesUnifiedGoldPillForPlaybackOutlinedPillForResetAndStaticHeroEqualizer() {
+        val book = sampleBook()
+        val ch1 = ChapterKey(book.id, "01")
+        val ch2 = ChapterKey(book.id, "02")
+        val ch3 = ChapterKey(book.id, "03")
+        var state by mutableStateOf(PlaybackState())
+
+        ui.setContent {
+            MorsebookTheme {
+                BookScreen(
+                    book = book,
+                    playbackState = state,
+                    onBack = {},
+                    onOpenChapter = {},
+                    onHeroNowPlaying = {},
+                    onHeroPlay = {},
+                    onSetChapterRead = { _, _ -> },
+                    onResetProgress = {},
+                    onDeleteBook = {},
+                )
+            }
+        }
+
+        fun hasGoldFill(): Boolean {
+            val map = ui.onNodeWithTag(BOOK_HERO_ACTION_TEST_TAG).captureToImage().toPixelMap()
+            val edgePixel = map[map.width / 8, map.height / 2]
+            return edgePixel.red > 0.7f && edgePixel.green > 0.55f && edgePixel.red > edgePixel.blue + 0.35f
+        }
+
+        // Start listening -> unified gold pill
+        ui.onNodeWithTag(BOOK_HERO_ACTION_TEST_TAG)
+            .assertWidthIsAtLeast(MORSEBOOK_PILL_MIN_WIDTH)
+            .assertHeightIsAtLeast(MORSEBOOK_PILL_MIN_HEIGHT)
+        assertTrue(hasGoldFill(), "Expected gold pill fill for Start listening")
+
+        // Now Playing -> unified gold pill, static hero icon while chapter row equalizer animates.
+        // Disable autoAdvance before entering Playing so Compose's test InfiniteAnimationPolicy
+        // allows rememberInfiniteTransition to run under manual test-clock control.
+        ui.mainClock.autoAdvance = false
+        Snapshot.withMutableSnapshot {
+            state = PlaybackState(activeChapter = ch2, lastPlayed = ch2, phase = Phase.Playing)
+        }
+        repeat(2) { ui.mainClock.advanceTimeByFrame() }
+        ui.onNodeWithTag(BOOK_HERO_ACTION_TEST_TAG)
+            .assertWidthIsAtLeast(MORSEBOOK_PILL_MIN_WIDTH)
+            .assertHeightIsAtLeast(MORSEBOOK_PILL_MIN_HEIGHT)
+        assertTrue(hasGoldFill(), "Expected gold pill fill for Now Playing")
+
+        val rowEq = ui.onNodeWithContentDescription("Last played", useUnmergedTree = true)
+        val rowT0 = rowEq.captureToImage().asAndroidBitmap()
+        val heroT0 = ui.onNodeWithTag(BOOK_HERO_ACTION_TEST_TAG).captureToImage().asAndroidBitmap()
+        ui.mainClock.advanceTimeBy(460L)
+        val rowT1 = rowEq.captureToImage().asAndroidBitmap()
+        val heroT1 = ui.onNodeWithTag(BOOK_HERO_ACTION_TEST_TAG).captureToImage().asAndroidBitmap()
+        assertFalse(rowT0.sameAs(rowT1), "Expected active chapter row equalizer to animate while playing")
+        assertTrue(heroT0.sameAs(heroT1), "Expected Book Now Playing hero button icon to remain static")
+        ui.mainClock.autoAdvance = true
+
+        // Completed book -> Reset progress keeps unified pill geometry without primary gold fill
+        ui.runOnIdle { state = PlaybackState(readChapters = setOf(ch1, ch2, ch3)) }
+        ui.waitForIdle()
+        ui.onNodeWithTag(BOOK_HERO_ACTION_TEST_TAG)
+            .assertWidthIsAtLeast(MORSEBOOK_PILL_MIN_WIDTH)
+            .assertHeightIsAtLeast(MORSEBOOK_PILL_MIN_HEIGHT)
+        assertFalse(hasGoldFill(), "Expected Reset progress to use subtle outlined pill rather than gold fill")
     }
 }

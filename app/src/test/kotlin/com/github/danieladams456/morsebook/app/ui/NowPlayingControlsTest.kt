@@ -31,6 +31,8 @@ import com.github.danieladams456.morsebook.WPM_RANGE
 import com.github.danieladams456.morsebook.app.BACK_15_BUTTON_TEST_TAG
 import com.github.danieladams456.morsebook.app.BOOK_PROGRESS_PERCENT_TEST_TAG
 import com.github.danieladams456.morsebook.app.CHAPTER_PROGRESS_PERCENT_TEST_TAG
+import com.github.danieladams456.morsebook.app.NOW_PLAYING_OVERFLOW_BUTTON_TEST_TAG
+import com.github.danieladams456.morsebook.app.NOW_PLAYING_SCREEN_TEST_TAG
 import com.github.danieladams456.morsebook.app.NowPlayingScreen
 import com.github.danieladams456.morsebook.app.PLAYBACK_SETTINGS_SHEET_TEST_TAG
 import com.github.danieladams456.morsebook.app.PlaybackSettingsSheetContent
@@ -79,11 +81,21 @@ class NowPlayingControlsTest {
     private fun testControls(
         stateFlow: MutableStateFlow<PlaybackState>,
         onSeekBy: (Duration) -> Unit = {},
+        onSetRead: (ChapterKey, Boolean) -> Unit = { chapter, read ->
+            val current = stateFlow.value
+            stateFlow.value = current.copy(
+                activeChapter = if (current.activeChapter == chapter) null else current.activeChapter,
+                phase = if (current.activeChapter == chapter) Phase.Paused else current.phase,
+                bookmarks = current.bookmarks - chapter,
+                readChapters = if (read) current.readChapters + chapter else current.readChapters - chapter,
+                passage = if (current.passage?.chapter == chapter) null else current.passage,
+            )
+        },
     ) = object : PlaybackControls {
         override val state = stateFlow
         override suspend fun preview(chapter: ChapterKey, offset: Int) =
             ChapterPassage(chapter, "In my younger and more vulnerable years.", WordRange(0, 2))
-        override fun setRead(chapter: ChapterKey, read: Boolean) = Unit
+        override fun setRead(chapter: ChapterKey, read: Boolean) = onSetRead(chapter, read)
         override fun requestPlay(chapter: ChapterKey) {
             stateFlow.value = stateFlow.value.copy(activeChapter = chapter, lastPlayed = chapter, phase = Phase.Playing)
         }
@@ -404,5 +416,75 @@ class NowPlayingControlsTest {
         assertEquals(Phase.Playing, stateFlow.value.phase)
         ui.onNodeWithContentDescription("Playback settings").performScrollTo().assertIsDisplayed().performClick()
         ui.onNodeWithTag(PLAYBACK_SETTINGS_SHEET_TEST_TAG).assertIsDisplayed()
+    }
+
+    @Test fun overflowMenuSupportsMarkReadUnreadPartialResetAndStaysOnNowPlaying() {
+        val prose = "word ".repeat(120)
+        val stateFlow = MutableStateFlow(
+            PlaybackState(
+                lastPlayed = ch2,
+                activeChapter = ch2,
+                phase = Phase.Playing,
+                bookmarks = mapOf(ch2 to 500),
+                passage = ChapterPassage(ch2, prose, WordRange(500, 504)),
+            ),
+        )
+        var backCalls = 0
+        val recorded = mutableListOf<Pair<ChapterKey, Boolean>>()
+        val controls = testControls(stateFlow) { key, read ->
+            recorded += key to read
+            val current = stateFlow.value
+            stateFlow.value = current.copy(
+                activeChapter = if (current.activeChapter == key) null else current.activeChapter,
+                phase = if (current.activeChapter == key) Phase.Paused else current.phase,
+                bookmarks = current.bookmarks - key,
+                readChapters = if (read) current.readChapters + key else current.readChapters - key,
+                passage = if (current.passage?.chapter == key) null else current.passage,
+            )
+        }
+
+        ui.setContent {
+            MorsebookTheme {
+                val state by stateFlow.collectAsState()
+                NowPlayingScreen(
+                    book = book,
+                    chapter = book.chapters[1],
+                    playbackState = state,
+                    playback = controls,
+                    anchor = null,
+                    onBack = { backCalls++ },
+                    coverBitmapOverride = null,
+                )
+            }
+        }
+
+        // Partial chapter: overflow exposes both Mark as read and Reset progress.
+        ui.onNodeWithText("50%").assertIsDisplayed()
+        ui.onNodeWithTag(NOW_PLAYING_OVERFLOW_BUTTON_TEST_TAG).assertIsDisplayed().performClick()
+        ui.onNodeWithText("Mark as read").assertIsDisplayed()
+        ui.onNodeWithText("Reset progress").assertIsDisplayed().performClick()
+        assertEquals(listOf(ch2 to false), recorded)
+        assertEquals(0, backCalls)
+        ui.onNodeWithTag(NOW_PLAYING_SCREEN_TEST_TAG).assertIsDisplayed()
+        ui.onNodeWithText("0%").assertIsDisplayed()
+
+        // Unread chapter: overflow exposes Mark as read only; tapping stays on Now Playing at 100%.
+        ui.onNodeWithTag(NOW_PLAYING_OVERFLOW_BUTTON_TEST_TAG).performClick()
+        ui.onNodeWithText("Reset progress").assertDoesNotExist()
+        ui.onNodeWithText("Mark as unread").assertDoesNotExist()
+        ui.onNodeWithText("Mark as read").assertIsDisplayed().performClick()
+        assertEquals(listOf(ch2 to false, ch2 to true), recorded)
+        assertEquals(0, backCalls)
+        ui.onNodeWithTag(NOW_PLAYING_SCREEN_TEST_TAG).assertIsDisplayed()
+        ui.onNodeWithText("100%").assertIsDisplayed()
+
+        // Read chapter: overflow exposes Mark as unread only; tapping reverts cleanly to 0%.
+        ui.onNodeWithTag(NOW_PLAYING_OVERFLOW_BUTTON_TEST_TAG).performClick()
+        ui.onNodeWithText("Reset progress").assertDoesNotExist()
+        ui.onNodeWithText("Mark as read").assertDoesNotExist()
+        ui.onNodeWithText("Mark as unread").assertIsDisplayed().performClick()
+        assertEquals(listOf(ch2 to false, ch2 to true, ch2 to false), recorded)
+        assertEquals(0, backCalls)
+        ui.onNodeWithText("0%").assertIsDisplayed()
     }
 }

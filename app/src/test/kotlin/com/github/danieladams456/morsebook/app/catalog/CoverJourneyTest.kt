@@ -16,6 +16,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.github.danieladams456.morsebook.app.BOOK_DETAILS_SCREEN_TEST_TAG
+import com.github.danieladams456.morsebook.app.FIND_BOOKS_SEARCH_PLACEHOLDER
 import com.github.danieladams456.morsebook.app.LibraryBrowser
 import com.github.danieladams456.morsebook.app.playback.MorseApplication
 import com.github.danieladams456.morsebook.app.ui.COVER_FALLBACK_TEST_TAG
@@ -126,13 +128,13 @@ class CoverJourneyTest {
         waitFor("Library")
         assertEquals(0, fetches.get())
         ui.onNodeWithContentDescription("Find Books").performClick()
-        ui.onNodeWithText("Search by title or author").performTextInput("alice")
+        ui.onNodeWithText(FIND_BOOKS_SEARCH_PLACEHOLDER).performTextInput("alice")
         waitFor("Alice")
         assertEquals(0, fetches.get())
 
         // Opening Book Details starts preview fetch
         ui.onNodeWithText("Alice").performClick()
-        waitFor("Book Details")
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag(BOOK_DETAILS_SCREEN_TEST_TAG).fetchSemanticsNodes().isNotEmpty() }
         waitFor { fetchStarted.isCompleted }
         assertEquals(1, fetches.get())
 
@@ -199,7 +201,7 @@ class CoverJourneyTest {
 
         waitFor("Library")
         ui.onNodeWithContentDescription("Find Books").performClick()
-        ui.onNodeWithText("Search by title or author").performTextInput("alice")
+        ui.onNodeWithText(FIND_BOOKS_SEARCH_PLACEHOLDER).performTextInput("alice")
         waitFor("Alice")
         ui.onNodeWithText("Alice").performClick()
         waitFor { started.isCompleted }

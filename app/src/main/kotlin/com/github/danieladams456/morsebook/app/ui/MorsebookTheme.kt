@@ -1,12 +1,21 @@
 package com.github.danieladams456.morsebook.app.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.progressSemantics
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -255,6 +264,89 @@ internal fun MorsebookTheme(
 }
 
 internal const val STARTED_MIN_VISUAL_PROGRESS = 0.02f
+internal val MORSEBOOK_PILL_MIN_WIDTH = 188.dp
+internal val MORSEBOOK_PILL_MAX_WIDTH = 340.dp
+internal val MORSEBOOK_PILL_MIN_HEIGHT = 48.dp
+
+/**
+ * Shared medium gold pill CTA used across `Book`, `Book Details`, and `Library` empty state.
+ * Portrait layouts enforce [MORSEBOOK_PILL_MIN_WIDTH] for a cohesive silhouette; compact layouts
+ * hug content while keeping the 48dp touch height.
+ */
+@Composable
+internal fun MorsebookPrimaryPillButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    compact: Boolean = false,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val sizeModifier = if (compact) {
+        Modifier.heightIn(min = MORSEBOOK_PILL_MIN_HEIGHT)
+    } else {
+        Modifier
+            .widthIn(min = MORSEBOOK_PILL_MIN_WIDTH, max = MORSEBOOK_PILL_MAX_WIDTH)
+            .heightIn(min = MORSEBOOK_PILL_MIN_HEIGHT)
+    }
+    val padding = if (compact) {
+        PaddingValues(horizontal = 20.dp, vertical = 10.dp)
+    } else {
+        PaddingValues(horizontal = 24.dp, vertical = 12.dp)
+    }
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            disabledContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+            disabledContentColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.75f),
+        ),
+        contentPadding = padding,
+        modifier = modifier.then(sizeModifier),
+        content = content,
+    )
+}
+
+/**
+ * Calm secondary outlined pill sharing the exact geometry of [MorsebookPrimaryPillButton] for
+ * non-primary / destructive hero actions (such as `Reset progress` on a completed book).
+ */
+@Composable
+internal fun MorsebookSecondaryPillButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    compact: Boolean = false,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val sizeModifier = if (compact) {
+        Modifier.heightIn(min = MORSEBOOK_PILL_MIN_HEIGHT)
+    } else {
+        Modifier
+            .widthIn(min = MORSEBOOK_PILL_MIN_WIDTH, max = MORSEBOOK_PILL_MAX_WIDTH)
+            .heightIn(min = MORSEBOOK_PILL_MIN_HEIGHT)
+    }
+    val padding = if (compact) {
+        PaddingValues(horizontal = 20.dp, vertical = 10.dp)
+    } else {
+        PaddingValues(horizontal = 24.dp, vertical = 12.dp)
+    }
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        ),
+        contentPadding = padding,
+        modifier = modifier.then(sizeModifier),
+        content = content,
+    )
+}
 
 /**
  * Uniform `#DDA85B` on `#2C384C` rounded progress bar that supports a visual-only [minVisualFill]

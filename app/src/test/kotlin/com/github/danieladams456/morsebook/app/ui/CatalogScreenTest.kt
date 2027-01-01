@@ -9,12 +9,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
@@ -37,11 +39,14 @@ import com.github.danieladams456.morsebook.app.BOOK_DETAILS_COMPACT_HEADER_TEST_
 import com.github.danieladams456.morsebook.app.BOOK_DETAILS_COVER_TEST_TAG
 import com.github.danieladams456.morsebook.app.BOOK_DETAILS_CTA_TEST_TAG
 import com.github.danieladams456.morsebook.app.BOOK_DETAILS_PORTRAIT_HEADER_TEST_TAG
+import com.github.danieladams456.morsebook.app.BOOK_DETAILS_SCREEN_TEST_TAG
 import com.github.danieladams456.morsebook.app.BOOK_DETAILS_SUBJECTS_DIVIDER_TEST_TAG
 import com.github.danieladams456.morsebook.app.BookDetailsScreen
 import com.github.danieladams456.morsebook.app.FIND_BOOKS_CLEAR_BUTTON_TEST_TAG
 import com.github.danieladams456.morsebook.app.FIND_BOOKS_IN_LIBRARY_TAG_PREFIX
+import com.github.danieladams456.morsebook.app.FIND_BOOKS_SCREEN_TEST_TAG
 import com.github.danieladams456.morsebook.app.FIND_BOOKS_SEARCH_FIELD_TEST_TAG
+import com.github.danieladams456.morsebook.app.FIND_BOOKS_SEARCH_PLACEHOLDER
 import com.github.danieladams456.morsebook.app.FindBooksScreen
 import com.github.danieladams456.morsebook.app.MINI_PLAYER_CLEARANCE
 import com.github.danieladams456.morsebook.app.data.Book
@@ -126,12 +131,14 @@ class CatalogScreenTest {
             }
         }
 
+        ui.onNodeWithTag(FIND_BOOKS_SCREEN_TEST_TAG).assertIsDisplayed()
+        ui.onNodeWithText("Find Books").assertDoesNotExist()
         ui.onNodeWithText("Search classic books offline by title or author.").assertIsDisplayed()
         ui.onNodeWithText("Standard Ebooks", substring = true).assertDoesNotExist()
         ui.onNodeWithText("Project Gutenberg", substring = true).assertDoesNotExist()
         ui.onNodeWithTag(FIND_BOOKS_SEARCH_FIELD_TEST_TAG)
             .assertIsFocused()
-            .assert(hasContentDescription("Search by title or author"))
+            .assert(hasContentDescription(FIND_BOOKS_SEARCH_PLACEHOLDER))
         assertTrue(initialFocusConsumed)
         assertEquals(1, keyboard.showCalls)
         ui.onNodeWithTag(FIND_BOOKS_CLEAR_BUTTON_TEST_TAG).assertDoesNotExist()
@@ -303,6 +310,8 @@ class CatalogScreenTest {
             }
         }
 
+        ui.onNodeWithTag(BOOK_DETAILS_SCREEN_TEST_TAG).assertIsDisplayed()
+        ui.onNodeWithText("Book Details").assertDoesNotExist()
         ui.onNodeWithTag(BOOK_DETAILS_PORTRAIT_HEADER_TEST_TAG).assertIsDisplayed()
         ui.onNodeWithTag(BOOK_DETAILS_COMPACT_HEADER_TEST_TAG).assertDoesNotExist()
         ui.onNodeWithTag(BOOK_DETAILS_COVER_TEST_TAG)
@@ -366,7 +375,7 @@ class CatalogScreenTest {
 
     @Test
     @Config(qualifiers = "w600dp-h840dp-xxhdpi")
-    fun bookDetailsPortraitCapsPrimaryCtaWidthAt340DpOnWideScreens() {
+    fun bookDetailsPortraitUsesUnifiedMediumPillCtaOnWideScreens() {
         val entry = catalogEntry(id = "se-wide", title = "Wide Screen Edition")
         ui.setContent {
             MorsebookTheme {
@@ -383,7 +392,11 @@ class CatalogScreenTest {
             }
         }
         ui.onNodeWithTag(BOOK_DETAILS_PORTRAIT_HEADER_TEST_TAG).assertIsDisplayed()
-        ui.onNodeWithTag(BOOK_DETAILS_CTA_TEST_TAG).assertWidthIsEqualTo(340.dp)
+        val cta = ui.onNodeWithTag(BOOK_DETAILS_CTA_TEST_TAG)
+        cta.assertWidthIsAtLeast(MORSEBOOK_PILL_MIN_WIDTH)
+            .assertHeightIsAtLeast(MORSEBOOK_PILL_MIN_HEIGHT)
+        val widthDp = cta.fetchSemanticsNode().boundsInRoot.width / ui.density.density
+        assertTrue(widthDp < 300f, "Expected unified medium pill width (< 300dp) on wide screen, got ${widthDp}dp")
     }
 
     @Test
