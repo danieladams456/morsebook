@@ -70,7 +70,7 @@ class BackgroundMediaTest {
             val initial = playback.state.value.bookmarks.getValue(key)
             shell("input keyevent KEYCODE_HOME")
             shell("input keyevent KEYCODE_SLEEP")
-            ui.waitUntil(5000) { "mWakefulness=Asleep" in shell("dumpsys power") }
+            ui.waitUntil(15000) { "mWakefulness=Asleep" in shell("dumpsys power") }
             ui.waitUntil(15000) { playback.state.value.bookmarks.getValue(key) > initial }
             val first = playback.state.value.bookmarks.getValue(key)
             ui.waitUntil(15000) { playback.state.value.bookmarks.getValue(key) > first }

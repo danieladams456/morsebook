@@ -19,6 +19,7 @@ import com.github.danieladams456.morsebook.app.catalog.catalogBook
 import com.github.danieladams456.morsebook.app.data.Book
 import com.github.danieladams456.morsebook.app.data.PlaybackSettings
 import com.github.danieladams456.morsebook.app.ui.CoverBitmapCache
+import com.github.danieladams456.morsebook.app.ui.CoverFileResolver
 import com.github.danieladams456.morsebook.app.ui.MEDIA_ARTWORK_SIZE_PX
 import com.github.danieladams456.morsebook.catalog.NormalizedChapter
 import java.io.File
@@ -512,6 +513,118 @@ class PlaybackMediaNotificationTest {
         } finally {
             customApp.playback.pause()
             customApp.worker.shutdownNow()
+        }
+    }
+
+    @Test fun closeWaitsForInFlightAndSupersededArtworkRenders() {
+        val metadata = Metadata.newBuilder()
+            .setId("pg-215")
+            .setTitle("The Call of the Wild")
+            .addAuthors("Jack London")
+            .addChapters(Chapter.newBuilder().setId("01").setTitle("Chapter I").setTextLengthUtf16(500))
+            .build()
+        val book = Book(metadata)
+        val key = ChapterKey(book.id, "01")
+        val stateFlow = MutableStateFlow(
+            PlaybackState(lastPlayed = key, phase = Phase.Paused, historyStatus = HistoryStatus.Loaded),
+        )
+        val renderEntered = CountDownLatch(1)
+        val releaseRender = CountDownLatch(1)
+        val renderExited = AtomicBoolean(false)
+        val closeReturned = AtomicBoolean(false)
+        val closeBlockedWhileRendering = AtomicBoolean(false)
+        val artworkExecutor = Executors.newSingleThreadExecutor()
+        val releaser = Executors.newSingleThreadExecutor()
+        try {
+            val media = trackMedia(
+                PlaybackMedia(
+                    context = app,
+                    controls = recordingControls(stateFlow),
+                    lookupBook = { id -> book.takeIf { it.id == id } },
+                    coverBitmaps = CoverBitmapCache(),
+                    resolveCoverFile = CoverFileResolver { _, _ ->
+                        renderEntered.countDown()
+                        releaseRender.await(5, TimeUnit.SECONDS)
+                        renderExited.set(true)
+                        null
+                    },
+                    artworkDispatcher = artworkExecutor.asCoroutineDispatcher(),
+                ),
+            )
+            assertTrue(renderEntered.await(5, TimeUnit.SECONDS), "Artwork render did not start")
+
+            // Cancel artworkJob before close() (simulating a foreground notification override
+            // while an earlier render is still active off-thread).
+            media.notification(key, Phase.Starting)
+
+            val releaseTask = releaser.submit {
+                Thread.sleep(100)
+                closeBlockedWhileRendering.set(!closeReturned.get())
+                releaseRender.countDown()
+            }
+
+            media.close()
+            closeReturned.set(true)
+            releaseTask.get(5, TimeUnit.SECONDS)
+
+            assertTrue(closeBlockedWhileRendering.get(), "close() returned while superseded artwork render was still running")
+            assertTrue(renderExited.get(), "In-flight artwork render had not exited when close() returned")
+            shadowOf(Looper.getMainLooper()).idle()
+            assertNull(RecordingMediaSessionShadow.latestMetadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART))
+        } finally {
+            releaseRender.countDown()
+            releaser.shutdownNow()
+            artworkExecutor.shutdownNow()
+        }
+    }
+
+    @Test fun closeSkipsQueuedArtworkRenderWithoutDeadlocking() {
+        val metadata = Metadata.newBuilder()
+            .setId("pg-215")
+            .setTitle("The Call of the Wild")
+            .addAuthors("Jack London")
+            .addChapters(Chapter.newBuilder().setId("01").setTitle("Chapter I").setTextLengthUtf16(500))
+            .build()
+        val book = Book(metadata)
+        val key = ChapterKey(book.id, "01")
+        val stateFlow = MutableStateFlow(
+            PlaybackState(lastPlayed = key, phase = Phase.Paused, historyStatus = HistoryStatus.Loaded),
+        )
+        val gateEntered = CountDownLatch(1)
+        val releaseGate = CountDownLatch(1)
+        val resolveCalls = AtomicInteger(0)
+        val renderThread = Executors.newSingleThreadExecutor()
+        try {
+            renderThread.execute {
+                gateEntered.countDown()
+                releaseGate.await(5, TimeUnit.SECONDS)
+            }
+            assertTrue(gateEntered.await(5, TimeUnit.SECONDS))
+
+            val media = trackMedia(
+                PlaybackMedia(
+                    context = app,
+                    controls = recordingControls(stateFlow),
+                    lookupBook = { id -> book.takeIf { it.id == id } },
+                    coverBitmaps = CoverBitmapCache(),
+                    resolveCoverFile = CoverFileResolver { _, _ ->
+                        resolveCalls.incrementAndGet()
+                        null
+                    },
+                    artworkDispatcher = renderThread.asCoroutineDispatcher(),
+                ),
+            )
+            // Must return promptly even while renderThread is still gated behind an unrelated task.
+            media.close()
+            releaseGate.countDown()
+            renderThread.submit {}.get(5, TimeUnit.SECONDS)
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(0, resolveCalls.get(), "Queued render must not execute after close()")
+            assertNull(RecordingMediaSessionShadow.latestMetadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART))
+        } finally {
+            releaseGate.countDown()
+            renderThread.shutdownNow()
         }
     }
 

@@ -24,7 +24,10 @@ import com.github.danieladams456.morsebook.app.ui.decodeCoverBytes
 import com.github.danieladams456.morsebook.app.ui.decodeCoverFile
 import com.github.danieladams456.morsebook.app.ui.renderMediaArtworkBitmap
 import com.google.protobuf.ByteString
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +37,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -176,6 +180,9 @@ internal class PlaybackMedia(
     private var booksJob: Job? = null
     private var observedBookId: String? = null
     private var lastObservedBook: Book? = null
+    private val renderLock = ReentrantLock()
+    private val rendersDrained = renderLock.newCondition()
+    private var activeRenders: Int = 0
     @Volatile private var closed: Boolean = false
 
     init {
@@ -197,17 +204,37 @@ internal class PlaybackMedia(
         applyTrigger(MediaTrigger(state.activeChapter ?: state.lastPlayed, state.phase, state.historyStatus))
     }
 
-    /** Cancels background artwork/book observers and releases the MediaSession. */
+    /** Cancels background artwork/book observers, waits for in-flight renders, and releases the MediaSession. */
     fun close() {
-        if (closed) return
-        closed = true
+        renderLock.withLock {
+            if (closed) return
+            closed = true
+        }
         cancelBooksObservation()
         cancelArtworkRender()
         currentDisplay = null
         cachedArtwork = null
         scope.coroutineContext[Job]?.cancel()
+        awaitActiveRenders()
         session.isActive = false
         session.release()
+    }
+
+    private fun awaitActiveRenders() {
+        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(CLOSE_RENDER_TIMEOUT_SECONDS)
+        var interrupted = false
+        renderLock.withLock {
+            while (activeRenders > 0) {
+                val remainingNanos = deadlineNanos - System.nanoTime()
+                if (remainingNanos <= 0L) break
+                try {
+                    rendersDrained.awaitNanos(remainingNanos)
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                }
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt()
     }
 
     private fun applyTrigger(trigger: MediaTrigger) {
@@ -249,7 +276,7 @@ internal class PlaybackMedia(
                 .collect { updatedBook ->
                     if (updatedBook != lastObservedBook) {
                         lastObservedBook = updatedBook
-                        if (foregroundOverrideActive) return@collect
+                        if (closed || foregroundOverrideActive) return@collect
                         val liveState = controls.state.value
                         val liveKey = liveState.activeChapter ?: liveState.lastPlayed
                         if (liveState.historyStatus != HistoryStatus.Loading && liveKey?.book == bookId) {
@@ -275,6 +302,7 @@ internal class PlaybackMedia(
     }
 
     private fun postAndScheduleArtwork(key: ChapterKey, phase: Phase, book: Book?) {
+        if (closed) return
         currentDisplay = DisplayTarget(key, phase, book)
         val request = book?.let(::mediaArtworkRequest)
         val exactArtwork = cachedArtwork?.takeIf { it.request == request }?.bitmap
@@ -300,9 +328,24 @@ internal class PlaybackMedia(
         inFlightArtworkRequest = request
         artworkJob = scope.launch {
             val bitmap = withContext(artworkDispatcher) {
-                val source = decodeBookCover(book)
-                renderMediaArtworkBitmap(book.metadata, source)
-            }
+                val entered = renderLock.withLock {
+                    if (closed || !isActive) false else {
+                        activeRenders++
+                        true
+                    }
+                }
+                if (!entered) return@withContext null
+                try {
+                    val source = decodeBookCover(book)
+                    if (closed || !isActive) return@withContext null
+                    renderMediaArtworkBitmap(book.metadata, source)
+                } finally {
+                    renderLock.withLock {
+                        activeRenders--
+                        if (activeRenders == 0) rendersDrained.signalAll()
+                    }
+                }
+            } ?: return@launch
             if (!closed && gen == renderGeneration) {
                 inFlightArtworkRequest = null
                 cachedArtwork = RenderedArtwork(request, bitmap)
@@ -463,6 +506,7 @@ internal class PlaybackMedia(
         private const val REQUEST_PLAY = 1
         private const val REQUEST_PAUSE = 2
         private const val REQUEST_REPLAY_15 = 3
+        private const val CLOSE_RENDER_TIMEOUT_SECONDS = 5L
     }
 }
 
