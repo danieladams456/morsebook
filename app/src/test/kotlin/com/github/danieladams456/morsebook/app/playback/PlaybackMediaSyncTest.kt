@@ -94,12 +94,17 @@ class PlaybackMediaSyncTest {
     private val chapter1 = ChapterKey(entry.id, "1")
     private val chapter2 = ChapterKey(entry.id, "2")
     private val bookDir = app.filesDir.resolve("books").resolve(entry.id)
+    private val createdMedia = mutableListOf<PlaybackMedia>()
+
+    private fun trackMedia(media: PlaybackMedia): PlaybackMedia = media.also { createdMedia += it }
 
     @Before fun resetRecorder() {
         RecordingMediaSessionShadow.resetRecording()
     }
 
     @After fun clearRecorder() {
+        createdMedia.forEach(PlaybackMedia::close)
+        createdMedia.clear()
         RecordingMediaSessionShadow.resetRecording()
     }
 
@@ -156,7 +161,7 @@ class PlaybackMediaSyncTest {
                 historyStatus = HistoryStatus.Loaded,
             ),
         )
-        val media = PlaybackMedia(app, controls) { id -> book.takeIf { it.id == id } }
+        val media = trackMedia(PlaybackMedia(app, controls) { id -> book.takeIf { it.id == id } })
         shadowOf(Looper.getMainLooper()).idle()
 
         // Simulate PlaybackService.onStartCommand overwriting notification & session for a failing start.
@@ -172,11 +177,12 @@ class PlaybackMediaSyncTest {
         val restored = assertNotNull(shadowOf(notifications).getNotification(PlaybackMedia.ID))
         assertEquals("Chapter One", restored.extras.getString(Notification.EXTRA_TITLE))
         assertEquals("Alice · Carroll", restored.extras.getString(Notification.EXTRA_TEXT))
-        assertEquals("Play", restored.actions.single().title)
+        assertEquals(listOf("Replay 15s", "Play"), restored.actions.map { it.title })
         assertEquals(0, restored.flags and Notification.FLAG_ONGOING_EVENT)
         assertEquals("Chapter One", RecordingMediaSessionShadow.latestMetadata?.getString(MediaMetadata.METADATA_KEY_TITLE))
         assertEquals("Alice · Carroll", RecordingMediaSessionShadow.latestMetadata?.getString(MediaMetadata.METADATA_KEY_ARTIST))
         assertEquals("Alice", RecordingMediaSessionShadow.latestMetadata?.getString(MediaMetadata.METADATA_KEY_ALBUM))
+        assertEquals("Carroll", RecordingMediaSessionShadow.latestMetadata?.getString(MediaMetadata.METADATA_KEY_AUTHOR))
         assertEquals(SystemState.STATE_PAUSED, RecordingMediaSessionShadow.latestPlaybackState?.state)
     }
 
@@ -189,7 +195,7 @@ class PlaybackMediaSyncTest {
                 historyStatus = HistoryStatus.Loaded,
             ),
         )
-        val media = PlaybackMedia(app, controls) { id -> book.takeIf { it.id == id } }
+        val media = trackMedia(PlaybackMedia(app, controls) { id -> book.takeIf { it.id == id } })
         shadowOf(Looper.getMainLooper()).idle()
         assertNull(shadowOf(notifications).getNotification(PlaybackMedia.ID))
 
@@ -247,7 +253,7 @@ class PlaybackMediaSyncTest {
         val restored = assertNotNull(shadowOf(notifications).getNotification(PlaybackMedia.ID))
         assertEquals("Chapter One", restored.extras.getString(Notification.EXTRA_TITLE))
         assertEquals("Alice · Carroll", restored.extras.getString(Notification.EXTRA_TEXT))
-        assertEquals("Play", restored.actions.single().title)
+        assertEquals(listOf("Replay 15s", "Play"), restored.actions.map { it.title })
         assertEquals(0, restored.flags and Notification.FLAG_ONGOING_EVENT)
         assertEquals("Chapter One", RecordingMediaSessionShadow.latestMetadata?.getString(MediaMetadata.METADATA_KEY_TITLE))
         assertEquals(SystemState.STATE_PAUSED, RecordingMediaSessionShadow.latestPlaybackState?.state)
@@ -320,7 +326,7 @@ class PlaybackMediaSyncTest {
 
         val restored = assertNotNull(shadowOf(notifications).getNotification(PlaybackMedia.ID))
         assertEquals("Chapter One", restored.extras.getString(Notification.EXTRA_TITLE))
-        assertEquals("Play", restored.actions.single().title)
+        assertEquals(listOf("Replay 15s", "Play"), restored.actions.map { it.title })
         assertEquals(0, restored.flags and Notification.FLAG_ONGOING_EVENT)
         assertEquals("Chapter One", RecordingMediaSessionShadow.latestMetadata?.getString(MediaMetadata.METADATA_KEY_TITLE))
         assertEquals(SystemState.STATE_PAUSED, RecordingMediaSessionShadow.latestPlaybackState?.state)
@@ -520,7 +526,7 @@ class PlaybackMediaSyncTest {
             assertEquals(chapter1, customApp.playback.state.value.activeChapter)
             val activeNotification = assertNotNull(shadowOf(notifications).getNotification(PlaybackMedia.ID))
             assertEquals("Chapter One", activeNotification.extras.getString(Notification.EXTRA_TITLE))
-            assertEquals("Pause", activeNotification.actions.single().title)
+            assertEquals(listOf("Replay 15s", "Pause"), activeNotification.actions.map { it.title })
             assertTrue((activeNotification.flags and Notification.FLAG_ONGOING_EVENT) != 0)
             assertEquals("Chapter One", RecordingMediaSessionShadow.latestMetadata?.getString(MediaMetadata.METADATA_KEY_TITLE))
             assertEquals(SystemState.STATE_PLAYING, RecordingMediaSessionShadow.latestPlaybackState?.state)
@@ -553,7 +559,7 @@ class PlaybackMediaSyncTest {
             override fun adjustSettings(wpmDelta: Int, toneDelta: Int) = Unit
             override fun setTextMode(mode: PlaybackTextMode) = Unit
         }
-        PlaybackMedia(app, controls) { id -> book.takeIf { it.id == id } }
+        trackMedia(PlaybackMedia(app, controls) { id -> book.takeIf { it.id == id } })
         shadowOf(Looper.getMainLooper()).idle()
 
         val callback = assertNotNull(RecordingMediaSessionShadow.latestCallback)

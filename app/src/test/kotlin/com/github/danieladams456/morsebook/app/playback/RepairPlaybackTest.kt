@@ -57,14 +57,19 @@ class RepairPlaybackTest {
         val release = CountDownLatch(1)
         worker.execute { release.await() }
         val runtime = PlaybackRuntime(app, worker, PlaybackSettings(app.store))
-        runtime.media.notification(null, Phase.Paused)
-        release.countDown()
-        runtime.ready.await()
-        drain()
+        try {
+            runtime.media.notification(null, Phase.Paused)
+            release.countDown()
+            runtime.ready.await()
+            drain()
 
-        assertFalse(replacement.exists())
-        assertEquals(key, runtime.state.value.lastPlayed)
-        assertEquals(6, runtime.state.value.bookmarks[key])
+            assertFalse(replacement.exists())
+            assertEquals(key, runtime.state.value.lastPlayed)
+            assertEquals(6, runtime.state.value.bookmarks[key])
+        } finally {
+            release.countDown()
+            runtime.closeMedia()
+        }
     }
 
     @Test fun startupRealignsLegacyBookmarkAfterOldDirectoryWasMoved() = runTest {
