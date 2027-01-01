@@ -25,6 +25,8 @@ import com.github.danieladams456.morsebook.DEFAULT_WPM
 import com.github.danieladams456.morsebook.MorsePcmStream
 import com.github.danieladams456.morsebook.StreamOptions
 import com.github.danieladams456.morsebook.SynthesisOptions
+import com.github.danieladams456.morsebook.app.CatalogBrowser
+import com.github.danieladams456.morsebook.app.FIND_BOOKS_SEARCH_FIELD_TEST_TAG
 import com.github.danieladams456.morsebook.app.LibraryBrowser
 import com.github.danieladams456.morsebook.app.data.ReadingDatabase
 import com.github.danieladams456.morsebook.app.data.loadReading
